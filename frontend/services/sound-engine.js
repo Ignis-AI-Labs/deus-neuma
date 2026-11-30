@@ -53,7 +53,7 @@ const URLS = {
 export const isSoundOn = () => localStorage.getItem(PREF_KEY) !== 'off';
 
 // impure — persists preference and announces the change
-const setSoundOn = (on) => {
+export const setSoundOn = (on) => {
   localStorage.setItem(PREF_KEY, on ? 'on' : 'off');
   window.dispatchEvent(new CustomEvent('neuma:sound-changed', { detail: { on } }));
 };
