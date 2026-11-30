@@ -46,6 +46,8 @@ export const RunStanding = ({ audiences = [], gathers = [], busy = false, onGath
     )}
     columns={[
       { head: 'AUDIENCE', cell: (a) => a.name },
+      // NEXT stands beside the name: it is what the row is for, and at the far end it was cut off by the panel's edge.
+      { head: 'NEXT', cell: (a) => NEXT[a.next.kind] ?? a.next.kind.toUpperCase(), tone: (a) => TONE[a.next.kind], text: (a) => a.next.words },
       { head: 'WAIT TO BE SCREENED', cell: (a) => n(a.waiting), sort: (a) => a.waiting },
       { head: 'LOOK LIKELY', cell: (a) => n(a.likely), sort: (a) => a.likely ?? 0, title: () => 'Of those waiting: how many say something of what the audience is in what was gathered about them. A run reads these first.' },
       { head: 'SCREENED', cell: (a) => n(a.screened), sort: (a) => a.screened },
@@ -53,6 +55,5 @@ export const RunStanding = ({ audiences = [], gathers = [], busy = false, onGath
       { head: 'FITS IN 100', cell: (a) => (a.inHundred == null ? null : String(a.inHundred)), sort: (a) => a.inHundred ?? -1, tone: (a) => (a.next.kind === 'few' ? 'alert' : undefined) },
       { head: 'LEADS', cell: (a) => n(a.leads), sort: (a) => a.leads },
       { head: 'YOUR EXAMPLES', cell: (a) => (a.examples?.judged ? `${a.examples.kept.length} OF ${a.examples.judged} KEPT` : null), sort: (a) => a.examples?.share ?? -1, tone: (a) => (a.examples?.verdict === 'narrow' ? 'alert' : a.examples?.verdict === 'holds' ? 'on' : undefined), title: () => 'How many of the companies you named as right for this audience it kept. Open the row to test it.' },
-      { head: 'NEXT', cell: (a) => NEXT[a.next.kind] ?? a.next.kind.toUpperCase(), tone: (a) => TONE[a.next.kind], text: (a) => a.next.words },
     ]} />
 ) : null);

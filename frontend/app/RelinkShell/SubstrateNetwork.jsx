@@ -15,7 +15,9 @@ export const NETWORK_POLL_MS = 4000;
 const HISTORY_POLL_MS = 30000;
 const n = (v) => Number(v || 0).toLocaleString('en-US');
 const PLACE = Object.freeze({ internet: 'THE INTERNET', lan: 'YOUR NETWORK', tailnet: 'YOUR TAILNET', machine: 'THIS MACHINE', any: 'ANY ADDRESS' });
-const REACH = Object.freeze({ machine: 'THIS MACHINE ONLY', tailnet: 'YOUR TAILNET', lan: 'YOUR NETWORK', internet: 'A PUBLIC ADDRESS', any: 'ANYONE WHO CAN REACH THIS MACHINE' });
+// Who can reach an open port, as the FIREWALL says (backend/services/network/firewall-read.js) — never more than it admits.
+const REACH = Object.freeze({ machine: 'THIS MACHINE ONLY', firewalled: 'NO ONE — THE FIREWALL ADMITS NO ONE', tailnet: 'YOUR OWN TAILNET DEVICES', lan: 'YOUR NETWORK — THE FIREWALL ADMITS IT', internet: 'A PUBLIC ADDRESS', any: 'ANYONE WHO CAN REACH THIS MACHINE (FIREWALL NOT READ)' });
+const REACHABLE = (l) => l.reach !== 'machine' && l.reach !== 'firewalled';
 const whose = { head: 'WHOSE', cell: (r) => (r.ours ? `THE PLATFORM${r.owner ? ` — ${String(r.owner).toUpperCase()}` : ''}` : 'ANOTHER PROGRAM'), tone: (r) => (r.ours ? 'on' : undefined) };
 const program = { head: 'PROGRAM', cell: (r) => (r.process ? `${r.process}${r.pid ? ` (${r.pid})` : ''}` : 'NOT SHOWN TO THIS USER'), exact: true };
 const farEnd = [
@@ -32,7 +34,14 @@ const Flow = ({ label, rows }) => (
 const when = (iso) => (iso ? `${String(iso).slice(0, 10)} ${String(iso).slice(11, 19)}` : null);
 const stood = (r) => (r.there ? 'STILL THERE' : r.seconds == null ? null : r.seconds < 90 ? `${r.seconds} S` : r.seconds < 5400 ? `${Math.round(r.seconds / 60)} MIN` : `${Math.round(r.seconds / 360) / 10} H`);
 const DIR = Object.freeze({ out: 'WENT OUT', in: 'CAME IN', open: 'LISTENED' });
-const KIND = Object.freeze({ in: 'CAME IN', open: 'A PORT OPENED', noName: 'PROGRAM NOT SHOWN', brief: 'THERE AND GONE', newPlace: 'A NEW PLACE' });
+// What the firewall admits, said plainly beside the ports it decides.
+const firewallLine = (fw) => {
+  if (!fw?.read) return `THE FIREWALL WAS NOT READ${fw?.why ? ` — ${String(fw.why).toUpperCase()}` : ''}: WHO CAN REACH A PORT IS ITS BIND ADDRESS ALONE.`;
+  const zones = fw.zones.filter((z) => z.interfaces.length).map((z) => `ZONE ${z.name.toUpperCase()} ON ${z.interfaces.join(', ').toUpperCase()} ADMITS ${z.ports.length ? z.ports.join(', ').toUpperCase() : 'NOTHING'}`);
+  return `YOUR FIREWALL: ${zones.join(' · ') || 'NO ACTIVE ZONE ON A NETWORK INTERFACE'}${fw.tailnet ? ' · YOUR TAILNET (TAILSCALE) REACHES PORTS BOUND TO EVERY ADDRESS' : ''}.`;
+};
+
+const KIND = Object.freeze({ in: 'CAME IN', open: 'A PORT OPENED', noName: 'PROGRAM NOT SHOWN', brief: 'THERE AND GONE', newPlace: 'A NEW PLACE', udpExchange: 'UDP EXCHANGE' });
 const WEIGHT = Object.freeze({ high: 'LOOK AT THIS', medium: 'WORTH A LOOK', low: 'FOR THE RECORD' });
 
 // What was kept, and what in it stands out: read when the tab opens and every half minute after.
@@ -110,9 +119,10 @@ export const SubstrateNetwork = () => {
       <Fold id="net-in" title="CAME IN FROM OUTSIDE" level={2} waits={cameIn.length > 0} stats={[`${n(cameIn.length)} NOW`]}>
         <Flow label="connections that came in from outside this machine" rows={cameIn} />
       </Fold>
-      <Fold id="net-open" title="LISTENING BEYOND THIS MACHINE" level={2} stats={[`${n(open.length)} PORTS`, `${n(open.filter((l) => l.ours).length)} THE PLATFORM'S`]}>
+      <Fold id="net-open" title="LISTENING BEYOND THIS MACHINE" level={2} stats={[`${n(open.filter(REACHABLE).length)} REACHABLE`, `${n(open.filter((l) => l.reach === 'firewalled').length)} THE FIREWALL CLOSES`, `${n(open.filter((l) => l.ours).length)} THE PLATFORM'S`]}>
+        <p className="sub-net-note label-data" data-net-firewall="">{firewallLine(net.firewall)}</p>
         <Sheet label="ports open beyond this machine" rows={open} rowKey={(l) => `${l.proto}:${l.address}:${l.port}`} rowName={(l) => `port ${l.port}`} rowAttrs={(l) => ({ 'data-net-open': String(l.port) })}
-          columns={[{ head: 'PORT', cell: (l) => l.port }, { head: 'KIND', cell: (l) => String(l.proto).toUpperCase() }, { head: 'BOUND TO', cell: (l) => l.address, exact: true }, { head: 'WHO CAN REACH IT', cell: (l) => REACH[l.reach], tone: (l) => (l.reach === 'any' || l.reach === 'internet' ? 'alert' : undefined) }, program, whose]}
+          columns={[{ head: 'PORT', cell: (l) => l.port }, { head: 'KIND', cell: (l) => String(l.proto).toUpperCase() }, { head: 'BOUND TO', cell: (l) => l.address, exact: true }, { head: 'WHO CAN REACH IT', cell: (l) => REACH[l.reach], tone: (l) => (l.reach === 'any' || l.reach === 'internet' || l.reach === 'lan' ? 'alert' : undefined) }, program, whose]}
           empty={<p className="sub-net-note label-data">NOTHING ON THIS MACHINE LISTENS BEYOND ITSELF.</p>} />
       </Fold>
       <Fold id="net-near" title="ON YOUR OWN NETWORK" level={2} stats={[`${n(near.length)} NOW`]}>

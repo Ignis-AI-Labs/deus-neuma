@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import path from 'node:path';
 
 const alive = (pid) => {
   try {
@@ -25,6 +26,7 @@ const reclaimDead = async (lock) => {
 // impure — one complete owner record hard-linked into place; EEXIST is the cross-process gate.
 export const withRewardLock = async (rewardFile, run) => {
   const lock = `${rewardFile}.lock`;
+  await fs.mkdir(path.dirname(lock), { recursive: true });
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const temp = `${lock}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`;
     await fs.writeFile(temp, JSON.stringify({ pid: process.pid }), { flag: 'wx' });

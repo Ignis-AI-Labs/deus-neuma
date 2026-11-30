@@ -27,6 +27,7 @@ import { focusGroundOf } from './focus-ground.js';
 import { isLiveShell } from './open-folder-autonomy.js';
 import { normalizeToolMode } from './tool-policy.js';
 import { isWitnessLaneId } from './witness-lane.js';
+import { isHarnessLane, resolveHarnessRoute } from './harness-lane.js';
 import { ensureTurnSandbox } from './turn-sandbox.js';
 import { createLogger } from './logger.js';
 
@@ -166,12 +167,15 @@ export const FLIGHT_CHECK_TOOLS = Object.freeze([
  * wrong custody, wrong wallet standing, wrong route resolver. The lane id names
  * the same truth independently, so the two together cannot both go quiet.
  * @param {object} connection
- * @returns {'neuma'|'witness'}
+ * @returns {'neuma'|'witness'|'harness'}
  */
 export const seatOf = (connection) => (
   connection?.companion?.participantKind === 'witness'
   || isWitnessLaneId(connection?.companion?.neumaId)
-    ? 'witness' : 'neuma');
+    ? 'witness'
+    : connection?.companion?.participantKind === 'harness'
+      || isHarnessLane(connection?.companion?.neumaId)
+      ? 'harness' : 'neuma');
 
 /** pure — does this dispatch match the flight check? */
 export const isFlightCheckTool = (match) =>
@@ -201,7 +205,9 @@ const routeFor = async (seat, laneId) => {
   try {
     return maskRoute(seat === 'witness'
       ? await resolveWitnessRoute(laneId)
-      : await resolveNeumaRoute(laneId));
+      : seat === 'harness'
+        ? await resolveHarnessRoute(laneId)
+        : await resolveNeumaRoute(laneId));
   } catch (err) {
     log.warn('flight check could not resolve route', { laneId, seat, err: err.message });
     return maskRoute({ provider: '(unresolved)', model: null, endpoint: null, source: 'error', configured: false, reason: err.message });

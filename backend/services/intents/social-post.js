@@ -125,6 +125,9 @@ export const socialPostIntent = Object.freeze({
     // irreversible act. A media failure aborts the post entirely: half a
     // composition is not what was approved.
     const mediaIds = [];
+    if (media.length && channel.id !== 'x') {
+      return { ok: false, reason: `media attachments are not supported for direct posts on ${channel.name}` };
+    }
     for (const item of media) {
       const sealed = await verifySealedMedia(item);
       if (!sealed.ok) return { ok: false, reason: sealed.detail };

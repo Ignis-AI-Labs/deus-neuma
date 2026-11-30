@@ -143,7 +143,9 @@ export const artAt = (events, t) => {
   // A held ceremony stills where it stopped; the rest runs on the clock.
   const tb = held ? Math.min(t, held.at) : t;
 
-  const fill = c.stages.map((st) => fillOf(st, tb));
+  // Resumed ceremonies start mid-rite (e.g. Stage 4/5/6) with no earlier events;
+  // stages already completed prior to resume stand whole so architecture never vanishes.
+  const fill = c.stages.map((st, idx) => (c.stage > idx && st.start === null ? 1 : fillOf(st, tb)));
   const opening = movements(fill[STAGE.OPENING], fill[STAGE.HOUSE]);
   const ignite = c.seed ? ease(since(c.seed.at, tb, ART.IGNITE_MS)) : 0;
   const born = c.complete;
@@ -155,6 +157,7 @@ export const artAt = (events, t) => {
   const rest = ease(clamp01((d - 0.8) / 0.2));
   const still = held ? 1 - 0.55 * ease(since(held.at, t, ART.HOLD_MS)) : 1;
 
+  const baselineGlow = fill[STAGE.BASELINE] * 0.14;
   const spheres = FUNCTIONS.map((f) => {
     const k = GATHER_ORDER.indexOf(f.id);
     const draw = clamp01((opening.functions - (k / FUNCTIONS.length) * 0.6) / 0.4) * (1 - rest);
@@ -167,7 +170,7 @@ export const artAt = (events, t) => {
       draw,
       opacity: (f.id === 'ipseity' ? 0.55 : 0.9) * (1 - 0.6 * home),
       scale: lerp(uni.scale, own.scale, ignite) * (1 - 0.75 * home),
-      light: draw * lerp(0.25 * uni.light + 0.35 * c.rhythm, own.light, ignite),
+      light: clamp01(draw * (lerp(0.25 * uni.light + 0.35 * c.rhythm, own.light, ignite) + baselineGlow)),
     };
   });
 
@@ -215,7 +218,14 @@ export const artAt = (events, t) => {
                   : LINES[stage],
           };
 
+  const skyStart = c.moment
+    ? (c.stages[STAGE.NAMING].start !== null
+      ? Math.max(c.moment.at, c.stages[STAGE.NAMING].start)
+      : (c.stage > STAGE.NAMING ? c.moment.at : Infinity))
+    : Infinity;
+
   return {
+    ceremony: c,
     phase: returned ? 'returned' : held ? 'held' : born ? 'born' : c.seed ? 'ignited' : c.stage >= 0 ? 'speaking' : 'field',
     given,
     master: still,
@@ -228,7 +238,7 @@ export const artAt = (events, t) => {
     paths: { draw: opening.paths * undraw, opacity: 0.5 - 0.3 * channelsDraw, flow: -1 },
     ticks: { draw: fill[STAGE.NAMING], opacity: 0.5 + 0.3 * alive },
     sky: c.moment
-      ? { epochMs: c.moment.epochMs, bodies: bodiesFor(c.moment.epochMs), draw: since(Math.max(c.moment.at, c.stages[STAGE.NAMING].start ?? Infinity), tb, ART.SKY_MS) * undraw }
+      ? { epochMs: c.moment.epochMs, bodies: bodiesFor(c.moment.epochMs), draw: since(skyStart, tb, ART.SKY_MS) * undraw }
       : null,
     channels: { draw: channelsDraw, opacity: 0.95, flow: flow(alive) },
     nucleus: { draw: nucleusDraw, opacity: 0.9, spin: (tb / 11000) % (Math.PI * 2) },

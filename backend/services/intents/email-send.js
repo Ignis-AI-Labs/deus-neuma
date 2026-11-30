@@ -16,6 +16,7 @@ import { fromFor } from '../email/send-as.js';
 import { checkOutboundSecrets } from '../security/outbound-secrets.js';
 import { suppressedRecipients, recordSent, leadEmailRefusal, companyOfRecipients, threadFor } from '../sales/email-ledger.js';
 import { reviewRefusal } from '../sales/email-outbox.js';
+import { countryHold } from '../sales/country-hold.js';
 import { salesOptOut } from '../sales/opt-out.js';
 
 // impure — the mailbox position: this lane holds its own house's mailbox AND
@@ -67,6 +68,8 @@ export const emailSendIntent = Object.freeze({
       return { ok: false, status: 'denied', reason: `the house's do-not-contact list or lead records could not be read (${err.message}) — nothing is sent until they can` };
     }
     if (blocked.length) return { ok: false, status: 'denied', reason: `${blocked.join(', ')} ${blocked.length === 1 ? 'is' : 'are'} on the house's do-not-contact list — never written to again` };
+    const heldCountry = wallet ? await countryHold(wallet, to).catch((err) => `the house's never-list could not be read (${err.message})`) : null;
+    if (heldCountry) return { ok: false, status: 'denied', reason: heldCountry };
     // REVIEW FIRST (sales/email-outbox.js): while it is on, an email to a lead goes through the operator's outbox, never straight out.
     const staged = wallet ? await reviewRefusal(wallet, to).catch(() => null) : null;
     if (staged) return { ok: false, status: 'denied', reason: staged };
@@ -97,6 +100,8 @@ export const emailSendIntent = Object.freeze({
       return { ok: false, reason: `The email was not sent: the house's do-not-contact list could not be read (${err.message}).` };
     }
     if (blocked.length) return { ok: false, reason: `The email was not sent: ${blocked.join(', ')} went on the do-not-contact list after the card was raised — never written to again.` };
+    const held = wallet ? await countryHold(wallet, [].concat(value.to)) : null;
+    if (held) return { ok: false, reason: `The email was not sent: ${held}.` };
     const unchecked = wallet ? await leadEmailRefusal(wallet, { to: [].concat(value.to), subject: value.subject, text: value.text, promise: value.promise, laneId: connection.companion?.neumaId }) : null;
     if (unchecked) return { ok: false, reason: `The email was not sent: ${unchecked}.` };
     const credentials = await resolveEmailCredential(await houseOfLane(connection.companion?.neumaId)).catch(() => null);

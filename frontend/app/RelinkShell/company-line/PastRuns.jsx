@@ -47,7 +47,7 @@ export const PastRuns = ({ stamp }) => {
           { head: 'NO FIT', cell: c('nofit') },
           { head: 'MOVED', cell: c('moved') },
           { head: 'NO ADDRESS', cell: c('noAddress') },
-          { head: 'COUNTRY TO FIND', cell: c('countryOpen') },
+          { head: 'COUNTRY TO CHECK', cell: c('countryOpen') },
           { head: 'VALIDATED', cell: (r) => (r.counts?.checked ? `${n(r.counts.checked)} (${n(r.counts.held)} HOLD, ${n(r.counts.out)} OUT)` : null) },
         ]} />
       <p className="spl-note label-data">EVERY RUN IS KEPT, WITH EVERY LINE IT SAID. WHAT EACH COMPANY WAS SCORED, AND THE WORDS IT WAS SCORED ON, IS ON THE COMPANY&apos;S OWN ROW UNDER FILTER AND VALIDATE.</p>

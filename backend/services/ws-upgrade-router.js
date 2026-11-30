@@ -18,6 +18,7 @@
  */
 import { getAllowedOrigins, isSameOriginLoopback } from '../config.js';
 import { upgradeAccess, servedOrigin } from './remote/access-guard.js';
+import { circuitBreaker } from './security/circuit-breaker.js';
 import { createLogger } from './logger.js';
 import { bindRemoteSocket } from './remote/socket-lifetime.js';
 import { createSessionFollow } from './session-follow.js';
@@ -61,6 +62,10 @@ export const attachUpgradeRouter = (server, { wss, terminalWss, dictateWss }) =>
     socket.destroy();
   };
   server.on('upgrade', (req, socket, head) => {
+    if (circuitBreaker.isBlockedNow(req.socket?.remoteAddress)) {
+      refuse(socket, 'blocked by application firewall', req);
+      return;
+    }
     if (!wsAllowedOrigin(req)) { refuse(socket, 'origin not allowed', req); return; }
     const access = upgradeAccess(req);
     if (!access.allow) { refuse(socket, access.reason, req); return; }

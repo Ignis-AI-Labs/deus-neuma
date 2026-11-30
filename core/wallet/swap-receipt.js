@@ -14,11 +14,12 @@ export const swapOutputFromReceipt = ({ receipt, tokenOut, wallet, sources }) =>
     if (!ethers.isAddress(log.address) || ethers.getAddress(log.address) !== token) continue;
     try {
       const event = TRANSFER.parseLog(log);
+      if (!event) continue;
       if (event.args.to.toLowerCase() !== receiver || !allowed.has(event.args.from.toLowerCase())) continue;
       output += event.args.value;
       found = true;
     } catch {
-      return null;
+      continue;
     }
   }
   return found ? output.toString() : null;

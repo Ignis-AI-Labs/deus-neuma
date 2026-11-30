@@ -9,21 +9,54 @@
 // the least-privilege step that adds it. impure (fs, child processes, the speech engine).
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { getSettingsDir } from '../data-root.js';
 import { createLogger } from '../logger.js';
 import { sttReadiness, transcribeWav, usesManagedStt } from '../managed-stt.js';
+import { transcribeRecording } from '../voice/whisper-transcribe.js';
+import { healthCheck as engineHealthCheck, isDownloaded as isEngineDownloaded } from '../voice/engine-manager.js';
 import { HOLD_KEYS, parseKeyboards, parseKeyEvents } from './input-events.js';
 import { HOLD_MS, IDLE, holdStep } from './hold-machine.js';
 import { MIN_SPEECH_BYTES, RECORDERS, pcmToWav } from './audio.js';
 import { typeableText } from './typed-text.js';
 import { withoutSpeechArtifacts } from '../../../core/text/speech-artifacts.js';
+import { autoRepair, normalizeSpacing } from '../../../core/text/repair.js';
 import { probeEnvironment } from '../agent-terminal-environment.js';
 
 const log = createLogger('SystemDictation');
 const DEFAULTS = Object.freeze({ on: false, key: 'rightctrl' });
 const settingsPath = () => path.join(getSettingsDir(), 'system-dictation.json');
+
+/** impure — detect whether the external host `/voice` hold-to-talk daemon (`dictate.py`) is alive so Neuma never collides on `/dev/input` hotkeys. */
+export const isExternalVoiceDictateRunning = (env = process.env) => {
+  const stateHome = env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state');
+  const pidFile = path.join(stateHome, 'voice-dictate', 'dictate.pid');
+  try {
+    const pid = Number.parseInt(fs.readFileSync(pidFile, 'utf8').trim(), 10);
+    if (!Number.isInteger(pid) || pid <= 1) return false;
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const sttEngineReady = async () => {
+  if (usesManagedStt()) return sttReadiness();
+  try {
+    const health = await engineHealthCheck('whisper');
+    if (health?.ok) return { ready: true };
+  } catch { /* fall through */ }
+  return { ready: isEngineDownloaded('whisper') };
+};
+
+const transcribeBuffer = async (wavBuf) => {
+  if (usesManagedStt()) return transcribeWav(wavBuf);
+  const out = await transcribeRecording(wavBuf, 'audio/wav');
+  return { text: out?.text ?? '' };
+};
 
 /** The install owner's choice: on or off, and the key. A missing or unreadable file is off. impure */
 export const readSystemDictation = () => {
@@ -82,9 +115,10 @@ export const systemDictationReadiness = async () => {
   if (!recorder) missing.push({ id: 'recorder', why: 'there is no recorder (PipeWire, PulseAudio or ALSA tools)', fix: 'install pipewire-utils (Fedora) or pipewire-bin (Ubuntu)' });
   const typist = chooseTypist();
   if (!typist.ok) missing.push({ id: 'typist', why: typist.why, fix: typist.fix });
-  const engine = usesManagedStt() ? await sttReadiness() : { ready: false };
+  const engine = await sttEngineReady();
   if (!engine.ready) missing.push({ id: 'engine', why: 'the dictation engine is not set up', fix: 'hold to talk once in a chat with your neuma, and download it there' });
-  return Object.freeze({ supported: true, ready: missing.length === 0, missing, keyboards: keyboards.length, recorder, typist: typist.ok ? typist.tool : null });
+  const externalDaemonActive = isExternalVoiceDictateRunning();
+  return Object.freeze({ supported: true, ready: missing.length === 0, missing, keyboards: keyboards.length, recorder, typist: typist.ok ? typist.tool : null, externalDaemonActive });
 };
 
 // ── the running listener ─────────────────────────────────────────────────────
@@ -124,13 +158,17 @@ const finishRecording = async (run) => {
   const rec = run.rec;
   run.rec = null;
   if (!rec) return;
-  rec.child.kill('SIGTERM');
+  // SIGINT lets pw-record/parecord flush WAV headers cleanly; bound wait with SIGKILL fallback.
+  rec.child.kill('SIGINT');
+  const killTimer = setTimeout(() => { try { rec.child.kill('SIGKILL'); } catch { /* exited */ } }, 3000);
+  killTimer.unref?.();
   await rec.closed;
+  clearTimeout(killTimer);
   const pcm = Buffer.concat(rec.chunks);
   if (pcm.length < MIN_SPEECH_BYTES) return;
   try {
-    // a line Whisper wrote over silence is never typed (core/text/speech-artifacts.js)
-    const text = withoutSpeechArtifacts((await transcribeWav(pcmToWav(pcm))).text);
+    // Strip silence hallucinations, repair mis-heard domain words, and clean spacing before typing.
+    const text = normalizeSpacing(autoRepair(withoutSpeechArtifacts((await transcribeBuffer(pcmToWav(pcm))).text)));
     // one hold's words after the last's, never interleaved
     if (text) run.typing = run.typing.then(() => typeText(text));
   } catch (err) {
@@ -143,6 +181,10 @@ export const startSystemDictation = async () => {
   if (running) return true;
   const settings = readSystemDictation();
   if (!settings.on) return false;
+  if (isExternalVoiceDictateRunning()) {
+    log.info('external voice-dictate daemon is active — skipping duplicate Neuma keyboard listener (shared whisper sidecar remains active)');
+    return false;
+  }
   const ready = await systemDictationReadiness();
   if (!ready.ready) {
     log.warn('dictation in every app is on but not ready', { missing: ready.missing.map((m) => m.id) });

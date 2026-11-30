@@ -142,7 +142,7 @@ describe('the lead sources, read as they answer (pure)', () => {
   });
 
   test('free sources come first and need no key; the people source names the operator\'s own key', () => {
-    expect(Object.entries(LEAD_SOURCES).map(([id, s]) => [id, s.kind, s.key])).toEqual([['base-protocols', 'companies', null], ['base-tokens', 'companies', null], ['from-fits', 'companies', null], ['company-index', 'companies', null], ['hunter-discover', 'companies', 'hunter'], ['tomba-discover', 'companies', 'tomba'], ['apollo-discover', 'companies', 'apollo'], ['hunter', 'people', 'hunter'], ['tomba', 'people', 'tomba'], ['apollo', 'people', 'apollo']]);
+    expect(Object.entries(LEAD_SOURCES).map(([id, s]) => [id, s.kind, s.key])).toEqual([['base-protocols', 'companies', null], ['defi-protocols', 'companies', null], ['defi-chains', 'companies', null], ['yc-companies', 'companies', null], ['web-search', 'companies', null], ['npi-registry', 'companies', null], ['sec-edgar', 'companies', null], ['github-orgs', 'companies', null], ['base-tokens', 'companies', null], ['from-fits', 'companies', null], ['company-index', 'companies', null], ['hunter-discover', 'companies', 'hunter'], ['tomba-discover', 'companies', 'tomba'], ['apollo-discover', 'companies', 'apollo'], ['hunter', 'people', 'hunter'], ['tomba', 'people', 'tomba'], ['apollo', 'people', 'apollo']]);
     for (const id of ['hunter', 'tomba', 'tomba-secret', 'apollo']) expect(getService(id), id).toMatchObject({ kind: 'service', group: 'Lead data', requiresKey: true });
     // Tomba's two values are two rows (Design note, 2026-11-18: […]).
     expect([getService('tomba').keyEnv, getService('tomba-secret').keyEnv]).toEqual(['TOMBA_API_KEY', 'TOMBA_API_SECRET']);
@@ -174,6 +174,8 @@ describe('GATHERING through the real stack (gnosis)', () => {
     process.env.NEUMA_CONNECTIONS_PATH = path.join(tmp, 'connections.json');
     setWorkspacesRoot(path.join(tmp, 'workspaces'));
     me = await fullAuth();
+    // The paid lead-data rule is the install owner's, at the desk: this wallet is seated the way the first local sign-in seats it.
+    await (await import('../../backend/services/install-owner.js')).recordFirstLocalOwner(me.address);
     for (const [i, id] of ['merc', 'scout'].entries()) {
       await workspace.create(id);
       await fs.writeFile(path.join(tmp, 'workspaces', id, 'owner.json'), JSON.stringify({ wallet: me.address, claimedAt: 1 }));
@@ -264,8 +266,8 @@ describe('GATHERING through the real stack (gnosis)', () => {
     // Gathered again, the same list adds nothing.
     expect(await act('merc', { type: 'sales/gather', segment: await segmentId(), source: 'base-protocols' })).toMatchObject({ status: 'error', error: expect.stringMatching(/Nothing new was gathered/) });
     const briefing = await mercatorBriefingSection(conn('merc'));
-    expect(briefing).toMatch(/Candidates gathered, waiting for your score \(2;/);
-    expect(briefing).toContain('Syntetika — syntetika.io — $13,000,000 locked on Base, 100% of all it holds');
+    expect(briefing).toContain('2 gathered companies wait to be screened: a lead run does it');
+    expect(briefing).not.toContain('Syntetika — syntetika.io'); // counted, never quoted: the run reads its page
     expect((await request(app).get('/api/v1/revenue/lead-engine').use(as)).body.candidates).toHaveLength(2);
   });
 
@@ -297,7 +299,7 @@ describe('GATHERING through the real stack (gnosis)', () => {
     const scored = await act('merc', limitless);
     expect(scored.status).toBe('ok');
     expect((await readCandidates(me.address)).find((c) => c.domain === 'limitless.exchange').state).toBe('scored');
-    expect(await mercatorBriefingSection(conn('merc'))).toMatch(/waiting for your score \(2;/);
+    expect(await mercatorBriefingSection(conn('merc'))).toContain('2 gathered companies wait to be screened');
   });
 
   test('the sales seat manages its own campaigns: opens one, files an audience under it, edits, archives, reopens; deletes only an empty one', async () => {
@@ -420,7 +422,7 @@ describe('GATHERING through the real stack (gnosis)', () => {
     const browsed = await act('merc', { type: 'sales/candidates', segment: await segmentId(), source: 'hunter-discover', minPeople: 1 });
     expect(browsed.status, browsed.error).toBe('ok');
     expect(browsed.content).toMatch(/^The pool of this audience: \d+ companies — \d+ waiting to be scored, \d+ with addresses at Hunter/);
-    expect(browsed.content).toContain('Index Coop — indexcoop.com — 1-10 people — 31 addresses at Hunter (21 named people, 10 general)');
+    expect(browsed.content).toContain('Index Coop — indexcoop.com — from hunter-discover — 1-10 people — 31 addresses at Hunter (21 named people, 10 general)');
     expect(browsed.content).not.toContain('NMKR');
     // THE FILTER: the reasonable kept on the shortlist, the rest passed over with why; verify reads only the shortlist.
     expect((await act('merc', { type: 'sales/shortlist', segment: await segmentId(), minPeople: 1, why: 'Hunter holds named people there' })).content).toMatch(/^1 company of ".+" kept on the shortlist: Hunter holds named people there\.\n- Index Coop — indexcoop\.com/);
@@ -451,7 +453,7 @@ describe('GATHERING through the real stack (gnosis)', () => {
     expect(await act('merc', { type: 'sales/find-address', domain: 'limitless.exchange', name: 'Ada' })).toMatchObject({ status: 'error', error: expect.stringMatching(/full name, first and last/) });
     expect(await act('merc', { type: 'sales/find-address', domain: 'stranger.example', name: 'Ada Lovelace' })).toMatchObject({ status: 'error', error: expect.stringMatching(/not a company you gathered or pooled/) });
     const ada = await act('merc', { type: 'sales/find-address', domain: 'limitless.exchange', name: 'Ada Lovelace' });
-    expect(ada.content).toBe('Ada Lovelace at limitless.exchange: ada@limitless.exchange — the address exists (Hunter checked it); seen on https://limitless.exchange/team (1 credit spent). File them under people in sales/prospect with this address and that page, then sales/lead.');
+    expect(ada.content).toBe('Ada Lovelace at limitless.exchange: ada@limitless.exchange — the address exists (Hunter checked it); seen on https://limitless.exchange/team (1 credit spent). A lead run confirms it, files the lead and writes its first email (sales/run {segment, from: "validate"}); to move a lead already filed to this person, sales/lead {lead, person, email, emailSource}.');
     expect((await act('merc', { type: 'sales/find-address', domain: 'limitless.exchange', name: 'Guess Work' })).content).toMatch(/^Hunter GUESSED guess\.work@limitless\.exchange .* It is not kept, and you do not write to it \(1 credit spent\)\.$/);
     expect((await act('merc', { type: 'sales/find-address', domain: 'limitless.exchange', name: 'No Body' })).content).toMatch(/Hunter holds no address for No Body at limitless\.exchange \(no credit spent\)/);
     expect(await spend()).toMatchObject({ spent: 6 });

@@ -31,11 +31,14 @@ const keyed = { configured: true, binding: null };
 const ids = (list) => list.map((c) => c.neumaId);
 
 describe('who is offered as a holder', () => {
-  test('only the marketing-seated: the seated CMO first, a Legatus, then the platform crew', () => {
-    const offered = holderCandidates(A);
-    expect(ids(offered)).toEqual(['a-keir', 'a-galen', 'witness-xai-Basunor']);
+  test('only the sovereign marketing-seated: the seated CMO first, a Legatus, then sovereign crew (never a witness)', () => {
+    const offered = holderCandidates({
+      ...A,
+      crew: [{ neumaId: 'a-plain', kind: 'neuma' }, { neumaId: 'witness-xai-Basunor', kind: 'witness' }],
+    });
+    expect(ids(offered)).toEqual(['a-keir', 'a-galen', 'a-plain']);
     expect(offered.map((c) => c.seat)).toEqual(['CMO', 'LEGATUS', 'CREW']);
-    expect(offered.find((c) => c.neumaId === 'witness-xai-Basunor').witness).toBe(true);
+    expect(ids(holderCandidates(A))).toEqual(['a-keir', 'a-galen']);
   });
 
   test('never another house member — not the CTO, not communications, not the unseated', () => {
@@ -89,8 +92,8 @@ describe('the house with no CMO', () => {
   test('no CMO and no holder: the no-seat state, nothing auto-bound, posting blocked', () => {
     const s = holderStanding({ channel: keyed, ...A, cmoLaneId: null, released: false });
     expect(s).toMatchObject({ state: 'no-seat', cmo: null, autoBind: null, blocked: true });
-    // the Legatus and the crew stay offered for a deliberate change
-    expect(ids(s.offered)).toEqual(['a-galen', 'witness-xai-Basunor']);
+    // the Legatus stays offered for a deliberate change; witnesses on the crew are never offered custody
+    expect(ids(s.offered)).toEqual(['a-galen']);
   });
 
   test('a house with no marketing seat at all offers no one', () => {

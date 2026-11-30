@@ -15,7 +15,7 @@ const crypto = require('node:crypto');
 const vaultCrypto = require('./vault-crypto.cjs');
 const vaultStore = require('./vault-store.cjs');
 const { normalizeTxRequest } = require('./tx-content.cjs');
-const { readMessage } = require('./message-content.cjs');
+const { readMessage, describeTypedData } = require('./message-content.cjs');
 const { writeFileAtomic } = require('../key-lock/atomic-file.cjs');
 
 const DEFAULT_IDLE_MS = 15 * 60 * 1000; // auto-lock after 15 min with no signing
@@ -330,6 +330,34 @@ const createWalletService = (config) => {
     return payload.secret;
   };
 
+  // Main-process V3 keystore export & import (P6-10): key material is encrypted
+  // or decrypted inside main and never crosses IPC in plaintext.
+  const exportKeystore = async (id, walletPassword, filePassword) => {
+    const targetId = resolveId(id);
+    const targetFilePw = filePassword ?? walletPassword;
+    const check = assessPassword(targetFilePw);
+    if (!check.ok) throw new Error(check.reason);
+    let payload;
+    if (walletPassword === null || walletPassword === undefined) {
+      payload = { type: 'mnemonic', secret: revealMadeMnemonic(targetId) };
+    } else {
+      const envelope = vaultStore.readVault(vaultPath(targetId), outerSeal);
+      if (!envelope) throw new Error('No wallet found.');
+      payload = openStored(envelope, walletPassword);
+    }
+    return signerFromPayload(payload).encrypt(targetFilePw);
+  };
+
+  const importKeystore = async (keystoreJson, password) => {
+    const check = assessPassword(password);
+    if (!check.ok) throw new Error(check.reason);
+    const wallet = await ethers.Wallet.fromEncryptedJson(String(keystoreJson), password);
+    if (wallet.mnemonic && wallet.mnemonic.phrase) {
+      return importMnemonic(wallet.mnemonic.phrase, password);
+    }
+    return importPrivateKey(wallet.privateKey, password);
+  };
+
   const remove = (id, password) => {
     const targetId = resolveId(id);
     const envelope = vaultStore.readVault(vaultPath(targetId), outerSeal);
@@ -372,8 +400,10 @@ const createWalletService = (config) => {
     return guardedSign({ type: 'sign', message: shown, address: signer?.address }, (s) => s.signMessage(sign));
   };
 
-  const signTypedData = async (domain, types, value) =>
-    guardedSign({ type: 'signTypedData', domain, types, value, chainId: getChainId() }, (s) => s.signTypedData(domain, types, value));
+  const signTypedData = async (domain, types, value) => {
+    const { canonical } = describeTypedData(domain, types, value);
+    return guardedSign({ type: 'signTypedData', domain, types, value: canonical, chainId: getChainId() }, (s) => s.signTypedData(domain, types, canonical));
+  };
 
   const sendTransaction = async (tx) => {
     // Resolve the pinned chain BEFORE the confirm dialog so the CHAIN field
@@ -382,7 +412,7 @@ const createWalletService = (config) => {
     // read "8453" while correctly signing for 84532). Pinned, the signature
     // binds our chain and a lying or wrong-chain RPC fails safe.
     const request = normalizeTxRequest(tx, getChainId());
-    return guardedSign({ type: 'transaction', ...request }, async (s) => {
+    return guardedSign({ type: 'transaction', ...request, from: request.from || signer?.address, ...(request.type !== undefined ? { txType: request.type } : {}) }, async (s) => {
       const rpc = await getRpcProvider();
       if (!rpc) throw new Error('No RPC provider available.');
       return (await s.connect(rpc).sendTransaction(request)).hash;
@@ -407,6 +437,8 @@ const createWalletService = (config) => {
     lock: lockAndNotify,
     revealMnemonic,
     revealSecret,
+    exportKeystore,
+    importKeystore,
     remove,
     signMessage,
     signTypedData,

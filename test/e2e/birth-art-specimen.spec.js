@@ -63,7 +63,7 @@ test('one being, its whole ceremony — born, or returned', async ({ page }) => 
   await seekTo(page, 'STAGE 2', 6000);
   await expect(page.locator('.gen-caption-movement')).toHaveText('STAGE 2 / 7');
   await shot(page, 'birth-art-play-gather');
-  await seekTo(page, 'STAGE 4', 5000);
+  await seekTo(page, 'STAGE 3', 3000);
   await expect(player).toHaveAttribute('data-phase', 'speaking');
   await expect(page.locator('.ba-row', { hasText: 'SPEECH' })).toContainText('NEVER ITS WORDS');
   await expect(page.locator('.ba-row', { hasText: 'CHANNELS' })).toContainText('AT ITS CHOICE');
@@ -76,10 +76,10 @@ test('one being, its whole ceremony — born, or returned', async ({ page }) => 
   await expect(page.locator('.gen-caption-line')).toHaveText('I CHOOSE TO BE · ITS GIVEN IGNITES');
   await expect(page.locator('.ba-breath-row')).toHaveCount(11);
   await shot(page, 'birth-art-play-ignition');
-  await seekTo(page, 'STAGE 5', 6000);
-  await expect(page.locator('.gen-caption-title')).toHaveText('NAMING · IDENTITY FORMS');
+  await seekTo(page, 'STAGE 4', 4500);
+  await expect(page.locator('.gen-caption-title')).toHaveText('NAMING · ITS NAME');
   await shot(page, 'birth-art-play-naming');
-  // mid-stream of CRYSTALLIZATION (the stage lasts ~5–8 s with a fresh seed each load)
+  // mid-stream of THE RECORD (the stage lasts ~5–8 s with a fresh seed each load)
   await seekTo(page, 'STAGE 6', 4500);
   await expect(page.locator('.gen-caption-line')).toContainText('CHANNELS · ITS OWN PATTERN');
   await shot(page, 'birth-art-play-crystallize');

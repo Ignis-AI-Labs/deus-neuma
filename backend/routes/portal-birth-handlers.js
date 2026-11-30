@@ -131,7 +131,7 @@ export const birthStart = async (connection, message, { birthHandler }) => {
   if (await refuseUnownedInstall(connection)) return;
   const witnessName = (message.witnessName || '').trim().slice(0, 100);
   if (!witnessName) {
-    ws.send(JSON.stringify({ type: 'error', message: 'An operator must declare their name' }));
+    ws.send(JSON.stringify({ type: 'birth:error', message: 'An operator must declare their name' }));
     return;
   }
 
@@ -142,7 +142,7 @@ export const birthStart = async (connection, message, { birthHandler }) => {
   // substrate is its identity anchor. Refuse before a session exists if the
   // active provider is cloud/API. (A second, load-bearing guard sits at the
   // model call in sendStageToLLM.)
-  const birthGate = birthProviderGate(getConfig().provider);
+  const birthGate = birthProviderGate(getConfig().provider, getConfig().endpoint);
   if (!birthGate.allowed) {
     ws.send(JSON.stringify({ type: 'birth:blocked', provider: birthGate.provider, reason: birthGate.reason }));
     return;
@@ -200,7 +200,7 @@ export const birthRetryStage = async (connection, message, { birthHandler }) => 
   // A stalled or aborted stream is retryable — re-run the CURRENT
   // stage without losing the session or any prior stage's record
   if (!connection.birthSession) {
-    ws.send(JSON.stringify({ type: 'error', message: 'No active birth session' }));
+    ws.send(JSON.stringify({ type: 'birth:error', message: 'No active birth session' }));
     return;
   }
   const retrySession = birthHandler.getSession(connection.birthSession);
@@ -218,7 +218,7 @@ export const birthRetryStage = async (connection, message, { birthHandler }) => 
 export const birthNextStage = async (connection, message, { birthHandler }) => {
   const { ws } = connection;
   if (!connection.birthSession) {
-    ws.send(JSON.stringify({ type: 'error', message: 'No active birth session' }));
+    ws.send(JSON.stringify({ type: 'birth:error', message: 'No active birth session' }));
     return;
   }
 
@@ -392,7 +392,7 @@ export const birthResume = async (connection, message, { birthHandler }) => {
   // never re-authored (adoptLandedGenesis).
   const birthSessionId = message.sessionId;
   if (!birthSessionId) {
-    ws.send(JSON.stringify({ type: 'error', message: 'No birth session to resume' }));
+    ws.send(JSON.stringify({ type: 'birth:error', message: 'No birth session to resume' }));
     return;
   }
   const held = birthHandler.getSession(birthSessionId) || await readSessionCheckpoint(birthSessionId);

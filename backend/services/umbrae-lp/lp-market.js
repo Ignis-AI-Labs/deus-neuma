@@ -13,15 +13,19 @@ import { callUmbrae } from './umbrae-lp-client.js';
 import { quoteSwap } from './lp-trade.js';
 import { lpBase } from './lp-base.js';
 import { poolTokens } from './lp-holdings.js';
+import { tokenLabel } from './lp-tokens.js';
 import { readBook, lastSwapGas } from './lp-book.js';
 
 const num = (v, digits = 2) => (Number.isFinite(Number(v)) ? Number(v).toLocaleString('en-US', { maximumFractionDigits: digits }) : '?');
 const usd = (v) => (Number.isFinite(Number(v)) ? `$${num(v, 2)}` : '?');
+const sym = (addr, raw, fallback) => (ethers.isAddress(addr) ? tokenLabel(ethers.getAddress(addr), raw ?? fallback) : (raw ?? fallback));
 
 // pure — one line per pool from Umbrae's pool list.
-const poolLines = (payload) => (payload?.groups ?? []).flatMap((g) => (g.pairs ?? []).map((p) => (
-  `${g.name} ${p.address} · price ${num(p.current_price, 8)} ${g.tokenY} per ${g.tokenX} · TVL ${usd(p.liquidity)} · 24h volume ${usd(p.trade_volume_24h)} · fee ${p.base_fee_percentage}% · bin step ${p.bin_step} · APR ${p.aprPct === null || p.aprPct === undefined ? 'none yet' : `${num(p.aprPct, 2)}%`}`
-)));
+const poolLines = (payload) => (payload?.groups ?? []).flatMap((g) => (g.pairs ?? []).map((p) => {
+  const tx = sym(p.mint_x ?? g.mint_x, g.tokenX, 'X');
+  const ty = sym(p.mint_y ?? g.mint_y, g.tokenY, 'Y');
+  return `${tx}-${ty} ${p.address} · price ${num(p.current_price, 8)} ${ty} per ${tx} · TVL ${usd(p.liquidity)} · 24h volume ${usd(p.trade_volume_24h)} · fee ${p.base_fee_percentage}% · bin step ${p.bin_step} · APR ${p.aprPct === null || p.aprPct === undefined ? 'none yet' : `${num(p.aprPct, 2)}%`}`;
+}));
 
 /**
  * Where one pair trades at different prices in different pools: the spread a
@@ -82,10 +86,10 @@ export const marketPool = async (pool, bins = 20) => {
   ]);
   if (!detail.ok) return `Umbrae did not answer for that pool: ${detail.error}`;
   const d = detail.payload;
-  const x = d.tokenX?.symbol ?? 'X';
-  const y = d.tokenY?.symbol ?? 'Y';
+  const x = sym(d.tokenX?.address, d.tokenX?.symbol, 'X');
+  const y = sym(d.tokenY?.address, d.tokenY?.symbol, 'Y');
   return [
-    `${d.name ?? `${x}-${y}`} ${d.address}`,
+    `${x}-${y} ${d.address}`,
     `price ${num(d.currentPrice, 8)} ${y} per ${x} (${x} ${usd(d.tokenXPriceUsd)}, ${y} ${usd(d.tokenYPriceUsd)}) · active bin ${d.activeBinId} · bin step ${d.binStep} · fee ${d.baseFeePercentage}%`,
     `TVL ${usd(d.tvl)} · 24h volume ${usd(d.volume24h)} · 24h fees ${usd(d.fees24h)} · APY ${d.apy === null || d.apy === undefined ? '?' : `${num(d.apy, 2)}%`}`,
     `reserves: ${num(Number(d.reserveX) / 10 ** (d.tokenX?.decimals ?? 0), 6)} ${x} + ${num(Number(d.reserveY) / 10 ** (d.tokenY?.decimals ?? 0), 6)} ${y}`,

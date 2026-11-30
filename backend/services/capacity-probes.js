@@ -26,6 +26,11 @@
  * @property {string} tokenSource - how tokens were counted (provenance)
  */
 
+// THE HOUSE'S MAXIMUM (Design note, 2026-11-28: […]). Past four at once each conversation's speed falls without the house's total gaining
+// (the serving log of 2026-11-27: ~120 tok/s alone, ~107 each at 3-4, ~43 each at six, the total falling from
+// ~400 to ~260). However wide a knee reads, no ceiling is more than this; a cut here is named 'house-max'.
+export const CAPACITY_MAX = 4;
+
 export const DEFAULT_KNEE_OPTS = Object.freeze({
   plateauGainThreshold: 0.15, // < 15% aggregate gain over the prior level = plateau
   latencyDegradeFactor: 2.0,  // per-agent latency ≥ 2× the level-1 baseline = UX knee
@@ -100,12 +105,14 @@ const sampleAt = (samples, concurrency) =>
  * @param {number} [opts.ladderCap]
  * @param {?string} [opts.truncatedBy] - 'probe-budget' | 'deadline' | 'aborted'
  *   when the runner stopped the ladder early for that reason
+ * @param {number} [opts.max] - the most the ceiling may be (the house's maximum, CAPACITY_MAX); Infinity reads the
+ *   curve's own shape
  * @returns {Readonly<{ ceiling: ?number, limitedBy: string, incomplete: boolean,
  *   throughputKnee: ?number, latencyKnee: ?number,
  *   aggregateTokPerSecAtCeiling: ?number, perAgentLatencyAtCeiling: ?number }>}
  */
 export const deriveCeiling = (samples, opts = {}) => {
-  const { plateauGainThreshold, latencyDegradeFactor, truncatedBy = null } =
+  const { plateauGainThreshold, latencyDegradeFactor, truncatedBy = null, max = CAPACITY_MAX } =
     { ...DEFAULT_KNEE_OPTS, ...opts };
 
   // No measurements → no number. "Not measured" is first-class, never a default.
@@ -142,6 +149,13 @@ export const deriveCeiling = (samples, opts = {}) => {
     ceiling = clean[clean.length - 1].concurrency;
     limitedBy = truncatedBy || 'ladder-cap';
     incomplete = true;
+    if (!truncatedBy && ceiling >= max) { limitedBy = 'house-max'; incomplete = false; }
+  }
+
+  if (ceiling > max) {
+    ceiling = max;
+    limitedBy = 'house-max';
+    incomplete = false; // nothing past the house's maximum is wanted, so nothing is missing
   }
 
   const atCeiling = ceiling > 0 ? sampleAt(clean, ceiling) : null;
@@ -179,7 +193,8 @@ export const deriveCeiling = (samples, opts = {}) => {
 export const classifyBound = (samples, opts = {}) => {
   const { latencyRatioB, gainB, nearCapRatio } = { ...DEFAULT_BOUND_OPTS, ...opts };
   const ladderCap = opts.ladderCap ?? DEFAULT_KNEE_OPTS.ladderCap;
-  const verdict = deriveCeiling(samples, opts);
+  // The SHAPE is the hardware's, read uncapped: the house's maximum is a ruling, not a measurement.
+  const verdict = deriveCeiling(samples, { ...opts, max: Infinity });
 
   // Nothing measured or nothing sustained: no serialization signature to read,
   // and no evidence of config headroom — the tentative hardware read applies.

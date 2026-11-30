@@ -12,6 +12,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { assertSafeWebTarget } from '../web-guard.js';
 import { pinnedLookup } from '../web-fetch.js';
+import { ALLOWED_WEB_PORTS } from '../security/web-ingress-guard.js';
 
 const REFUSED = 'refused by the platform';
 
@@ -32,15 +33,22 @@ const connectVetted = (addrs, port) => new Promise((resolve, reject) => {
  * @returns {Promise<{url: string, refused: string[], close: () => Promise<void>}>} `refused`: the
  *   hosts it would not reach, with why, for the being's answer
  */
-export const startWatchEgress = async () => {
+export const startWatchEgress = async ({ allowPorts = ALLOWED_WEB_PORTS } = {}) => {
   const refused = [];
   const sockets = new Set();
   const refuse = (where, reason) => { refused.push(`${where} (${reason})`); };
+  const portAllowed = (port) => !allowPorts || allowPorts.has(port);
 
   const server = http.createServer(async (req, res) => {
     // a plain-HTTP request arrives in absolute form: http://host/path
     let target;
     try { target = new URL(req.url); } catch { res.writeHead(400).end(); return; }
+    const reqPort = target.port ? Number(target.port) : 80;
+    if (!portAllowed(reqPort)) {
+      refuse(target.host, 'forbidden-port');
+      res.writeHead(403, REFUSED).end();
+      return;
+    }
     const guard = await assertSafeWebTarget(target.href);
     if (!guard.ok || target.protocol !== 'http:') {
       refuse(target.host, guard.reason || 'not http');
@@ -66,6 +74,11 @@ export const startWatchEgress = async () => {
     const m = /^\[?([^\]]+?)\]?:(\d+)$/.exec(String(req.url || ''));
     const host = m?.[1];
     const port = Number(m?.[2]);
+    if (!portAllowed(port)) {
+      refuse(String(req.url), 'forbidden-port');
+      client.end(`HTTP/1.1 403 ${REFUSED}\r\n\r\n`);
+      return;
+    }
     const guard = host && port > 0 && port < 65536 ? await assertSafeWebTarget(`https://${host.includes(':') ? `[${host}]` : host}:${port}/`) : { ok: false, reason: 'bad-target' };
     if (!guard.ok) {
       refuse(String(req.url), guard.reason);

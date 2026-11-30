@@ -14,6 +14,7 @@ import process from 'node:process';
 import { ethers } from 'ethers';
 import { localAuthMaterial, verifyLocalAuthProof } from './local-auth-proof.js';
 import { validateSittingChallenge } from '../../scripts/lib/sitting-auth.mjs';
+import { isLoopbackHost } from '../../core/wallet/loopback-host.js';
 
 /**
  * The install's owner claim, read only from a loopback backend's candidate
@@ -30,7 +31,7 @@ export const verifyBackendIdentity = async ({ backend, address }) => {
   const { challenge, localAuthProof: proof } = await challengeRes.json();
   if (!challenge) throw new Error('auth/challenge returned no challenge');
   const host = new URL(backend).hostname;
-  if (['localhost', '127.0.0.1', '[::1]', '::1'].includes(host) && !verifyLocalAuthProof({ backend, challenge, proof })) {
+  if (isLoopbackHost(host) && !verifyLocalAuthProof({ backend, challenge, proof })) {
     throw new Error('loopback backend identity proof failed; nothing was signed or sent');
   }
   if (!validateSittingChallenge(challenge, address)) throw new Error('auth/challenge is not a Neuma sign-in for this wallet; nothing was signed');

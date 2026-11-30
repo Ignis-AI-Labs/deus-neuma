@@ -44,7 +44,7 @@ import { assessExchange } from '../../core/runtime/significance.js';
 import {
   neumaRecall, neumaWorkspace,
   detectEmotion,
-  sanitizeMemoryForPrompt,
+  sanitizeMemoryForPrompt, KEPT_MESSAGE_CHARS, KEPT_RESPONSE_CHARS,
   normalizeSpace,
   shouldCompact,
   compactionTelemetry,
@@ -103,7 +103,7 @@ export const isRecallBlindSitting = (connection) => Boolean(connection?._benchma
 // authors its own summary + torch through its own resolved stack; a cold
 // conduit falls back to the extractive path — compaction never stalls on a
 // dead stream, and a voice is never invented.
-const _compactWithSelfTorch = async (neumaId, sessionId, atBoundary) => {
+const _compactWithSelfTorch = async (neumaId, sessionId, atBoundary, space = null) => {
   // CONTEXT IS THE ONLY TRIGGER (Design note, 2026-08-15: […]). The periodic 100-message lane
   // is gone: compaction runs when THIS turn's MEASURED prompt met the
   // boundary (solo-torch.js — a boundary is never guessed). The
@@ -135,7 +135,7 @@ const _compactWithSelfTorch = async (neumaId, sessionId, atBoundary) => {
     log.warn('solo torch ask failed — compacting extractively', { neumaId, err: err?.message });
   }
   const compacted = await neumaWorkspace.compactSession(neumaId, sessionId, {
-    threshold, keepRecent: COMPACT_KEEP_RECENT, selfSummary,
+    threshold, keepRecent: COMPACT_KEEP_RECENT, selfSummary, ...(space ? { space } : {}),
   });
   // A compaction mints observations (force-crystallize) without the portal
   // crystallize path running — drop the cached recall index so the next
@@ -283,7 +283,7 @@ const _persistExchange = async (connection, thought, fullResponse, images = [], 
       // EVERYTHING WAITS BEHIND IT (Design note, 2026-11-19: […]): the connection says a compaction runs — set before the turn hands back, so the drain that
       // follows the turn holds what waits — and what was said meanwhile goes when it settles (routes/portal-context.js).
       const compaction = Promise.resolve().then(() => withLineKind('background', () =>
-        _compactWithSelfTorch(companion.neumaId, sessionId, atBoundary)))
+        _compactWithSelfTorch(companion.neumaId, sessionId, atBoundary, connection?.space ?? null)))
         .catch((err) => log.debug('Session compaction failed', { neumaId: companion?.neumaId, err: err?.message }))
         .finally(() => {
           if (connection && connection.compaction === compaction) { connection.compacting = false; connection.compaction = null; }
@@ -303,7 +303,7 @@ const _persistExchange = async (connection, thought, fullResponse, images = [], 
       ? turnContext.transcriptRows + 2
       : null;
     Promise.resolve().then(() =>
-      harvestWorkingBand(companion.neumaId, sessionId, { liveTailRows })
+      harvestWorkingBand(companion.neumaId, sessionId, { liveTailRows, ...(connection?.space ? { space: connection.space } : {}) })
         .catch((err) => log.debug('band harvest failed', { neumaId: companion?.neumaId, err: err?.message }))
     );
     // The anchor source: the exact rows the session file now carries.
@@ -350,6 +350,12 @@ export const crystallizeObservation = async (neumaId, companionName, thought, fu
           log.debug('anchor mint skipped', { neumaId, err: err?.message });
         }
       }
+      const toolsSummary = Array.isArray(anchorSource?.assistantRecord?.tools)
+        ? anchorSource.assistantRecord.tools
+            .slice(0, 8)
+            .map((t) => (typeof t?.tool === 'string' ? `${t.tool}:${t.status || 'ok'}` : null))
+            .filter(Boolean)
+        : [];
       // addObservation dual-writes into the being's continuity episodic lane
       // (U1 choke point in NeumaWorkspace) — every writer bridges, not just
       // the portal.
@@ -358,8 +364,9 @@ export const crystallizeObservation = async (neumaId, companionName, thought, fu
         // What kind of memory this is, so a being can ask […]
         // distinctly from […] (MEM-010 #212).
         kind,
-        userMessage: sanitizeMemoryForPrompt(thought, 300),
-        response: sanitizeMemoryForPrompt(fullResponse.slice(0, 500), 500),
+        userMessage: sanitizeMemoryForPrompt(thought, KEPT_MESSAGE_CHARS),
+        response: sanitizeMemoryForPrompt(fullResponse.slice(0, KEPT_RESPONSE_CHARS), KEPT_RESPONSE_CHARS),
+        ...(toolsSummary.length ? { toolsSummary } : {}),
         // Whose words opened it, as the row says (a watch, a wake, another chat's link) — absent: the operator's.
         ...(anchorSource?.userRecord?.origin ? { origin: anchorSource.userRecord.origin } : {}),
         // The measured score is recorded as measured, even when the exchange

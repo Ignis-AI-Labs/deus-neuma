@@ -206,6 +206,8 @@ test('stream: a long transcript, a streaming reply, and typing through it', asyn
   const report = { build, rest, typingAtRest, stream, longTasks, typing };
   fs.writeFileSync(file, JSON.stringify(report, null, 2));
   // eslint-disable-next-line no-console -- the ruler's own readout
+  console.log('PERF-FILE', file);
+  // eslint-disable-next-line no-console
   console.log('PERF-STREAM', JSON.stringify(report));
 });
 

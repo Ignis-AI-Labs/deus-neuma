@@ -20,6 +20,7 @@ import WebSocket from 'ws';
 import fs from 'fs/promises';
 import path from 'path';
 import { createTempDir } from '../helpers/temp-fs.js';
+import { makeInstallOwner } from '../helpers/install-owner-kit.js';
 import {
   generateChallenge, verifySignature, createSessionToken,
 } from '../../backend/services/auth.js';
@@ -38,6 +39,7 @@ const readCheckpoint = async (id) => JSON.parse(await fs.readFile(checkpointPath
 
 const makeAuthToken = async () => {
   const keypair = generateKeypair();
+  await makeInstallOwner(keypair.address);
   const challenge = generateChallenge(keypair.address);
   const signature = await signMessage(keypair.privateKey, challenge);
   return createSessionToken(verifySignature(keypair.address, challenge, signature));

@@ -24,8 +24,10 @@ import { assessThreats } from '../security/assess-service.js';
 import { selectWatchedRepo } from '../security/attack-surface.js';
 import { watchStoreFor } from '../security/watch-store.js';
 import { circuitBreaker } from '../security/circuit-breaker.js';
+import { isSwitchedConnection, setConnection, setAllConnectionsOff } from '../connections/connection-switches.js';
 import { notAffectedEvidence } from '../security/verdict-evidence.js';
 import { securityFileFixIntent } from './security-fix.js';
+import { readInstallOwner, standingIn } from '../install-owner.js';
 
 const ASSESS_STATUSES = Object.freeze(['not_affected', 'confirmed', 'mitigated', 'needs_operator']);
 const BREAKER_ACTIONS = Object.freeze(['block_source', 'unblock_source', 'lock_remote', 'release_remote', 'set_auto_containment']);
@@ -149,6 +151,13 @@ export const securityEscalateIntent = Object.freeze({
   },
 });
 
+const ownerRefusal = async (connection) => {
+  const standing = standingIn(await readInstallOwner().catch(() => null), connection?.walletAddress);
+  return standing === 'owner' || standing === 'co-owner'
+    ? null
+    : { ok: false, status: 'denied', reason: 'machine-wide security controls belong only to the install owner house' };
+};
+
 export const securityCircuitBreakerIntent = Object.freeze({
   name: 'security/circuit-breaker',
   policyTool: 'security.circuit-breaker',
@@ -158,6 +167,8 @@ export const securityCircuitBreakerIntent = Object.freeze({
   validate: async (payload, { connection }) => {
     const seat = await seatRefusal(connection);
     if (seat) return seat;
+    const owner = await ownerRefusal(connection);
+    if (owner) return owner;
     if (!BREAKER_ACTIONS.includes(payload?.action)) {
       return invalid(`action must be one of ${BREAKER_ACTIONS.join(' | ')}`);
     }
@@ -177,6 +188,42 @@ export const securityCircuitBreakerIntent = Object.freeze({
   },
 });
 
+export const securityConnectionOffIntent = Object.freeze({
+  name: 'security/connection-off',
+  policyTool: 'security.connection-off',
+  fieldsForPrompt: '{id?, airGap?, includeWeb?, reason}',
+  descriptionForPrompt: 'CSO ONLY. Silence outbound platform egress: either flip one switched connection OFF ({id, reason}) or activate Air-Gap mode ({airGap: true, includeWeb?, reason}) to turn every switched connection OFF at once.',
+  availableFor: securityScanIntent.availableFor,
+  validate: async (payload, { connection }) => {
+    const seat = await seatRefusal(connection);
+    if (seat) return seat;
+    const owner = await ownerRefusal(connection);
+    if (owner) return owner;
+    if (typeof payload?.reason !== 'string' || !payload.reason.trim()) {
+      return invalid('every egress shutoff carries a reason');
+    }
+    if (payload?.airGap === true) {
+      return { ok: true, value: { airGap: true, includeWeb: payload.includeWeb === true, reason: payload.reason.trim() } };
+    }
+    const id = typeof payload?.id === 'string' ? payload.id.trim() : '';
+    if (!id || !isSwitchedConnection(id)) {
+      return invalid('name a valid switched connection {id} or pass {airGap: true}');
+    }
+    return { ok: true, value: { airGap: false, id, reason: payload.reason.trim() } };
+  },
+  summarize: (payload) => (payload?.airGap === true
+    ? `activate Air-Gap mode (all platform switches OFF${payload.includeWeb ? ' + web OFF' : ''}) — ${String(payload?.reason ?? '').slice(0, 100)}`
+    : `turn connection "${payload?.id ?? '?'}" OFF — ${String(payload?.reason ?? '').slice(0, 100)}`),
+  execute: async (value) => {
+    if (value.airGap) {
+      const summary = await setAllConnectionsOff({ includeWeb: value.includeWeb });
+      return { ok: true, detail: `Air-Gap mode active: turned OFF [${summary.turnedOff.join(', ') || 'none already on'}]${summary.webDisabled ? '; web access disabled' : ''}.` };
+    }
+    await setConnection(value.id, false);
+    return { ok: true, detail: `Connection "${value.id}" turned OFF.` };
+  },
+});
+
 export const securityIntents = Object.freeze([
-  securityScanIntent, securityAssessIntent, securityEscalateIntent, securityCircuitBreakerIntent, securityFileFixIntent,
+  securityScanIntent, securityAssessIntent, securityEscalateIntent, securityCircuitBreakerIntent, securityConnectionOffIntent, securityFileFixIntent,
 ]);

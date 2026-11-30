@@ -150,7 +150,9 @@ const pause = (ms, signal) => new Promise((resolve) => {
  * @returns {Promise<{ok: true, mediaId: string}|{ok: false, status?: number, detail: string}>}
  */
 export const uploadMedia = async (credentials, file, { signal, retryWaitsMs = UPLOAD_RETRY_WAITS_MS } = {}) => {
-  if (!credentials) return { ok: false, detail: 'X credentials are not configured' };
+  if (!credentials?.apiKey || !credentials?.apiSecret || !credentials?.accessToken || !credentials?.accessSecret) {
+    return { ok: false, detail: 'X OAuth 1.0a credentials are not configured' };
+  }
   let result = await uploadOnce(credentials, file, signal);
   let tries = 1;
   for (const ms of retryWaitsMs) {

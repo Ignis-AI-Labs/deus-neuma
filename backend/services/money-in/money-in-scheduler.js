@@ -11,9 +11,12 @@
 // impure (timers; the scan's RPC + fs).
 
 import { chainSettings } from '../chain/chain-access.js';
+import { isConnectionOn } from '../connections/connection-switches.js';
 import { listHouses } from './watch-set.js';
 import { scanHouse } from './money-in-scan.js';
 import { createLogger } from '../logger.js';
+
+const CHAIN_SYNC_CONNECTION = 'chain-sync';
 
 const log = createLogger('MoneyIn.Scheduler');
 
@@ -30,6 +33,7 @@ export const moneyInTick = async () => {
   if (running) return { skipped: 'previous scan still running', houses: 0 };
   running = true;
   try {
+    if (!isConnectionOn(CHAIN_SYNC_CONNECTION)) return { skipped: 'chain-sync switch off', houses: 0 };
     if (!(await chainSettings.isEnabled())) return { skipped: 'chain access off', houses: 0 };
     const houses = await listHouses();
     for (const house of houses) {

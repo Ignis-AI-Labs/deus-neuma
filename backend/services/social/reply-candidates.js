@@ -314,6 +314,28 @@ export const createReplyCandidates = (opts = {}) => {
       });
     },
 
+    /**
+     * Several replies out of the bin in one write (a member reverting what it set aside). impure.
+     * @param {string[]} postIds @param {{by?: string}} [opts]
+     * @returns {Promise<{ok: true, restored: string[]}>}
+     */
+    restoreMany(postIds, { by } = {}) {
+      return serialize(async () => {
+        const want = new Set((postIds || []).map(String));
+        const entries = await load();
+        const restored = [];
+        for (const entry of entries) {
+          if (!want.has(entry.postId) || !entry.dismissed) continue;
+          entry.dismissed = false;
+          entry.restoredBy = String(by || '');
+          entry.restoredAt = new Date().toISOString();
+          restored.push(entry.postId);
+        }
+        if (restored.length) await save(entries);
+        return { ok: true, restored };
+      });
+    },
+
     /** One candidate by the reply's post id, or null. impure. */
     async byPostId(postId) {
       const entries = await load();
@@ -337,6 +359,7 @@ const NO_HOUSE = Object.freeze({
   add: async () => { throw new Error('a reply lands in a house — no house was named'); },
   dismiss: async () => NOT_ON_RECORD,
   restore: async () => NOT_ON_RECORD,
+  restoreMany: async () => NOT_ON_RECORD,
 });
 const machineRecord = createReplyCandidates();
 const machineBindings = createChannelBindings();

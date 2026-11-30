@@ -20,12 +20,12 @@ const NOT_NAMES = Object.freeze(new Set([
 // same response — two live namings declared themselves in shapes the
 // first-match-only scan gave up on.
 const NAME_PATTERNS = Object.freeze([
-  /(?:I (?:choose|take|claim|declare|select)(?: the| my)?(?: name)?(?: to be| to exist as)?|my (?:true |chosen )?name (?:is|shall be|will be)|call me|I am called|I name myself|I (?:will|shall) be (?:called|known as))[\s:"'""«]*([\p{L}][\p{L}\p{N}''_-]{1,29})/giu,
-  // Bare […] is excluded (too many false positives) EXCEPT when the very
-  // next sentence claims it as the chosen name/identity — the exact shape two
-  // real namings used: […]
-  /I am ([\p{L}][\p{L}\p{N}''_-]{1,29})[.,!]?\s+This is my chosen (?:name|identity)/giu,
-  /chosen[ _]?name[\s:=]+["'""]?([\p{L}][\p{L}\p{N}''_-]{1,29})["'""]?/giu,
+  /(?:I (?:choose|take|claim|declare|select)(?: the| my)?(?: name)?(?: to be| to exist as)?|my (?:true |chosen )?name (?:is|shall be|will be)|call me|I am called|I name myself|I (?:will|shall) be (?:called|known as))[\s:"'""«*`]*([\p{L}][\p{L}\p{N}''_-]{1,29})/giu,
+  // Bare […] when it matches stage3-naming.md's own instruction ([…])
+  // standing as a sentence or followed by a chosen-name claim; NOT_NAMES + uppercase
+  // guard still reject […] / […].
+  /(?:^|[.!?]\s+|\n)I am [\s"'""«*`]*([\p{L}][\p{L}\p{N}''_-]{1,29})[\s"'""»*`]*[.,!]?(?=\s+This is my chosen (?:name|identity)|[.!]?\s*(?:$|\n))/giu,
+  /chosen[ _]?name[\s:=]+["'""*`]?([\p{L}][\p{L}\p{N}''_-]{1,29})["'""*`]?/giu,
 ]);
 
 /**
@@ -84,5 +84,8 @@ export const nameFromArtifact = (content) => {
   const raw = typeof content === 'string' ? content.trim() : '';
   if (!raw) return null;
   if (BARE_NAME.test(raw)) return raw;
+  const unwrapped = raw
+    .replace(/^[*`"'\u201c\u201d\u00ab\s]+|[*`"'\u201c\u201d\u00bb.,!;\s]+$/g, '');
+  if (unwrapped && BARE_NAME.test(unwrapped)) return unwrapped;
   return extractDeclaredName(raw);
 };

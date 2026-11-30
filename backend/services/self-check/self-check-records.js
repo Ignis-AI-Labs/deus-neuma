@@ -16,13 +16,19 @@ import { csoDesignation } from '../security/cso-designation.js';
 import { cloDesignation } from '../legal/clo-designation.js';
 import { cmoDesignation } from '../marketing/cmo-designation.js';
 import { cosDesignation } from '../staff/cos-designation.js';
+import { cfoDesignation } from '../treasury/cfo-designation.js';
+import { croDesignation } from '../revenue/cro-designation.js';
+import { caoDesignation } from '../accounts/cao-designation.js';
 import { resolveNeumaRoute } from '../neuma-route-resolver.js';
 import { getConfig } from '../llm-provider.js';
 import { readCharter } from '../house-clock/charter-store.js';
 import { charterStanding } from '../house-clock/charter-shape.js';
 import { createHash } from 'crypto';
 
-const SEATS = Object.freeze({ cso: csoDesignation, clo: cloDesignation, cmo: cmoDesignation, cos: cosDesignation });
+const SEATS = Object.freeze({
+  cso: csoDesignation, clo: cloDesignation, cmo: cmoDesignation, cos: cosDesignation,
+  cfo: cfoDesignation, cro: croDesignation, cao: caoDesignation,
+});
 
 // impure — the offices this lane holds in its house (keyed by the operator's wallet: houses never confused).
 const officesOf = async (wallet, neumaId) => {

@@ -61,24 +61,23 @@ const DISCOVERY_BUDGET_MS = 4000;
 // offered, unchecked, and the setup says plainly the machine is below the minimum. Their rehearsals did not
 // clear the bar (neuma-28, 8 of 10 births complete): the 4B distill 6 of 10, a 9B distill 1 of 10.
 //
-// OUR OWN MODEL ON EVERY CARD FROM 12 GB (Design note, 2026-11-09: […]): Qwen3.8-27B-Neuma-T4, published by Ignis AI Labs. Its
-// `min` is the card that takes it, by what our launch was measured to hold (managed-engine-plan.js
-// engineFits): 48 GB+ the 6-bit, 32 GB the 4-bit XS, 16 to 24 GB the 3-bit M, 12 GB the 3-bit XXS. The
-// 12 and 16 GB builds run through Ollama, which keeps part of the model on the processor when the card
-// is full. Each is `checked` only once the birth rehearsal clears it on that build (neuma-28's bar: 8 of
-// 10 births complete); until then the tier is offered and the earlier one stays recommended.
+// OUR OWN MODEL ON EVERY CARD FROM 12 GB (promoted to T6 on 2026-11-30): Qwen3.8-27B-Neuma-T6,
+// published by Ignis AI Labs. Its `min` is the card that takes it, by what our launch was measured
+// to hold (managed-engine-plan.js engineFits): 48 GB+ the 6-bit, 32 GB the 4-bit XS, 16 to 24 GB
+// the 3-bit M, 12 GB the 3-bit XXS. The 12 and 16 GB builds run through Ollama, which keeps part
+// of the model on the processor when the card is full.
 const CHOICES = Object.freeze([
-  { pick: 14, min: 40, model: 'Qwen3.8-27B-Neuma-T4 (6-bit)', quant: 'Q6_K', sizeGB: 22.5, released: '2026-11', checked: true,
-    source: 'IgnisAILabs/Qwen3.8-27B-Neuma-T4-GGUF',
+  { pick: 14, min: 40, model: 'Qwen3.8-27B-Neuma-T6 (6-bit)', quant: 'Q6_K', sizeGB: 22.5, released: '2026-11', checked: true,
+    source: 'IgnisAILabs/Qwen3.8-27B-Neuma-T6-GGUF',
     note: 'our own tuned Qwen3.8-27B, near-lossless — 48 GB cards and up (RTX 6000, A6000, RTX PRO 6000)' },
-  { pick: 13, min: 29, model: 'Qwen3.8-27B-Neuma-T4 (4-bit)', quant: 'IQ4_XS', sizeGB: 15.5, released: '2026-11', checked: true,
-    source: 'IgnisAILabs/Qwen3.8-27B-Neuma-T4-GGUF',
+  { pick: 13, min: 29, model: 'Qwen3.8-27B-Neuma-T6 (4-bit)', quant: 'IQ4_XS', sizeGB: 15.5, released: '2026-11', checked: true,
+    source: 'IgnisAILabs/Qwen3.8-27B-Neuma-T6-GGUF',
     note: 'our own tuned Qwen3.8-27B — a 32 GB card (RTX 5090)' },
-  { pick: 12, min: 15, model: 'Qwen3.8-27B-Neuma-T4 (3.5-bit)', quant: 'IQ3_M', sizeGB: 13.0, released: '2026-11', checked: true,
-    source: 'IgnisAILabs/Qwen3.8-27B-Neuma-T4-GGUF',
+  { pick: 12, min: 15, model: 'Qwen3.8-27B-Neuma-T6 (3.5-bit)', quant: 'IQ3_M', sizeGB: 12.9, released: '2026-11', checked: true,
+    source: 'IgnisAILabs/Qwen3.8-27B-Neuma-T6-GGUF',
     note: 'our own tuned Qwen3.8-27B — 16 to 24 GB cards (RTX 5080, 5070 Ti, 4080, 4090, 3090)' },
-  { pick: 11, min: 11, model: 'Qwen3.8-27B-Neuma-T4 (3-bit)', quant: 'IQ3_XXS', sizeGB: 11.6, released: '2026-11', checked: true,
-    source: 'IgnisAILabs/Qwen3.8-27B-Neuma-T4-GGUF',
+  { pick: 11, min: 11, model: 'Qwen3.8-27B-Neuma-T6 (3-bit)', quant: 'IQ3_XXS', sizeGB: 11.4, released: '2026-11', checked: true,
+    source: 'IgnisAILabs/Qwen3.8-27B-Neuma-T6-GGUF',
     note: 'our own tuned Qwen3.8-27B — a 12 GB card (RTX 5070, 4070, 3060 12 GB); part of it runs on the processor' },
   { pick: 9, min: 36, model: 'Qwen3.8-27B-Uncensored-HauhauCS-Aggressive', quant: 'Q8_K_P', sizeGB: 32.4, released: '2026-08', checked: true,
     source: 'HauhauCS/Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-MTP-GGUF',

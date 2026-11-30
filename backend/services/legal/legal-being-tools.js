@@ -13,6 +13,7 @@ import { LEGAL_APIS, callLegalApi } from './legal-research-api.js';
 import { CITATION_SHAPE, citationRecordsProblem, draftProblem } from './citation-record.js';
 import { runCiteCheck } from './cite-check.js';
 import { noteVerifiedRecords } from './answer-hold.js';
+import { frameUntrustedContent } from '../untrusted-content.js';
 
 const tool = (name, description, properties = {}, required = []) => Object.freeze({
   name,
@@ -137,10 +138,10 @@ export const handleLegalTool = async (ws, connection, neumaPolicy, toolMode, mat
       if (!(await holdsSeat(connection))) {
         throw new Error('legal_research_api is the seated CLO\'s — it spends the house\'s own API keys');
       }
-      const out = await callLegalApi({ api: args?.api, path: args?.path ?? '/', query: args?.query ?? {}, text: args?.text ?? null });
+      const out = await callLegalApi({ api: args?.api, path: args?.path ?? '/', query: args?.query ?? {}, text: args?.text ?? null }, { signal: connection.activeTurn?.signal });
       if (!out.ok) throw new Error(out.error);
       send({ tool: toolId, status: 'ok', summary: `${args?.api} ${String(args?.path ?? '').slice(0, 60)}` });
-      return { tool: toolId, status: 'ok', content: out.text };
+      return { tool: toolId, status: 'ok', content: frameUntrustedContent(out.text, `legal:${args?.api || 'api'}`) };
     }
     if (toolName === 'legal_matter_get') {
       const matter = await (await matterLedgerFor(connection.walletAddress)).get(String(args?.id || ''));

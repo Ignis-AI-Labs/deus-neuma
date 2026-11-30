@@ -183,6 +183,7 @@ const readCalendarForBeing = async (wallet, { from, days, who }) => {
   const pad = (n) => String(n).padStart(2, '0');
   const keyOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const start = from || keyOf(new Date());
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(start))) throw new Error(`from must be a YYYY-MM-DD date, not "${String(start).slice(0, 32)}"`);
   const span = Number.isInteger(days) ? Math.min(Math.max(days, 1), 31) : 7;
   const [y, m, d] = String(start).split('-').map(Number);
   const agenda = await houseAgenda(wallet, { from: start, to: keyOf(new Date(y, m - 1, d + span - 1)) });

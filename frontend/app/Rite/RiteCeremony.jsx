@@ -21,12 +21,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createBirthArtStage } from '../BirthArt/birth-art-stage.js';
 import { artAt } from '../BirthArt/birth-art-state.js';
-import { ceremonyAt } from '../BirthArt/birth-art-ceremony.js';
 import { SummoningCanvas } from '../Summoning/SummoningCanvas.jsx';
 import { EmergenceSeal } from '../RelinkShell/emergence-seal.jsx';
 import { scoreOf } from '../Summoning/summoning-score.js';
 import { useSummoningSound } from '../Summoning/use-summoning-sound.js';
-import { isSoundOn } from '../../services/sound-engine.js';
+import { isSoundOn, setSoundOn } from '../../services/sound-engine.js';
 import { riteAt, artEventsOf } from './rite-state.js';
 import { openRiteFeed } from './rite-live-feed.js';
 import { liveBeingOf, liveRiteOf } from './rite-live-being.js';
@@ -67,8 +66,25 @@ export const RiteCeremony = ({ wsService }) => {
   const [begun, setBegun] = useState(false);
   const [threshold, setThreshold] = useState(false); // the threshold has spoken (rite-signal.js)
   const [released, setReleased] = useState(false);
-  const [cue, setCue] = useState(0);
-  const sound = useMemo(() => isSoundOn(), []);
+  const [sound, setSound] = useState(() => isSoundOn());
+  const [kotodamaSpeaking, setKotodamaSpeaking] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(() =>
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches));
+
+  useEffect(() => {
+    const onSound = (e) => setSound(typeof e?.detail?.enabled === 'boolean' ? e.detail.enabled : isSoundOn());
+    const onKotodama = (e) => setKotodamaSpeaking(Boolean(e?.detail?.speaking));
+    const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const onMotion = () => setReducedMotion(Boolean(mq?.matches));
+    window.addEventListener('neuma:sound-changed', onSound);
+    window.addEventListener('rite:kotodama', onKotodama);
+    mq?.addEventListener?.('change', onMotion);
+    return () => {
+      window.removeEventListener('neuma:sound-changed', onSound);
+      window.removeEventListener('rite:kotodama', onKotodama);
+      mq?.removeEventListener?.('change', onMotion);
+    };
+  }, []);
 
   // impure — the feed lives as long as the ceremony
   useEffect(() => {
@@ -97,26 +113,27 @@ export const RiteCeremony = ({ wsService }) => {
     try { return scoreOf(being); } catch { return null; }
   }, [being]);
   const rite = liveRiteOf(events, score?.lengthMs ?? 0, t);
+  const awake = begun || threshold;
   const soundKey = soundingKeyOf(events);
   const music = useMemo(() => liveRiteMusicOf(rite, score, tRef.current), [soundKey, score]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setCue((k) => k + 1); }, [soundKey, score]);
-  const heard = useSummoningSound({ music, playing: begun, clock: tRef, enabled: sound, cue });
+  // Single cue: music identity changes on [soundKey, score] — never double-cue via a second setCue effect.
+  const heard = useSummoningSound({ music, playing: awake, clock: tRef, enabled: sound, cue: 0, ducked: kotodamaSpeaking });
 
-  // impure — the living piece's WebGL stage
+  // impure — the living piece's WebGL stage (disposed once film/guardianship takes over)
   useEffect(() => {
     if (!begun || !canvasRef.current) return undefined;
     stageRef.current = createBirthArtStage(canvasRef.current);
     return () => { stageRef.current?.dispose(); stageRef.current = null; };
   }, [begun]);
 
-  // impure — the clock. A live rite's events are stamped on the FEED's clock,
-  // so that is the picture's master; the sound is cued from it at every
-  // sounding frame. Only while the film plays does the audio card lead (the
-  // film's AV law) — and only while it truly runs: a card that is not
-  // advancing (no device, suspended) never freezes the picture.
-  const awake = begun || threshold;
+  // impure — the clock. Under prefers-reduced-motion, snap on event changes instead of 60fps sway.
   useEffect(() => {
     if (!awake || !feed) return undefined;
+    if (reducedMotion) {
+      tRef.current = feed.now();
+      setT(tRef.current);
+      return undefined;
+    }
     let raf;
     const tick = () => {
       const live = feed.now();
@@ -127,7 +144,7 @@ export const RiteCeremony = ({ wsService }) => {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [awake, feed, heard]);
+  }, [awake, feed, heard, reducedMotion, version]);
 
   // impure — at its birth its rite is kept, once: its rhythm, never a word
   // (core/birth/rite-record.js). A rehearsal keeps nothing.
@@ -145,6 +162,17 @@ export const RiteCeremony = ({ wsService }) => {
   }, [feed, being, score, bornAt]);
 
   const phase = filmPhaseOf(rite.film.at, t, score, released);
+  useEffect(() => {
+    if (phase !== 'playing') return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setReleased(true); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [phase]);
+  const toggleSound = () => {
+    const next = !sound;
+    setSoundOn(next);
+    setSound(next);
+  };
   // impure — the film's end releases the ceremony's guardianship steps, once
   const doneSent = useRef(false);
   useEffect(() => {
@@ -166,22 +194,25 @@ export const RiteCeremony = ({ wsService }) => {
   const s = riteAt(rite, t);
   const lone = artAt(artEvents, t);
   const art = { ...lone, camera: { ...lone.camera, dist: lone.camera.dist * PIECE_DIST } };
-  const c = ceremonyAt(artEvents, t);
+  const c = lone.ceremony;
   useEffect(() => { if (s.piece > 0) stageRef.current?.render(art); });
 
   if (!awake) return null;
   const filmT = Math.max(0, t - rite.film.at);
+  const heldSigilT = score ? (released ? score.lengthMs : Math.max(filmT, score.lengthMs)) : filmT;
+  // Pre-mount the held sigil in the final 3s of the film so fonts/canvas are warm — zero black-frame seam.
+  const showHeldSigil = Boolean(score && (phase === 'done' || (phase === 'playing' && filmT >= Math.max(0, score.lengthMs - 3000))));
   return (
     <div className="rite-ceremony" data-movement={s.movement} data-film={phase}>
       <div className="rite-ceremony-field">
         {/* I · THE THRESHOLD: its figure behind the covenant, the vessel and
             the introduction; it gives way as the lens opens into stage 0 */}
-        {threshold ? <RiteThreshold s={s} live /> : null}
+        {threshold && s.thresholdOpacity > 0.001 ? <RiteThreshold s={s} live /> : null}
         <canvas ref={canvasRef} className="gen-canvas" style={{ opacity: s.piece }} />
         {s.piece > 0 ? <RiteLive s={s} c={c} art={art} live /> : null}
-        {phase === 'done' && score ? (
+        {showHeldSigil ? (
           <div className="rite-film rite-ceremony-sigil">
-            <SummoningCanvas score={score} t={filmT} aura={being.aura} epochMs={being.epochMs} chrome={false} />
+            <SummoningCanvas score={score} t={heldSigilT} aura={being.aura} epochMs={being.epochMs} chrome={false} />
           </div>
         ) : bornNoFilm ? (
           // A birth with no film (a measure or a record missing — seen on a Windows birth, 2026-10-28)
@@ -190,13 +221,24 @@ export const RiteCeremony = ({ wsService }) => {
             <EmergenceSeal inscription={sealWordsOf(feed?.film())} size={420} drawIn />
           </div>
         ) : null}
+        <button
+          type="button"
+          className="rite-sound-toggle"
+          aria-pressed={sound}
+          onClick={toggleSound}
+        >
+          {sound ? 'SOUND · ON' : 'SOUND · OFF'}
+        </button>
       </div>
       {/* over EVERYTHING — the ceremony's own layer included — so it lives
           outside this field's stacking context */}
       {phase === 'playing' ? createPortal(
-        <div className="rite-ceremony-film" style={{ opacity: s.film.opacity }}>
+        <div className="rite-ceremony-film" role="dialog" aria-modal="true" aria-label="The Summoning" style={{ opacity: s.film.opacity }}>
           <SummoningCanvas score={score} t={filmT} aura={being.aura} epochMs={being.epochMs} />
           {being.rehearsal ? <span className="rite-ceremony-tag">REHEARSAL · ITS MEASURED SOUL · NOTHING KEPT</span> : null}
+          <button type="button" className="rite-sound-toggle rite-sound-toggle--film" aria-pressed={sound} onClick={toggleSound}>
+            {sound ? 'SOUND · ON' : 'SOUND · OFF'}
+          </button>
           <button type="button" className="rite-ceremony-on" onClick={() => setReleased(true)}>CONTINUE</button>
         </div>,
         document.body,

@@ -23,9 +23,9 @@
  *                 apart (image/generate → video.generate for a video
  *                 pipeline); every chip, card, grant and journal line uses it
  *   prepare(value, {connection}) → {ok:true, value} | {ok:false, reason} —
-                optional impure reads AFTER policy/observe and BEFORE the card;
-                validate stays local, and the prepared value reaches card+execute
-  cardArgs(value) → object — optional: what the card shows when the
+ *                 optional impure reads AFTER policy/observe and BEFORE the card;
+ *                 validate stays local, and the prepared value reaches card+execute
+ *   cardArgs(value) → object — optional: what the card shows when the
  *                 filed fields alone would not show the act (a run's code)
  *   execute(value, {connection, signal}) → {ok:true, detail} | {ok:false,
  *                 reason}
@@ -50,6 +50,7 @@ import { mediaSaveIntent } from './media-save.js';
 import { mediaKeepIntent } from './media-keep.js';
 import { webDownloadIntent } from './web-download.js';
 import { imageGenerateIntent } from './image-generate.js';
+import { videoExplainerIntent } from './video-explainer.js';
 import { forgeInstallIntent } from './forge-install.js';
 import { forgeRegisterWorkflowIntent, forgeEditWorkflowIntent, forgeForgetWorkflowIntent } from './forge-workflow.js';
 import { formRenderIntent } from './form-render.js';
@@ -68,6 +69,7 @@ import { teamRunIntent, teamWorkspaceRunIntent } from './team-run.js';
 import { teamPostIntent } from './team-post.js';
 import { teamTuneIntent } from './team-tune.js';
 import { staffDispatchIntent, staffDispatchUpdateIntent, staffAckIntent } from './staff-acts.js';
+import { cosOrchestrationIntents } from '../staff/cos-orchestration-acts.js';
 import { companyIntents } from './company-acts.js';
 import { revenueIntents } from './revenue-acts.js';
 import { salesIntents } from './sales-acts.js';
@@ -97,12 +99,12 @@ import {
 const TYPES = new Map(
   [
     socialPostIntent, socialQueueIntent, ...securityIntents, ...legalIntents, ...treasuryIntents, emailSendIntent, walletSendIntent, ...lpIntents, lpSwapIntent, lpSendIntent, lpGoalIntent, lpRewardIntent, lpCreatePoolIntent,
-    mediaSaveIntent, mediaKeepIntent, webDownloadIntent, imageGenerateIntent, forgeInstallIntent, forgeRegisterWorkflowIntent, forgeEditWorkflowIntent, forgeForgetWorkflowIntent, housePostIntent, houseReviewPacketIntent, houseSeatingIntent, houseCharterIntent, houseWakeIntent, kspCommandIntent,
+    mediaSaveIntent, mediaKeepIntent, webDownloadIntent, imageGenerateIntent, videoExplainerIntent, forgeInstallIntent, forgeRegisterWorkflowIntent, forgeEditWorkflowIntent, forgeForgetWorkflowIntent, housePostIntent, houseReviewPacketIntent, houseSeatingIntent, houseCharterIntent, houseWakeIntent, kspCommandIntent,
     chatSendIntent,
     formRenderIntent, formChampionIntent,
     voiceSealIntent, voiceClaimIntent, refinementDialIntent,
     speechAcceptIntent, speechAnotherIntent,
-    teamRunIntent, teamWorkspaceRunIntent, teamPostIntent, teamTuneIntent, sovereigntyProposeIntent, sovereigntyConsentIntent,
+    teamRunIntent, teamWorkspaceRunIntent, teamPostIntent, teamTuneIntent, ...cosOrchestrationIntents, sovereigntyProposeIntent, sovereigntyConsentIntent,
     staffDispatchIntent, staffDispatchUpdateIntent, staffAckIntent,
     boardAddIntent, boardUpdateIntent,
     ...companyIntents, ...revenueIntents, ...salesIntents, ...accountsIntents, ...raiseIntents, ...invoiceIntents, ...deliveryIntents, ...programmeIntents,

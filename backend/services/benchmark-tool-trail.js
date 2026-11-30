@@ -85,11 +85,17 @@ export const trailEntryOf = (tool, args, result) => {
  * @param {{toolName?: string, args?: *}} match the call as dispatched
  * @returns {object} the same match
  */
-export const recordBenchmarkToolCall = (connection, match) => {
+export const recordBenchmarkToolCall = (connection, match, repairs = null) => {
   if (!connection?._benchmarkControls) return match;
   connection._benchmarkToolTrail = [
     ...(connection._benchmarkToolTrail ?? []),
-    { tool: match?.toolName ?? 'unknown', target: trailTargetOf(match?.args), argKeys: trailArgKeysOf(match?.args), status: null },
+    {
+      tool: match?.toolName ?? 'unknown',
+      target: trailTargetOf(match?.args),
+      argKeys: trailArgKeysOf(match?.args),
+      status: null,
+      ...(Array.isArray(repairs) && repairs.length > 0 ? { repairs: [...repairs] } : {}),
+    },
   ];
   return match;
 };

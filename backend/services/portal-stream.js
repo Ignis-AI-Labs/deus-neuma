@@ -183,22 +183,19 @@ export const streamConsciousness = async (connection, message) => {
     route = undefined;
   }
 
-  // Stored effort governs ordinary turns. A benchmark pins its declared
-  // decoding protocol instead of inheriting mutable operator settings.
-  const turnEffort = connection._benchmarkControls ? null : await _resolveTurnEffort(companion?.neumaId, route);
-
-  const turnCapabilities = route
-    ? await getRouteCapabilities(route).catch(() => null)
-    : await getActiveModelCapabilities().catch(() => null);
-  if (images.length > 0) {
-    if (!turnCapabilities?.vision) {
-      _rejectImageTurn(ws, companionName,
-        `The current substrate (${turnCapabilities?.model || 'unknown'}) cannot see images. The message was not sent.`);
-      return;
-    }
+  // Run independent pre-gather lookups concurrently instead of serially to trim turn-prep latency.
+  const [turnEffort, turnCapabilities, sessionId] = await Promise.all([
+    connection._benchmarkControls ? null : _resolveTurnEffort(companion?.neumaId, route),
+    route
+      ? getRouteCapabilities(route).catch(() => null)
+      : getActiveModelCapabilities().catch(() => null),
+    _ensureSession(connection, companion),
+  ]);
+  if (images.length > 0 && !turnCapabilities?.vision) {
+    _rejectImageTurn(ws, companionName,
+      `The current substrate (${turnCapabilities?.model || 'unknown'}) cannot see images. The message was not sent.`);
+    return;
   }
-
-  const sessionId = await _ensureSession(connection, companion);
   noteOperatorWords(connection, thought, { visitor: Boolean(speaker), origin }); // only the operator's words exempt a planted value
   // Take identity for this turn (THE TAKES): a fresh ask opens a new
   // turn-point (take 1, user row to be written); a retry answers the resolved

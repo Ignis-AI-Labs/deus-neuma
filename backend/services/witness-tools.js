@@ -43,7 +43,8 @@ import { applyProtocolGuard } from './protocol-guard.js';
 import { collectPathArgs, createSandboxedCallTool, isWriteOperation } from './tool-sandbox.js';
 import { withFsPrimitives, withFsRouting, fsPolicyTarget, fsRetiredHint } from './fs-primitives.js';
 import { retiredToolHint } from './intents/retired-tools.js';
-import { unknownToolHint, unreadArgsResult } from './tool-hud.js';
+import { doorRefusal, unknownToolHint, unreadArgsResult } from './tool-hud.js';
+import { unsmashAgainstCatalog } from './tool-admission.js';
 import { ensureFocusGroundReachable } from './focus-ground.js';
 import { noteTurnSandboxSource, ensureTurnSandbox } from './turn-sandbox.js';
 import { handleCodingTool, handleContextTool } from './witness-coding-tools.js';
@@ -117,7 +118,7 @@ const WITNESS_DEFAULTS = Object.freeze({
   // MCP server that happened to be named `skill`. Observe mode still holds it
   // (`use_skill` is not a READ_TOOL) — the same held-in-observe the neuma has.
   skill: Object.freeze({
-    allowed: Object.freeze(['use_skill']), denied: Object.freeze([]), requireApproval: Object.freeze([]),
+    allowed: Object.freeze(['use_skill', 'skill_search']), denied: Object.freeze([]), requireApproval: Object.freeze([]),
   }),
   // A peer reading ITS OWN wallet address and public balance (ruling, 2026-07-26).
   // Declared so the catalog STAMP matches what actually happens: the wallet
@@ -247,6 +248,7 @@ export const toolsForWitness = async (connection, sourceRoot, { nativeTools = fa
   // The flight check reports the surface THIS turn is holding — the stamped
   // catalog, the sandbox, and the craft — so it reads them from here rather
   // than assembling a second set that could differ from the one in flight.
+  connection._turnPolicyState = { defaults: WITNESS_DEFAULTS, policy, operatorPolicy, direct: connection.sandboxEnabled === false };
   connection._turnCatalog = stamped;
   connection._turnSkills = skills;
   // Disclosure is TURN state: every new turn opens with nothing disclosed,
@@ -268,8 +270,15 @@ export const processWitnessToolCalls = async (ws, connection, calls, catalog, sa
   await readExecutionToolPolicy(laneId);
   await ensureFocusGroundReachable(connection);
   const sandboxedCall = withFsRouting(createSandboxedCallTool(mcpService, connection, neumaWorkspace));
-  for (const match of calls) {
+  for (const rawMatch of calls) {
     if (connection.activeTurn?.signal.aborted) break;
+    const match = unsmashAgainstCatalog(rawMatch, [], connection._turnCatalog);
+    const doorErr = doorRefusal(match);
+    if (doorErr) {
+      sendToolEvent(ws, connection.companion, { tool: doorErr.tool, status: doorErr.status, detail: doorErr.error });
+      results.push(doorErr);
+      continue;
+    }
     if (match._argsError !== undefined) { results.push(unreadArgsResult(match.tool || match.toolName, match._argsError)); continue; }
     const identity = toolIdentity(match, connection._turnCatalog);
     if (!identity) {
@@ -278,9 +287,21 @@ export const processWitnessToolCalls = async (ws, connection, calls, catalog, sa
       const holders = (connection._turnCatalog || []).filter((t) => t?.name === bare);
       // a name two servers hold is ambiguous, not unknown — the plain refusal names that truth
       const hint = fsRetiredHint(bare) || retiredToolHint(tool)
-        || (holders.length > 1 ? null : unknownToolHint(bare, connection._turnCatalog, match.server || null));
+        || (holders.length > 1 ? null : unknownToolHint(bare, connection._turnCatalog, match.server || null, connection._turnIntents));
       sendToolEvent(ws, connection.companion, { tool, status: 'unavailable', ...(hint ? { detail: hint } : {}) });
       results.push({ tool, status: 'unavailable', error: hint || 'tool identity was not uniquely advertised for this witness' });
+      continue;
+    }
+    if (identity.definition?.access === 'denied') {
+      const tool = `${identity.server}/${identity.toolName}`;
+      const mode = normalizeToolMode(connection.toolMode);
+      const error = mode === 'observe'
+        ? 'held by observe mode — your operator is watching, not acting'
+        : mode === 'visitor'
+          ? 'not available in visitor mode'
+          : 'your operator has denied this tool';
+      sendToolEvent(ws, connection.companion, { tool, status: 'denied', detail: error });
+      results.push({ tool, status: 'denied', error });
       continue;
     }
     // The one argument check (tool-args-check.js) — the being seat's, word for word.
@@ -355,11 +376,7 @@ export const processWitnessToolCalls = async (ws, connection, calls, catalog, sa
       continue;
     }
 
-    const gate = await gateWitnessAct(ws, connection, identity, args);
-    if (!gate.ok) {
-      results.push(gate.result);
-      continue;
-    }
+    // Cheap/rogue check BEFORE any approval card (ONE-CARD / rogue-before-card invariant).
     const argsCheck = checkToolArgs(identity.server, identity.toolName, args, {
       grantCovers: (rawArgs) => collectPathArgs(rawArgs)
         .some((p) => sensitiveGrantCovers(connection._sensitiveGrants, isWriteOperation(identity.toolName) ? 'edit' : 'read', p)),
@@ -370,7 +387,12 @@ export const processWitnessToolCalls = async (ws, connection, calls, catalog, sa
       results.push({ tool, status: 'unsafe_args', error: argsCheck.reason });
       continue;
     }
-    // Scope AFTER the tool tier, exactly as the neuma runtime orders it.
+    const gate = await gateWitnessAct(ws, connection, identity, args);
+    if (!gate.ok) {
+      results.push(gate.result);
+      continue;
+    }
+    // Scope AFTER the tool tier, once rogue checks have already cleared.
     if (!(await witnessPathScopeGate(ws, connection, identity, args))) {
       results.push({
         tool: `${identity.server}/${identity.toolName}`,
@@ -397,7 +419,7 @@ export const processWitnessToolCalls = async (ws, connection, calls, catalog, sa
         tool, status: 'ok', summary: identity.toolName, detail: content.slice(0, 2000),
         // Structured target, so the desk's FILES tree can re-list what changed.
         // A move/copy points at the NEW path — the file that stands there now.
-        ...((() => { const p = (identity.toolName === 'edit' && typeof args?.destination === 'string' && args.destination) || collectPathArgs(args)[0]; return p ? { path: p } : {}; })()),
+        ...((() => { const p = (['edit', 'copy', 'move'].includes(identity.toolName) && typeof args?.destination === 'string' && args.destination) || collectPathArgs(args)[0]; return p ? { path: p } : {}; })()),
       });
       // `sight` RIDES THE RESULT. The sandbox stamps it when a read carried an
       // image (fs-sight.js), and this loop's own return leg reads it back with

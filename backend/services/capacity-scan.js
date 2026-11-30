@@ -20,7 +20,9 @@ import { reachSubstrate } from './substrate-reach.js';
 import { deriveCeiling, classifyBound, DEFAULT_KNEE_OPTS } from './capacity-probes.js';
 import { withLineExempt } from './substrate-lease.js';
 
-export const DEFAULT_LADDER = Object.freeze([1, 2, 4, 8, 16, 32, 64]);
+// The ladder climbs no higher than the house's maximum (capacity-probes.js CAPACITY_MAX, Design note, 2026-11-28: a scan never
+// puts more requests at once on the model server than the house would ever run.
+export const DEFAULT_LADDER = Object.freeze([1, 2, 4]);
 export const DEFAULT_LIMITS = Object.freeze({
   maxTotalProbes: 900,      // 1 probe = 1 concurrent HTTP request
   perRunDeadlineMs: 300_000,
@@ -28,8 +30,10 @@ export const DEFAULT_LIMITS = Object.freeze({
 export const DEFAULT_PROBE = Object.freeze({
   // Fixed synthetic prompt: the scan measures the RIG, not any being — no
   // DNA/soul assembly, no per-neuma variance in what must be a substrate fact.
-  prompt: 'Count from 1 to 20, one number per line. Output only the numbers.',
-  maxTokens: 64,
+  // Sized for ~256 tokens of sustained prose/reasoning decode so per-request
+  // HTTP/prefill overhead does not dominate fast speculative decoders (e.g. DFlash2).
+  prompt: 'Explain how a modern GPU executes parallel matrix multiplication and why memory bandwidth often limits token generation speed during autoregressive decoding. Cover thread blocks, shared memory tiling, and KV-cache reads in clear prose.',
+  maxTokens: 256,
   temperature: 0,
 });
 export const REPEATS_PER_LEVEL = 5; // ratified: ±15% tolerance via median-of-5

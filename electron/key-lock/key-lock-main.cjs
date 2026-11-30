@@ -45,7 +45,8 @@ const safeStorageSeal = (safeStorage) => ({
  * @param {{app: Electron.App, safeStorage: Electron.SafeStorage}} deps
  */
 const openAtRestKeys = async ({ app, safeStorage }) => {
-  if (!app.isPackaged || process.env.NEUMA_KEY_LOCK === '0') return false;
+  // Packaged builds always enforce key-lock (never bypassable via NEUMA_KEY_LOCK=0).
+  if (!app.isPackaged) return false;
   const seal = safeStorageSeal(safeStorage);
   const file = secretsFile();
   let result = lock.openKeyLock({ file, seal, holdsData: holdsSealedData });
@@ -68,21 +69,27 @@ const openAtRestKeys = async ({ app, safeStorage }) => {
 /** Is this launch's backend fed by the lock? */
 const lockActive = () => opened !== null;
 
-/** impure — answer one backend's request for its keys. */
+/** impure — answer one backend's request for its keys (one-shot per child). */
 const attachBackend = (child) => {
   if (!opened) return;
   backends.add(child);
+  let sent = false;
   child.on('exit', () => backends.delete(child));
   child.on('message', (message) => {
-    if (message?.type !== 'neuma:at-rest-keys?' || !opened) return;
+    if (sent || message?.type !== 'neuma:at-rest-keys?' || !opened) return;
+    sent = true;
     child.send({ type: 'neuma:at-rest-keys', keys: opened.keys, backend: opened.backend, kitPending: opened.kitPending });
   });
 };
 
-// impure — every live backend learns the kit is saved
+// impure — every live backend learns the kit status changed
 const kitSaved = () => {
   opened = { ...opened, kitPending: false };
   for (const child of backends) if (child.connected) child.send({ type: 'neuma:kit-saved' });
+};
+const kitPending = () => {
+  opened = { ...opened, kitPending: true };
+  for (const child of backends) if (child.connected) child.send({ type: 'neuma:kit-pending' });
 };
 
 /**
@@ -104,7 +111,7 @@ const registerKeyLockIpc = ({ ipcMain, safeStorage, isDesk, getWindow }) => {
   // The kit is shown in the trusted window and never returned to the page (kit-doors.cjs).
   const doors = kitDoors({
     lock, gate: secretGate(getWindow), file: secretsFile, seal, keys: () => opened.keys,
-    onSaved: kitSaved, onReplaced: () => { opened = { ...opened, kitPending: true }; },
+    onSaved: kitSaved, onReplaced: kitPending,
   });
   handle('keyLock:revealKit', guarded(doors.revealKit));
   handle('keyLock:confirmKit', guarded(doors.confirmKit));

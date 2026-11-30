@@ -100,7 +100,7 @@ router.post('/local/:id/launch', requireInstallOwner, async (req, res) => {
   const { timeoutMs, skipSync } = req.body || {};
   try {
     const status = await launch(req.params.id, {
-      timeoutMs: typeof timeoutMs === 'number' ? timeoutMs : 180_000,
+      ...(typeof timeoutMs === 'number' ? { timeoutMs } : {}),
       skipSync: skipSync === true,
     });
     res.json(status);

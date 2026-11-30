@@ -45,6 +45,24 @@
       "tokenizerSha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3",
       "trainerModelId": "Qwen/Qwen3.8-27B",
       "trainerRevision": "1d4bf0f2ff6012fd82039f2fa52739d0dd7c60c0"
+    },
+    {
+      "baseArtifactSha256": "f5c702d8820d36fb55985bb238fc83ee3a313e920f4b752a437c3a6a9e14e4c8",
+      "baseModelIdentitySha256": "55160b0b27c81bb22fc204f79777c6ee244341e1c0004f065f7356b49d6595ea",
+      "servingArtifactSha256": "8b4a0035f052b25027025e0fb3168faba19371e0e476eabd25921a8886bd4b62",
+      "servingModel": "qwen3.8-27b-neuma-t5-q6k",
+      "tokenizerSha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3",
+      "trainerModelId": "Qwen/Qwen3.8-27B",
+      "trainerRevision": "1d4bf0f2ff6012fd82039f2fa52739d0dd7c60c0"
+    },
+    {
+      "baseArtifactSha256": "f5c702d8820d36fb55985bb238fc83ee3a313e920f4b752a437c3a6a9e14e4c8",
+      "baseModelIdentitySha256": "3097327b15224b2706a2f91cee5457ee2158ae498637ab53ea6d18262fa5d8ad",
+      "servingArtifactSha256": "ac2893e8a8f1a1a6b477ee3693eeba9575337adbeb3c0b0e9ce97a5d79a78927",
+      "servingModel": "qwen3.8-27b-neuma-t6.2-q6k",
+      "tokenizerSha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3",
+      "trainerModelId": "Qwen/Qwen3.8-27B",
+      "trainerRevision": "1d4bf0f2ff6012fd82039f2fa52739d0dd7c60c0"
     }
   ]
 }

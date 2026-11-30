@@ -32,7 +32,12 @@ export const driveSelfSeal = ({ wsService, neumaId, onStatus = () => {} }) =>
       wsService.off('birth:seal_tx', onTx);
       wsService.off('birth:sealed', onSealed);
       wsService.off('birth:seal_error', onError);
+      wsService.off('disconnection', onDisconnect);
       resolve(outcome);
+    };
+
+    const onDisconnect = () => {
+      done({ ok: false, error: 'Connection lost while placing the seal — reconnect and try again.' });
     };
 
     const onError = (data) => {
@@ -81,6 +86,7 @@ export const driveSelfSeal = ({ wsService, neumaId, onStatus = () => {} }) =>
     wsService.on('birth:seal_tx', onTx);
     wsService.on('birth:sealed', onSealed);
     wsService.on('birth:seal_error', onError);
+    wsService.on('disconnection', onDisconnect);
 
     onStatus('PREPARING THE SEAL — assembling and preflighting on chain…');
     wsService.send('birth:seal_preflight', { neumaId });

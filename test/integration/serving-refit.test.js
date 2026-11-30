@@ -8,7 +8,10 @@ import { withEnv } from '../helpers/with-env.js';
 import {
   resolveServingLaunchConfig, selectSubstrateModel, startSupervised, stopSupervised,
 } from '../../backend/services/llama-server-supervisor.js';
-import { refitServing } from '../../backend/services/serving-refit.js';
+import { growServingPool, refitServing } from '../../backend/services/serving-refit.js';
+import { validatedServingLaunchConfig } from '../../backend/services/serving-launch-config.js';
+import { servedRunSlots } from '../../backend/services/serving-fit.js';
+import { lastActivity } from '../../backend/services/substrate-idle.js';
 
 const freePort = () => new Promise((resolve) => {
   const server = createServer();
@@ -36,6 +39,7 @@ import { existsSync, readFileSync } from 'node:fs';
 const port = Number(process.argv[process.argv.indexOf('--port') + 1]);
 const context = Number(process.argv[process.argv.indexOf('-c') + 1]);
 const model = process.argv[process.argv.indexOf('--model') + 1];
+const parallel = Number(process.argv[process.argv.indexOf('--parallel') + 1]);
 http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'application/json' });
   if (req.url === '/slots') {
@@ -44,7 +48,7 @@ http.createServer((req, res) => {
   }
   let weights = '';
   try { weights = readFileSync(model, 'utf8'); } catch {}
-  res.end(JSON.stringify({ status: 'ok', model_path: model, weights, context, pid: process.pid }));
+  res.end(JSON.stringify({ status: 'ok', model_path: model, weights, context, parallel, pid: process.pid }));
 }).listen(port, '127.0.0.1');
 `);
   const bin = path.join(dir, 'server-bin');
@@ -137,5 +141,62 @@ describe('same-server context refit', () => {
     } finally {
       await new Promise((resolve) => foreign.close(resolve));
     }
+  }, 15000);
+});
+
+// THE IDLE RE-FIT's door (Design note, 2026-11-24, […]): the same real supervisor and spawn path,
+// a stand-in server on an ephemeral port that answers what its own argv says.
+describe('the idle re-fit relaunch', () => {
+  const withServer = async (label, fn) => {
+    const dir = await createTempDir(label);
+    const { bin, busyFile } = await makeServerBin(dir);
+    const model = path.join(dir, 'model.gguf');
+    await writeFile(model, 'same-weights');
+    const port = await freePort();
+    await withEnv('LLAMA_SERVER_BIN', bin, () => withEnv('LLAMA_SERVER_MODEL', model, () =>
+      withEnv('LLAMA_SERVER_URL', `http://127.0.0.1:${port}`, () =>
+        withEnv('SUBSTRATE_CONTEXT_LENGTH', '4096', () => fn({ launch: resolveServingLaunchConfig(process.env), port, busyFile })))));
+  };
+
+  test('relights the same server once, leaving the share and the idle clock as they were', async () => {
+    await withServer('serving-refit-grow', async ({ launch, port, busyFile }) => {
+      await startSupervised(launch);
+      const before = await health(port);
+      const quietSince = lastActivity();
+
+      expect(await growServingPool(launch)).toEqual({ status: 'igniting' });
+      expect(await growServingPool(launch)).toEqual({ status: 'busy', reason: 'relaunch-in-flight' });
+      expect(await waitFor(async () => {
+        const next = await health(port);
+        return next && next.pid !== before.pid;
+      })).toBe(true);
+      expect(await health(port)).toMatchObject({ weights: 'same-weights', context: 4096 });
+      expect(lastActivity()).toBe(quietSince);
+      const saved = JSON.parse(await readFile(path.join(process.env.NEUMA_SUBSTRATE_CLAIM_DIR, 'serving-fit.json'), 'utf8'));
+      expect(saved.sharePct).toBeUndefined();
+
+      await writeFile(busyFile, 'processing');
+      let refused = null;
+      expect(await waitFor(async () => {
+        refused = await growServingPool(launch);
+        return refused.status === 'busy' && refused.reason === undefined;
+      })).toBe(true);
+    });
+  }, 30000);
+
+  test('a house at rest stays at rest: nothing is started', async () => {
+    await withServer('serving-refit-rest', async ({ launch, port }) => {
+      expect(await growServingPool(launch)).toEqual({ status: 'not-serving' });
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      expect(await health(port)).toBeNull();
+    });
+  }, 15000);
+
+  test("a launch's slots reach the server's own argv, and the line reads the server as it was lit", async () => {
+    await withServer('serving-refit-slots', async ({ launch, port }) => {
+      await startSupervised(validatedServingLaunchConfig({ ...launch, slots: 2 }));
+      expect(await health(port)).toMatchObject({ parallel: 2, context: 4096 });
+      expect(servedRunSlots()).toBe(2);
+    });
   }, 15000);
 });

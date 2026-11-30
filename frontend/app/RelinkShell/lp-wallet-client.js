@@ -32,6 +32,9 @@ export const setLpBudget = (neumaId, budgetUsd) => call('PUT', `${base(neumaId)}
 /** Change the operator's capital limits, pause state, or private-broadcast requirement. */
 export const setLpCapital = (neumaId, patch) => call('PUT', `${base(neumaId)}/controls`, patch);
 
+/** Register and verify an on-chain Safe + Zodiac Roles Agent Vault for this LP lane. */
+export const registerLpVault = (neumaId, vault) => call('PUT', `${base(neumaId)}/vault`, vault);
+
 /** Answer a waiting deposit: 'approve' runs it on Base, 'decline' ends it. */
 export const answerLpDeposit = (neumaId, id, verdict) => call('POST', `${base(neumaId)}/pending/${encodeURIComponent(id)}/${verdict}`);
 

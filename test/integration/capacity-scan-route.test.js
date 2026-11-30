@@ -56,7 +56,7 @@ const buildApp = ({ onScan }) => {
 // A level that takes real (small) time, so an abort has somewhere to land.
 const slowFire = async (concurrency) => {
   await new Promise((r) => { setTimeout(r, 15); });
-  return { ok: true, concurrency, medianMs: 100, throughput: concurrency };
+  return { ok: true, aggregateTokPerSec: concurrency * 100, perAgentLatencyMs: [100] };
 };
 
 const scanWith = (opts) => runCapacityScan({

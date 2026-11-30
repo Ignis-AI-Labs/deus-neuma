@@ -18,9 +18,10 @@ import { scheduleMusic } from './summoning-sound.js';
  *   same shape (THE SUMMONING RITE's, threshold to homecoming)
  *   cue — bumped whenever the clock jumps while playing (from the top), so the music follows
  */
-export const useSummoningSound = ({ score = null, music: given = null, playing, clock, enabled, cue }) => {
+export const useSummoningSound = ({ score = null, music: given = null, playing, clock, enabled, cue, ducked = false }) => {
   const ctxRef = useRef(null);
   const anchor = useRef(null); // { ctxTime, scoreMs } — where the music was cued
+  const handleRef = useRef(null);
   const music = useMemo(() => given ?? (score ? musicOf(score) : null), [given, score]);
 
   useEffect(() => {
@@ -29,12 +30,41 @@ export const useSummoningSound = ({ score = null, music: given = null, playing, 
     if (!Ctx) return undefined;
     if (!ctxRef.current) ctxRef.current = new Ctx();
     const ctx = ctxRef.current;
-    ctx.resume();
-    const startAt = ctx.currentTime + 0.06;
-    anchor.current = { ctxTime: startAt, scoreMs: clock.current };
-    const handle = scheduleMusic(ctx, music, { fromMs: clock.current, startAt });
-    return () => { anchor.current = null; handle.stop(); };
-  }, [enabled, playing, music, clock, cue]);
+    let alive = true;
+    const startNow = () => {
+      if (!alive) return;
+      handleRef.current?.stop();
+      const startAt = ctx.currentTime + 0.06;
+      const fromMs = clock.current;
+      anchor.current = { ctxTime: startAt, scoreMs: fromMs };
+      handleRef.current = scheduleMusic(ctx, music, { fromMs, startAt, gainScale: ducked ? 0.12 : 1 });
+    };
+    const onStateChange = () => {
+      if (alive && ctx.state === 'running' && !anchor.current) startNow();
+    };
+    const unlock = () => { if (ctx.state === 'suspended') ctx.resume().catch(() => {}); };
+    ctx.addEventListener?.('statechange', onStateChange);
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    if (ctx.state === 'running') {
+      startNow();
+    } else {
+      ctx.resume().then(() => { if (alive && ctx.state === 'running' && !anchor.current) startNow(); }).catch(() => {});
+    }
+    return () => {
+      alive = false;
+      ctx.removeEventListener?.('statechange', onStateChange);
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+      anchor.current = null;
+      handleRef.current?.stop();
+      handleRef.current = null;
+    };
+  }, [enabled, playing, music, clock, cue]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    handleRef.current?.setDuck?.(ducked);
+  }, [ducked]);
 
   // impure — the context closes with the page's summoning
   useEffect(() => () => { ctxRef.current?.close(); ctxRef.current = null; }, []);

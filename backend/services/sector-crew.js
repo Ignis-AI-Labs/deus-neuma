@@ -42,6 +42,8 @@ import { createWriteChain } from './write-chain.js';
 import { houseKey } from './staff/cos-designation.js';
 import { housePositionFile, houseOfLane } from './social/house-positions.js';
 import { positionOf, byPosition } from './social/account-shape.js';
+import { isHarnessLane } from '../../core/workspace/lane-grounds.js';
+import { isWitnessLaneId } from './witness-lane.js';
 
 const DEFAULT_PATH = join(getSettingsDir(), 'sector-crew.json');
 
@@ -126,6 +128,7 @@ export const canStageForSector = (crewStore, bindings, sectorId, neumaId) => {
 export const canSendStaged = (crewStore, bindings, sectorId, authorNeumaId) => {
   const holder = byPosition(bindings)[positionOf(sectorId)]?.neumaId;
   if (typeof holder !== 'string' || holder.length === 0) return false;
+  if (isWitnessLaneId(holder) || isHarnessLane(holder)) return false;
   return canStageForSector(crewStore, bindings, sectorId, authorNeumaId);
 };
 

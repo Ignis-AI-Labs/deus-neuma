@@ -2,7 +2,6 @@
 // ceremony. Every row is a real measurement of this machine (SHINKEI);
 // the ceremony cannot begin while any required check fails.
 import './PreflightCheck.css';
-import { playSound } from '../../services/sound-engine.js';
 import { hideVoidFade } from '../../utils/loading-states.js';
 import { apiCall } from '../../utils/http.js';
 import { riteIsLive, riteSignal } from '../../app/Rite/rite-signal.js';
@@ -102,9 +101,11 @@ export class PreflightCheck {
       browseBtn.hidden = false;
       browseBtn.addEventListener('click', () => browseFolder(this));
     }
-    this.container.querySelector('#preflight-begin').addEventListener('click', () => {
-      if (this.verdict !== 'ready' || !this.allocationGB) return;
-      playSound('confirm');
+    const beginBtn = this.container.querySelector('#preflight-begin');
+    beginBtn.addEventListener('click', () => {
+      if (this.verdict !== 'ready' || !this.allocationGB || this._began) return;
+      this._began = true;
+      beginBtn.disabled = true;
       this.hide();
       if (this.onReady) this.onReady();
     });
@@ -130,20 +131,21 @@ export class PreflightCheck {
     beginBtn.disabled = true;
     this.verdict = null;
 
+    const runGen = (this._runGen = (this._runGen || 0) + 1);
     const data = await apiCall('GET', '/api/v1/preflight', { useServerError: false, errorPrefix: 'HTTP' })
       .catch((error) => ({ unanswered: error }));
-    if (!this.alive()) return;
+    if (!this.alive() || this._runGen !== runGen) return;
     if (data.unanswered) {
       console.error('Pre-flight unavailable:', data.unanswered);
       paintTally(this.container.querySelector('#preflight-tally'), 'NO ANSWER FROM THIS MACHINE', 'blocked');
       verdictEl.textContent = 'BLOCKED — THE LOCAL BACKEND DID NOT ANSWER';
       verdictEl.classList.add('blocked');
-      playSound('deny');
       return;
     }
 
     const tallyEl = this.container.querySelector('#preflight-tally');
     for (const [index, check] of data.checks.entries()) {
+      if (!this.alive() || this._runGen !== runGen) return;
       renderCheck(rowsEl, check);
       // the headline counts what the summoning needs; optional capabilities stand apart
       const core = data.checks.filter((c) => !isOptional(c.id));
@@ -152,9 +154,8 @@ export class PreflightCheck {
       paintTally(tallyEl, settled ? tallyLine(shown, core.length) : `INSPECTING · ${index + 1} OF ${data.checks.length}`,
         !settled ? 'running' : (shown.some((c) => c.status === 'fail') ? 'blocked' : 'clear'));
       if (check.status === 'pass') riteSignal('rite:check', { check: index });
-      playSound('deliberationTick');
       await new Promise((r) => setTimeout(r, 180));
-      if (!this.alive()) return;
+      if (!this.alive() || this._runGen !== runGen) return;
     }
 
     // The home, its starting space applied without a click when none is set, then the verdict.

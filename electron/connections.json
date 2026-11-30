@@ -155,6 +155,28 @@
       "default": false
     },
     {
+      "id": "market-prices",
+      "name": "Wallet fiat prices",
+      "to": "CoinGecko (api.coingecko.com)",
+      "when": "when you open a wallet, cached for 1 minute",
+      "sends": "coin names only (never a wallet address or key); CoinGecko sees your IP address",
+      "whileOff": "wallet balances stay shown in native tokens (ETH, USDC) without USD spot estimates",
+      "detail": "Once you turn it on, the wallet view asks CoinGecko's public API for spot USD prices and 24-hour changes using coin identifiers only — never a wallet address, balance, or key. Answers are cached in memory for 60 seconds. While it is off, no request is made to CoinGecko and USD estimates show '—'.",
+      "control": "switch",
+      "default": false
+    },
+    {
+      "id": "chain-sync",
+      "name": "Background payment scanner",
+      "to": "your configured Ethereum and Base RPC nodes",
+      "when": "every 10 minutes while on",
+      "sends": "the wallet addresses of your house and neumas, to check for incoming transfers",
+      "whileOff": "no background blockchain scans run on a timer; wallets only read when you open them",
+      "detail": "Once you turn it on, the backend scans your house's and neumas' wallet addresses every 10 minutes through your configured RPC nodes so incoming payments are recorded automatically. If your private RPC node is down, the app refuses to silently fall back to a public node unless you explicitly opt in. While it is off, no scheduled blockchain polling leaves this computer.",
+      "control": "switch",
+      "default": false
+    },
+    {
       "id": "web",
       "name": "The web",
       "to": "the search index and the pages a neuma reads",

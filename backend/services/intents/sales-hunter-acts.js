@@ -67,7 +67,7 @@ const salesFindAddressIntent = Object.freeze({
       }
       const person = { name, role: role || found.role || 'role not stated', email: found.email, confidence: found.score, sourceUrl: found.sourceUrl ?? found.linkedin ?? `https://${domain}`, basis: confirmed ? 'verified' : 'published', checked: found.status };
       await noteContacts(context.wallet, domain, source, [person], context.laneId, spent);
-      return { ok: true, detail: `${name} at ${domain}: ${found.email} — ${confirmed ? `the address exists (${who} checked it)` : `it ${checkWords(found.status ?? 'unknown', who)}`}${found.sourceUrl ? `; seen on ${found.sourceUrl}` : ''} (${paid}). File them under people in sales/prospect with this address and that page, then sales/lead.` };
+      return { ok: true, detail: `${name} at ${domain}: ${found.email} — ${confirmed ? `the address exists (${who} checked it)` : `it ${checkWords(found.status ?? 'unknown', who)}`}${found.sourceUrl ? `; seen on ${found.sourceUrl}` : ''} (${paid}). A lead run confirms it, files the lead and writes its first email (sales/run {segment, from: "validate"}); to move a lead already filed to this person, sales/lead {lead, person, email, emailSource}.` };
     } finally {
       await releaseSpend(context.wallet, reserved.reservation.id);
     }
@@ -89,7 +89,7 @@ const salesConfirmAddressIntent = Object.freeze({
     if (!email) return invalid('email: the address whose check came back not confirmed');
     const check = (await readAddressChecks(context.wallet)).find((c) => c.email === email);
     if (!check) return invalid(`${email} has not been checked yet: staging an email to it checks it (sales/draft-email), or your operator presses CHECK ADDRESSES`);
-    if (check.status === 'valid') return invalid(`${email} is confirmed already (${check.confirmedBy.join(', ')}) — nothing to do`);
+    if (check.status === 'valid' && check.live !== false) return invalid(`${email} is confirmed already (${check.confirmedBy.join(', ')}) — nothing to do`);
     if (check.settled) return denied(settledWords(email, check.settled));
     return { ok: true, value: { context, email } };
   },
@@ -102,8 +102,9 @@ const salesConfirmAddressIntent = Object.freeze({
 
 /** pure — what a staged email's address check means for the seat: nothing when confirmed, the next step when not. */
 export const addressNextStep = (email, check) => {
-  if (!check || check.status === 'valid') return '';
+  if (!check || (check.status === 'valid' && check.live !== false)) return '';
   if (check.settled) return ` ${settledWords(email, check.settled)}`;
+  if (check.status === 'valid' && check.live === false) return ` Its address has only a stored provider flag (${check.checker}) — run sales/confirm-address {email: "${email}"} once to confirm it live.`;
   return RISKY.includes(check.status) ? ` Its address is NOT CONFIRMED (${check.checker}: ${check.status}) — run sales/confirm-address {email: "${email}"} once: every database checks it, then another address for them is looked for; if nothing confirms it, it is marked NO DATABASE CAN CONFIRM and you stop.` : '';
 };
 

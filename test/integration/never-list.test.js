@@ -48,6 +48,14 @@ describe('the signs that a company is in a place its house never writes to (pure
     // A mention places nobody: a portfolio company, a market, a US number that happens to hold the digits.
     expect(neverSign({ domain: 'fund.vc', text: 'We backed an Israeli startup and a team from Russia. Markets: Israel, Iran. Call +1 850 555 1212.' }, HIS)).toBeNull();
     expect(neverSign({ domain: 'fund.io', emails: ['a@fund.io'], text: 'We invest in crypto.' }, HIS)).toBeNull();
+    // Live, 2026-11-27: figures and headlines took companies out. A phone code counts as a whole number only; an
+    // address line needs a number AND a comma; a headline or a country picker's entry is not an address.
+    expect(neverSign({ domain: 'rd.group', text: 'Trusted by +980 teams. Growth: +98% this year. Up +982 places.' }, HIS)).toBeNull();
+    expect(neverSign({ domain: 'btcpolicy.org', text: 'State of Play: Bitcoin, the Strait of Hormuz, and the War in Iran' }, HIS)).toBeNull();
+    expect(neverSign({ domain: 'zug24.com', text: 'Binance hack: US moves to seize USD 1.2bn of the USD 6bn stolen by North Korea' }, [...HIS, 'KP'])).toBeNull();
+    expect(neverSign({ domain: 'equinix.hk', text: 'Country\nJapan\nKorea, Democratic People’s Rep. (North Korea)\nKorea, Republic of' }, [...HIS, 'KP'])).toBeNull();
+    expect(neverSign({ domain: 'fund.vc', text: 'Call our Tehran desk: +98 21 5555 0100' }, HIS).code).toBe('IR');
+    expect(neverSign({ domain: 'fund.vc', text: 'Phone: +375 (17) 555-01-00' }, HIS).code).toBe('BY');
     // Whose list it is decides: the same company under another house's list.
     expect(neverSign({ domain: 'fund.co.il' }, ['MM'])).toBeNull();
     expect(neverSign({ domain: 'a.com', text: 'Headquartered in Myanmar since 2019.' }, ['MM']).name).toBe('Myanmar (Burma)');

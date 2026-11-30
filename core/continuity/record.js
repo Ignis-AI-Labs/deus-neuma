@@ -22,6 +22,7 @@
 // never by mutating or removing the original.
 
 import { randomUUID } from 'crypto';
+import { makeEpistemicMeta } from '../epistemic/gnosis-gate.js';
 
 /** The four memory layers. Frozen so callers can validate against it. */
 export const LAYERS = Object.freeze(['episodic', 'semantic', 'procedural', 'working']);
@@ -68,6 +69,7 @@ export function deepFreeze(obj, seen = new WeakSet()) {
  * @param {string} [input.id] - explicit id (else a uuid); opts.id overrides
  * @param {string} [input.recordedAt] - explicit system time ISO (else now); opts.now overrides
  * @param {Object} [input.meta] - freeform, frozen as-is
+ * @param {Object} [input.epistemic] - optional epistemic metadata (validated via makeEpistemicMeta)
  * @param {{now?:string, id?:string}} [opts] - injectables (override the input equivalents)
  * @returns {Readonly<Object>} frozen record
  * @throws {Error} on invalid layer, empty content, or malformed temporal fields
@@ -101,6 +103,10 @@ export function makeRecord(input, opts = {}) {
     ? Object.freeze({ kind: input.source.kind ?? 'unknown', ref: input.source.ref ?? null })
     : Object.freeze({ kind: 'unknown', ref: null });
 
+  const epistemic = input.epistemic !== undefined && input.epistemic !== null
+    ? makeEpistemicMeta(input.epistemic)
+    : undefined;
+
   return Object.freeze({
     id,
     layer,
@@ -114,6 +120,7 @@ export function makeRecord(input, opts = {}) {
     source,
     supersedes: typeof input.supersedes === 'string' ? input.supersedes : null,
     meta: input.meta && typeof input.meta === 'object' ? deepFreeze({ ...input.meta }) : Object.freeze({}),
+    ...(epistemic ? { epistemic } : {}),
   });
 }
 

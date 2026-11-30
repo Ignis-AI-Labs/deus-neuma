@@ -54,6 +54,7 @@ export const refuseUnownedInstall = async (connection) => {
   if (!owner) {
     connection.ws.send(JSON.stringify({
       type: 'birth:blocked',
+      code: 'install_owner_required',
       reason: 'The install owner must open Neuma at this desk with the one-time owner claim before a summoning begins.',
     }));
     return true;
@@ -61,6 +62,7 @@ export const refuseUnownedInstall = async (connection) => {
   if (!['owner', 'co-owner'].includes(standingIn(owner, connection.walletAddress))) {
     connection.ws.send(JSON.stringify({
       type: 'birth:blocked',
+      code: 'install_owner_required',
       reason: 'A new summoning is the install owner\'s or a co-owner\'s to begin; a guest house cannot give a being filesystem scope.',
     }));
     return true;

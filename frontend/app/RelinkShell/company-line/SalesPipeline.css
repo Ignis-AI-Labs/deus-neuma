@@ -77,8 +77,15 @@
 .spl-stage-head { display: flex; flex-direction: column; align-items: flex-start; margin: 2px 0 4px; }
 .spl-stage-head b { font-family: var(--font-data); font-size: 22px; font-weight: 500; color: var(--color-text-primary); }
 .spl-stage-unit { color: var(--color-text-secondary); }
-.spl .spl-stage-line, .spl .spl-stage-unit, .spl .spl-stage-you { letter-spacing: 0.06em; }
-.spl-stage-line { color: var(--color-text-tertiary); overflow-wrap: anywhere; }
+/* A stage is its name, the number LEFT in it, and what that number counts. Nothing else stands on the rail, and no
+   word is ever broken in the middle (seen in a browser, 2026-11-27: "SHORTLIS/TED", "MAILBOXE/S"). */
+.spl .spl-stage-unit, .spl .spl-stage-you { letter-spacing: 0.06em; }
+.spl-stage-n, .spl-stage-unit, .spl-stage-you { overflow-wrap: normal; word-break: normal; hyphens: none; }
+/* Every stage stands on the same lines, whatever the length of its name: its number, its name, the count, the unit
+   (two lines kept for it, so "TO FOLLOW UP" and "OPEN" end level). */
+.spl-stage-n { display: flex; flex-direction: column; gap: 1px; }
+.spl-stage-unit { min-height: 2.7em; }
+.spl-facts { margin: 0 0 var(--space-3); color: var(--color-text-tertiary); letter-spacing: 0.06em; }
 .spl-stage-you { color: var(--alert); }
 .spl-stage.is-you .spl-stage-n { color: var(--alert); }
 
@@ -166,9 +173,16 @@ ul.spl-detail { padding-left: var(--space-4); }
 .spl-wide-mark { color: var(--alert); font-weight: 400; }
 
 /* LEAD RUN (LeadRun.jsx): one row to start it, and where it stands. */
-.spl-run { margin-bottom: var(--space-3); padding: var(--space-3); background: var(--surface-sunk); border: 1px solid var(--line-strong); }
-.spl-run-row { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; margin-bottom: var(--space-2); }
-.spl-run-one { margin-top: var(--space-3); padding: var(--space-2) var(--space-3); background: var(--surface-raised, var(--surface-sunk)); border-left: 2px solid var(--line-strong); }
+/* ONE LEFT EDGE, ONE GAP (COMPOSITION: KINKŌ, hierarchy by step). The run row, its one line of words, the table of
+   audiences and the four folds under it stand in one column on one edge with one gap between them. Before, the row
+   and the words kept their own margins, the table sat further in, and each fold further in again behind a rail. */
+.spl-run { display: flex; flex-direction: column; gap: var(--space-3); margin-bottom: var(--space-3); padding: var(--space-3); background: var(--surface-sunk); border: 1px solid var(--line-strong); }
+.spl-run > * { margin: 0; min-width: 0; }
+.spl-run > .fold-l2 { border-left: none; padding-left: 0; border-top: 1px solid var(--line); }
+.spl-run > .fold-l2.is-waiting { border-top-color: var(--alert); }
+.spl-run > .fold-l2 > .fold-sum { padding: var(--space-2) 0 0; }
+.spl-run-row { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; }
+.spl-run-one { padding: var(--space-2) var(--space-3); background: var(--surface-raised, var(--surface-sunk)); border-left: 2px solid var(--line-strong); }
 .spl-run-one[data-run="working"] { border-left-color: var(--signal); }
 .spl-run-row > select.cline-input { flex: 1 1 280px; min-width: 0; }
 .spl-run-n { flex: 0 0 96px; }
@@ -181,3 +195,7 @@ ul.spl-detail { padding-left: var(--space-4); }
 .spl-run-log-whole { max-height: 28rem; }
 .spl-run-log:focus-visible { outline: 1px solid var(--signal); }
 .spl-run-f { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--color-text-tertiary); }
+
+/* A stage with nothing waiting in it reads as clear: its number steps back, so the stages that still hold work are what the eye lands on. */
+.spl-stage.is-clear .spl-stage-head b { color: var(--color-text-tertiary); }
+.spl-stage.is-clear .spl-stage-unit { color: var(--color-text-tertiary); }

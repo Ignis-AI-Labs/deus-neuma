@@ -27,6 +27,8 @@ export { SAYS, WANTS, cleanSaid, saidOf, closes, saidWords } from './reply-said.
 // A machine's reply. The SUBJECT says so outright ("Automatic reply:", "Out of office"); in the body only words no
 // person writes to a stranger count — […] opens many a real answer, so it is a subject-only sign.
 const AUTO_SUBJECT = /^(auto(matic)?[\s-]*(reply|response|antwort)|out of (the )?office|abwesenheit|thank(s| you) for (your|contacting|reaching)|we('ve| have) received your|your (message|email) (has been|was) received)/i;
+// The same notice in the languages leads answer in (live, 2026-11-27: […] and […] were left unread, each counted as a person owed an answer).
+const AUTO_ELSEWHERE = /\b(non sono reperibile|sono fuori (dall')?ufficio|risposta automatica|torner[òo] operativ[oa]|fuera de la oficina|respuesta autom[áa]tica|absente? du bureau|r[ée]ponse automatique|je suis (actuellement )?absente?|nicht im b[üu]ro|abwesenheitsnotiz|automatische antwort|niet op kantoor|automatisch antwoord|fora do escrit[óo]rio|resposta autom[áa]tica)\b/i;
 const AUTO_BODY = /\b(i am|i'm|i will be|i'll be) (currently )?(out of (the )?office|away|on (annual |parental |medical )?leave|travell?ing)\b|\b(limited|no) access to (my )?e-?mail\b|\bthis is an automat(ed|ic) (reply|response|message)\b|\bwe('ve| have) received your (message|email|inquiry|enquiry|request)\b/i;
 const GONE = /\b(is |has )?no longer (with|at|works? (for|at|with)|employed|part of|a (partner|member))\b|\bhas (left|departed|moved on|transitioned out)\b|\b(left|departed) the (firm|company|fund|team)\b|\bno longer (monitored|in use|active)\b|\bthis (mailbox|address|inbox) is (no longer|not) (monitored|in use)\b/i;
 const NO = /\bnot (a |the right |a good )?fit\b|\bnot interested\b|\bno interest\b|\b(we|i)('ll| will| are going to|'m going to| have to| must| need to)? ?pass(ing)?\b(?! (it|this|you|your|that) (on|along|to))|\bnot (currently |actively )?(investing|looking|taking (on|new)|making (new )?investments|deploying|adding)\b|\boutside (of )?(our|my) (focus|thesis|mandate|scope|stage|area|wheelhouse)\b|\b(does|do)(n'?t| not) (fit|align|match)\b|\bnot (something|a space|an area|a stage|in a position)\b|\b(have to|must|will|going to|respectfully) decline\b|\bno,? thank(s| you)\b|\bnot for (us|me)\b|\b(won'?t|will not|unable to|not able to|can'?t|cannot) (be )?(able to )?(invest|participat|pursu|mov(e|ing) forward|tak(e|ing) (this|it) (on|further))|\btoo (early|late|small|far) (for|from) (us|our|me)\b|\bwe (do not|don'?t) invest\b|\bnot (a |the )?(right|good) (time|moment)\b|\bnot (moving|going) forward\b|\bwish you (the best|all the best|luck|well)\b|\bbest of luck\b/i;
@@ -64,13 +66,14 @@ export const readReply = ({ subject, text, from } = {}) => {
     return { says: 'gone', why: around(own, gone), ...(forward.length ? { forward } : {}) };
   }
   if (AUTO_SUBJECT.test(bareSubject)) return { says: 'auto', why: bareSubject.slice(0, WHY_MAX) };
+  // An explicit out-of-office / automated response outranks polite closings ("best of luck", "wish you well").
+  const auto = AUTO_BODY.exec(own) ?? AUTO_ELSEWHERE.exec(own);
+  if (auto) return { says: 'auto', why: around(own, auto) };
   const no = NO.exec(own);
   const asked = [['deck', DECK.exec(own)], ['call', CALL.exec(own)], ['more', MORE.exec(own)]].find(([, m]) => m) ?? null;
   // A decline that still asks for something is a person's to read, never a rule's.
   if (no && asked) return { says: 'open', why: around(own, no) };
   if (no) return { says: 'no', why: around(own, no) };
   if (asked) return { says: 'wants', want: asked[0], why: around(own, asked[1]) };
-  const auto = AUTO_BODY.exec(own);
-  if (auto) return { says: 'auto', why: around(own, auto) };
   return { says: 'open', why: null };
 };

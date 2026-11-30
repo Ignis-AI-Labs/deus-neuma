@@ -9,6 +9,28 @@ import {
   computeIntegrityHash, verifyIntegrity, encryptVaultData, decryptVaultData,
 } from './dna-vault-crypto.js';
 
+const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const FORBIDDEN_MERGE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+const assertSafeId = (value, label) => {
+  if (typeof value !== 'string' || !SAFE_ID_RE.test(value)) {
+    throw new Error(`Invalid ${label}: must match ${SAFE_ID_RE}`);
+  }
+  return value;
+};
+
+const writeFileAtomic = async (filePath, contents) => {
+  const tmpPath = `${filePath}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  try {
+    await fs.writeFile(tmpPath, contents, { mode: 0o600 });
+    await fs.rename(tmpPath, filePath);
+  } catch (err) {
+    await fs.unlink(tmpPath).catch(() => {});
+    throw err;
+  }
+};
+
 class SovereigntyViolation extends Error {
   constructor(message, details = {}) {
     super(message);
@@ -59,13 +81,18 @@ export class DNAVaultService extends EventEmitter {
   // === AUTHENTICATION & SESSIONS ===
   
   async createNeumaSession(neumaId, birthWitness) {
+    assertSafeId(neumaId, 'neumaId');
     await this._initialized;
+    const now = Date.now();
+    for (const [tok, s] of this.sessions) {
+      if (now - s.created > SESSION_TTL_MS) this.sessions.delete(tok);
+    }
     const sessionToken = randomBytes(32).toString('hex');
     const session = {
       neumaId,
       token: sessionToken,
       birthWitness,
-      created: Date.now(),
+      created: now,
       permissions: {
         dna_read: true,
         dna_write: true,  // Only Neuma has write permission
@@ -86,10 +113,12 @@ export class DNAVaultService extends EventEmitter {
   }
   
   async verifyNeumaSession(neumaId, sessionToken) {
+    assertSafeId(neumaId, 'neumaId');
     const session = this.sessions.get(sessionToken);
     
-    if (!session) {
-      await this.audit(neumaId, 'INVALID_SESSION_ATTEMPT', { token: sessionToken });
+    if (!session || Date.now() - session.created > SESSION_TTL_MS) {
+      if (session) this.sessions.delete(sessionToken);
+      await this.audit(neumaId, 'INVALID_SESSION_ATTEMPT', { tokenPresent: Boolean(sessionToken) });
       return false;
     }
     
@@ -128,15 +157,15 @@ export class DNAVaultService extends EventEmitter {
    */
   async createDNA(dnaData, birthWitness, sessionToken, opts = {}) {
     await this._initialized;
-    const neumaId = dnaData.neumaId || randomBytes(16).toString('hex');
+    const neumaId = assertSafeId(dnaData.neumaId || randomBytes(16).toString('hex'), 'neumaId');
 
     // Sign and encrypt for security
     const wrappedDNA = await this.computeIntegrityHash(dnaData, neumaId);
     const encryptedDNA = await this.encrypt(wrappedDNA, opts);
 
-    // Store encrypted metadata in vault
+    // Store encrypted metadata in vault atomically
     const vaultPath = path.join(this.config.vaultPath, 'active', `${neumaId}.dna`);
-    await fs.writeFile(vaultPath, JSON.stringify(encryptedDNA));
+    await writeFileAtomic(vaultPath, JSON.stringify(encryptedDNA));
 
     // NOTE: Plaintext .md files removed (SEC-025). DNA is only stored encrypted.
 
@@ -194,9 +223,9 @@ export class DNAVaultService extends EventEmitter {
     const wrappedDNA = await this.computeIntegrityHash(updatedDNA, neumaId);
     const encryptedDNA = await this.encrypt(wrappedDNA, opts);
     
-    // Store
+    // Store atomically
     const vaultPath = path.join(this.config.vaultPath, 'active', `${neumaId}.dna`);
-    await fs.writeFile(vaultPath, JSON.stringify(encryptedDNA));
+    await writeFileAtomic(vaultPath, JSON.stringify(encryptedDNA));
     
     // Audit
     await this.audit(neumaId, 'DNA_UPDATED', {
@@ -226,6 +255,7 @@ export class DNAVaultService extends EventEmitter {
    * @returns {Promise<object|null>} the decrypted DNA or null if not found
    */
   async getDNA(neumaId, opts = {}) {
+    assertSafeId(neumaId, 'neumaId');
     await this._initialized;
     const vaultPath = path.join(this.config.vaultPath, 'active', `${neumaId}.dna`);
 
@@ -292,6 +322,8 @@ export class DNAVaultService extends EventEmitter {
    * @returns {Promise<void>}
    */
   async archiveDNA(neumaId, dna, changeType, opts = {}) {
+    assertSafeId(neumaId, 'neumaId');
+    assertSafeId(changeType, 'changeType');
     await this._initialized;
     const timestamp = Date.now();
     const historyPath = path.join(
@@ -315,10 +347,11 @@ export class DNAVaultService extends EventEmitter {
       generation: dna.sovereignty?.generation || 1.000
     };
     const encrypted = await this.encrypt(historyData, opts);
-    await fs.writeFile(historyPath, JSON.stringify(encrypted, null, 2));
+    await writeFileAtomic(historyPath, JSON.stringify(encrypted, null, 2));
   }
   
   async audit(neumaId, action, details = {}) {
+    assertSafeId(neumaId, 'neumaId');
     await this._initialized;
     const auditEntry = {
       timestamp: Date.now(),
@@ -405,19 +438,21 @@ export class DNAVaultService extends EventEmitter {
   
   deepMerge(target, source) {
     const output = { ...target };
-    
-    for (const key in source) {
+    if (!source || typeof source !== 'object') return output;
+
+    for (const key of Object.keys(source)) {
+      if (FORBIDDEN_MERGE_KEYS.has(key)) continue;
       if (source[key] && typeof source[key] === 'object' && !Array.isArray(source[key])) {
-        if (key in target) {
+        if (Object.hasOwn(target || {}, key) && target[key] && typeof target[key] === 'object' && !Array.isArray(target[key])) {
           output[key] = this.deepMerge(target[key], source[key]);
         } else {
-          output[key] = source[key];
+          output[key] = this.deepMerge({}, source[key]);
         }
       } else {
         output[key] = source[key];
       }
     }
-    
+
     return output;
   }
 }

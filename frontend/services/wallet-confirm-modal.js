@@ -39,8 +39,32 @@ const appendActions = (panel, reject, approve) => {
   panel.append(actions);
 };
 
+let activeConfirm = false;
+
+const decodeDisplayMessage = (raw) => {
+  if (typeof raw === 'string' && raw.startsWith('0x')) {
+    try {
+      return { text: ethers.toUtf8String(raw), opaque: false };
+    } catch {
+      return { text: raw, opaque: true };
+    }
+  }
+  return { text: String(raw ?? ''), opaque: false };
+};
+
+const formatDisplayEth = (raw) => {
+  if (raw === undefined || raw === null || raw === '') return '0 ETH';
+  try {
+    return `${ethers.formatEther(raw)} ETH`;
+  } catch {
+    return `Unreadable value (${String(raw)})`;
+  }
+};
+
 // impure — the browser confirmation modal (desktop uses a native dialog in main).
-export const requestConfirmation = (type, details) => {
+export const requestConfirmation = (type, details = {}) => {
+  if (activeConfirm) return Promise.resolve(false);
+  activeConfirm = true;
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'wallet-confirm-overlay';
@@ -50,25 +74,27 @@ export const requestConfirmation = (type, details) => {
 
     // A sign-in challenge (EIP-4361) says what it is, as the desktop window does
     // (electron/wallet/confirm-view.cjs isSignInMessage).
-    const text = typeof details?.message === 'string' && details.message.startsWith('0x')
-      ? ethers.toUtf8String(details.message) : String(details?.message ?? '');
-    const signIn = type !== 'transaction' && / wants you to sign in with your Ethereum account:$/.test(text.split('\n')[0]);
+    const decoded = decodeDisplayMessage(details?.message);
+    const signIn = type !== 'transaction' && !decoded.opaque && / wants you to sign in with your Ethereum account:$/.test(decoded.text.split('\n')[0]);
     const title = type === 'transaction' ? 'Confirm Transaction' : signIn ? 'Sign In' : 'Sign Message';
     const body = element('div', 'wallet-confirm-body');
 
     if (type === 'transaction') {
       const to = details.to || 'Unknown';
-      const value = details.value ? ethers.formatEther(details.value) + ' ETH' : '0 ETH';
+      const value = formatDisplayEth(details.value);
       body.append(confirmationRow('From', details.from || 'Unknown', true), confirmationRow('To', to, true), confirmationRow('Value', value));
+      if (details.chainId != null) {
+        const netText = details.networkLabel ? `${details.networkLabel} (chain ${details.chainId})` : `Chain ${details.chainId}`;
+        body.append(confirmationRow('Network', netText));
+      }
       if (details.data && details.data !== '0x') {
         body.append(confirmationRow('Data', details.data, true));
       }
     } else {
-      const msg =
-        typeof details.message === 'string' && details.message.startsWith('0x')
-          ? ethers.toUtf8String(details.message)
-          : details.message;
-      body.append(element('div', 'wallet-confirm-message', String(msg)));
+      if (decoded.opaque) {
+        body.append(element('div', 'wallet-unlock-error', 'Opaque binary digest — cannot be decoded as readable text. Only confirm if you trust the exact hash.'));
+      }
+      body.append(element('div', 'wallet-confirm-message', decoded.text));
     }
 
     panel.append(element('div', 'wallet-confirm-header', title), body);
@@ -77,11 +103,15 @@ export const requestConfirmation = (type, details) => {
     overlay.appendChild(panel);
     document.body.appendChild(overlay);
 
+    const onKey = (e) => { if (e.key === 'Escape') cleanup(false); };
     const cleanup = (result) => {
+      activeConfirm = false;
+      document.removeEventListener('keydown', onKey);
       overlay.remove();
       resolve(result);
     };
 
+    document.addEventListener('keydown', onKey);
     panel.querySelector('.wallet-confirm-approve').addEventListener('click', () => cleanup(true));
     panel.querySelector('.wallet-confirm-reject').addEventListener('click', () => cleanup(false));
     overlay.addEventListener('click', (e) => {

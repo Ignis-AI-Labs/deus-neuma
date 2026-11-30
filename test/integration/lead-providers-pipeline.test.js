@@ -121,6 +121,7 @@ describe('Tomba and Apollo through the real stack, with no Hunter attached', () 
     await fs.writeFile(process.env.NEUMA_CONNECTIONS_PATH, JSON.stringify({ 'lead-sources': true }));
     setWorkspacesRoot(path.join(tmp, 'workspaces'));
     me = await fullAuth();
+    await (await import('../../backend/services/install-owner.js')).recordFirstLocalOwner(me.address); // the paid-data rule is the install owner's: seated as the first local sign-in seats it
     await workspace.create('merc');
     await fs.writeFile(path.join(tmp, 'workspaces', 'merc', 'owner.json'), JSON.stringify({ wallet: me.address, claimedAt: 1 }));
     await fs.mkdir(path.join(tmp, 'workspaces', 'merc', 'identity'), { recursive: true });
@@ -220,7 +221,7 @@ describe('Tomba and Apollo through the real stack, with no Hunter attached', () 
     expect(atApollo.content).toContain('Returned by apollo and not kept: Locked Partner: Apollo did not unlock an address; Gone Away: gone@otherco.com is at otherco.com, not galaxy.com — they may have left.');
 
     // ONE NAMED PERSON: the cheapest attached finder (Tomba, with no Hunter), or Apollo named.
-    expect((await act('merc', { type: 'sales/find-address', domain: 'blockchaincapital.com', name: 'Bart Stephens' })).content).toBe('Bart Stephens at blockchaincapital.com: bart@blockchaincapital.com — the address exists (Tomba checked it) (1 credit spent). File them under people in sales/prospect with this address and that page, then sales/lead.');
+    expect((await act('merc', { type: 'sales/find-address', domain: 'blockchaincapital.com', name: 'Bart Stephens' })).content).toBe('Bart Stephens at blockchaincapital.com: bart@blockchaincapital.com — the address exists (Tomba checked it) (1 credit spent). A lead run confirms it, files the lead and writes its first email (sales/run {segment, from: "validate"}); to move a lead already filed to this person, sales/lead {lead, person, email, emailSource}.');
     expect((await act('merc', { type: 'sales/find-address', domain: 'blockchaincapital.com', name: 'No One' })).content).toMatch(/^Tomba holds no address for No One at blockchaincapital\.com \(no credit spent\)/);
     expect((await act('merc', { type: 'sales/find-address', domain: 'galaxy.com', name: 'Mike Novogratz', source: 'apollo' })).content).toMatch(/^Mike Novogratz at galaxy\.com: mike@galaxy\.com — the address exists \(Apollo checked it\) \(1 credit spent\)/);
     expect(await act('merc', { type: 'sales/find-address', domain: 'galaxy.com', name: 'Mike Novogratz', source: 'hunter' })).toMatchObject({ status: 'error', error: expect.stringMatching(/one of the providers your operator attached \(tomba, apollo\)/) });
@@ -472,7 +473,7 @@ describe('Tomba and Apollo through the real stack, with no Hunter attached', () 
     expect(ended.counts.dead).toBe(ended.counts.looked - 3);
     expect(ended.counts.dead).toBeGreaterThanOrEqual(1);
     expect(ended.active).toBe(false);
-    expect(asked).toHaveLength(5);
+    expect(asked.map((a) => (a.startsWith('Company: ') ? 'people' : 'screen'))).toEqual(['screen', 'people', 'screen', 'screen', 'people', 'screen', 'screen']); // 2 validations, 3 screenings, and who the page names for the 2 fits no provider held a person for
     // Validated first: the one its page shows to be a fund HOLDS (on the approved list by itself); the one that sells bags is OUT, with why.
     expect(ended.counts).toMatchObject({ held: 1, out: 1, left: ended.counts.checked - 2 }); // what earlier tests left has no page here: left as it stood
     expect((await readProspects(me.address)).find((p) => p.domain === 'handgood.example')).toMatchObject({ stage: 'found', listApproved: true, fit: expect.arrayContaining([expect.objectContaining({ reasoning: 'its page says it invests in early crypto networks' })]) }); // the record carries the page's scores, not the hand's
@@ -492,6 +493,6 @@ describe('Tomba and Apollo through the real stack, with no Hunter attached', () 
     expect((await readCandidates(me.address)).find((c) => c.domain === 'deadco.example')).toMatchObject({ shortlist: 'passed', shortlistWhy: 'its site is dead or cannot be reached' });
     expect((await request(app).get('/api/v1/revenue/lead-engine/run').use(as)).body.run).toMatchObject({ segment: seg.name, active: false, credits: 1, ended: 'the spending rule stopped the lookups: this run\'s own limit of 1 credits was reached' });
     expect((await readProspects(me.address)).find((p) => p.domain === 'fundbeta.example')).toMatchObject({ match: 3, stage: 'found' }); // scored, waiting for the next run
-    expect(leadRunOf(me.address).words).toMatch(/^\d+ waiting validated \(1 hold, 1 out, \d+ left as they stood\) · \d+ looked at · \d+ dead or unreadable · 3 screened \(2 a fit, 0 a fit only on the side signs, 1 no fit\) · 0 could not be screened · 1 lead\(s\) with a confirmed address · \d+ a fit with no confirmed address yet/);
+    expect(leadRunOf(me.address).words).toMatch(/^\d+ waiting validated \(1 hold, 1 out, \d+ left as they stood\) · \d+ looked at · \d+ dead or unreadable · not read: \d+ dead · 3 screened \(2 a fit, 0 a fit only on the side signs, 1 no fit\) · 0 could not be screened · 1 lead\(s\) with a confirmed address · \d+ a fit with no confirmed address yet/);
   }, 120000);
 });

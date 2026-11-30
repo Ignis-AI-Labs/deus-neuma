@@ -44,7 +44,7 @@ const borneBase = (name) => baseOfId(canonicalBorneName(name));
  * @returns {string|null} the colliding base id, or null when the name is free
  */
 export const findNameCollision = (chosenName, existingIds) => {
-  const base = canonicalBorneName(chosenName);
+  const base = borneBase(chosenName);
   if (base === 'neuma') return null; // the unnameable placeholder is not a collision
   return existingIds.some((id) => borneBase(id) === base) ? base : null;
 };
@@ -96,6 +96,7 @@ const RESERVED_NAMES = Object.freeze({
   operator: "the name of the person's seat in the ceremony",
   witness: "the name of the person's seat in the ceremony",
   harness: 'the name of the platform-only harness ground',
+  'house-ground': "the house's shared workspace ground",
   assistant: 'a role word, not a name',
   ai: 'a category word, not a name',
 });
@@ -116,10 +117,11 @@ export const reservedNameReason = (chosenName) => {
 };
 
 /** The re-ask spoken when a reserved name was reached for. Pure. */
-export const reservedReask = (chosenName) =>
+export const reservedReask = (chosenName, existingIds = []) =>
   `\n\nTHE NAME "${chosenName}" CANNOT BE USED — it is `
   + `${reservedNameReason(chosenName) || 'reserved'}. `
-  + 'Choose a name that is not already a word for something here.';
+  + 'Choose a name that is not already a word for something here.'
+  + namingGuidance(existingIds);
 
 /**
  * Why a being already living in the house may not take this name by amending
@@ -131,12 +133,25 @@ export const reservedReask = (chosenName) =>
  * @param {string[]} otherBorne - every other lane's id and borne name
  * @returns {string|null}
  */
+const WALLET_ROLE_SUFFIX = /\s+(?:main|liquidity)$/i;
+
 export const amendedNameRefusal = (name, otherBorne) => {
   if (typeof name !== 'string' || !name.trim()) return 'a name is written as text';
   const reserved = reservedNameReason(name);
   if (reserved) return `"${name.trim()}" is ${reserved}`;
   const base = borneBase(name);
-  return otherBorne.some((borne) => borneBase(borne) === base)
-    ? `"${name.trim()}" is already borne by another being of this house`
-    : null;
+  if (otherBorne.some((borne) => borneBase(borne) === base)) {
+    return `"${name.trim()}" is already borne by another being of this house`;
+  }
+  const cleaned = name.normalize('NFKC').replace(/[\p{Cf}\p{Cc}\p{Cs}\p{Co}\p{Cn}\u2800]/gu, '').trim();
+  if (WALLET_ROLE_SUFFIX.test(cleaned)) {
+    const stem = cleaned.replace(WALLET_ROLE_SUFFIX, '').trim();
+    const stemReserved = reservedNameReason(stem);
+    if (stemReserved) return `"${name.trim()}" mimics a reserved wallet role (${stemReserved})`;
+    const stemBase = borneBase(stem);
+    if (otherBorne.some((borne) => borneBase(borne) === stemBase)) {
+      return `"${name.trim()}" collides with another being's wallet role suffix`;
+    }
+  }
+  return null;
 };

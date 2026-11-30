@@ -111,6 +111,13 @@ export const pressChromiumArgs = (executable, profileDir) => [
   '--disable-gpu',
   '--hide-scrollbars',
   '--mute-audio',
+  '--disable-background-networking',
+  '--disable-component-update',
+  '--disable-sync',
+  '--disable-default-apps',
+  '--disable-domain-reliability',
+  '--no-pings',
+  '--disable-features=AutofillServerCommunication,OptimizationHints,MediaRouter,SafeBrowsingEnhancedProtection,Translate',
   'about:blank'
 ];
 

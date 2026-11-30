@@ -37,7 +37,8 @@ const until = async (check, ms = 8000) => {
 
 describe('programmes: runs chained toward one goal, re-planned between them', () => {
   let office;
-  const lead = { companion: { neumaId: HOUSEMATE, name: 'Quae' }, walletAddress: WALLET };
+  // CoS EXCLUSIVITY LAW: ONLY the seated Chief of Staff (OPTIO) opens and leads programmes.
+  const lead = { companion: { neumaId: OPTIO, name: 'Optio' }, walletAddress: WALLET };
   const act = async (intent, payload) => {
     const v = await intent.validate(payload, { connection: lead });
     return v.ok ? intent.execute(v.value, { connection: lead }) : v;
@@ -48,7 +49,7 @@ describe('programmes: runs chained toward one goal, re-planned between them', ()
       steps: Object.freeze([Object.freeze({ id: 'one', neumaId: BYSTANDER, task: 'draft the sheet', needs: Object.freeze([]) })]),
       memberNames: Object.freeze({ [BYSTANDER]: 'Cosi' }),
     }),
-    lead: { neumaId: HOUSEMATE, name: 'Quae' },
+    lead: { neumaId: OPTIO, name: 'Optio' },
     wallet: WALLET,
     deps: { checkSubstrate: async () => true, getCapacity: async () => ({ maxParallel: 2 }), ask: async () => 'the sheet, drafted\nSTATUS:\ndone' },
   });
@@ -80,6 +81,7 @@ describe('programmes: runs chained toward one goal, re-planned between them', ()
     const opened = await act(programmeOpenIntent, { name: 'Harbour sheet', goal: 'Three harbours pay for the weekly sheet.', maxRuns: 2 });
     expect(opened.ok, opened.reason).toBe(true);
     expect((await act(programmeOpenIntent, { name: 'Another', goal: 'Something else entirely, measured.', maxRuns: 2 })).reason).toMatch(/already lead the open programme "Harbour sheet"/);
+    expect((await programmeOpenIntent.validate({}, { connection: { companion: { neumaId: HOUSEMATE }, walletAddress: WALLET } })).status).toBe('denied');
     expect((await programmeOpenIntent.validate({}, { connection: { companion: { neumaId: 'witness-claude' }, walletAddress: WALLET } })).status).toBe('denied');
   });
 

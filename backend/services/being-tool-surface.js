@@ -29,6 +29,7 @@ import { ensureBeingGround } from './house-workspace.js';
 import { renderCommandResult } from './coding-result.js';
 import { executionPresentation } from './execution-presentation.js';
 import { cmoDesignation } from './marketing/cmo-designation.js';
+import { cosStandingTools } from './staff/cos-authority.js';
 import { mindGateSettings } from './mind-gate-settings.js';
 import { keepWireOrder, turnDisclosure } from './sitting-disclosure.js';
 import { CALL_ID, CALL_TOOL, contractsOf } from './tool-hud.js';
@@ -108,8 +109,12 @@ const hasWord = (text, term) => new RegExp(`\\b${escapeTerm(term)}`).test(text);
 // An identifier's own words — `social/queue_list` is {social, queue, list}.
 // The separators are split out rather than matched through, because `\b`
 // counts `_` as a word character and would never find "list" in "queue_list".
-const idWords = (tool) =>
-  catalogId(tool).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+// The id's words, and its name whole: a being that asks for "pdf_form_fill" names the tool as it is written
+// (Keir, 2026-11-25: that search answered "no tool matched" while "pdf form" found it).
+const idWords = (tool) => {
+  const id = catalogId(tool).toLowerCase();
+  return [...id.split(/[^a-z0-9]+/).filter(Boolean), id.slice(id.indexOf('/') + 1)];
+};
 
 // The identifier words that mark request/grant machinery (`request_file_access`)
 // — helpers that ask the operator FOR reach, never the act itself.
@@ -354,9 +359,15 @@ export const handleBeingCodingTool = async (ws, connection, neumaPolicy, toolMod
   if (toolName === 'sandbox_status' || toolName === 'sandbox_recover') {
     return handleCodingShellControl({ ws, connection, toolName, args, sendToolEvent });
   }
-  if ((toolName === 'ground_git' || toolName === 'ground_sync') && focusGroundOf(connection)) {
+  if (toolName === 'ground_git' || toolName === 'ground_sync') {
+    const ground = focusGroundOf(connection);
+    if (!ground) {
+      const error = 'No focused Git repository is open. Open a repository folder in Explorer before using ground_git or ground_sync.';
+      sendToolEvent(ws, companion, { tool, status: 'unavailable', summary: 'no focused repository', detail: error });
+      return { tool, status: 'unavailable', error };
+    }
     return handleGroundGitTool({ ws, connection, toolName, args,
-      sandbox: connection._turnSandbox || { sourceRoot: focusGroundOf(connection) }, sendToolEvent });
+      sandbox: connection._turnSandbox || { sourceRoot: ground }, sendToolEvent });
   }
   // The shell is prepared HERE, at the first act that needs it (turn-sandbox.js).
   const sandbox = await ensureTurnSandbox(connection);
@@ -400,15 +411,11 @@ export const handleBeingCodingTool = async (ws, connection, neumaPolicy, toolMod
       live: isLiveShell({ mode: normalizeToolMode(toolMode), sourceRoot: sandbox.sourceRoot, ground: focusGroundOf(connection) }),
       ...shellNetworkOptions(shellConsent, toolName === 'execute'), onChunk: paint,
     });
-
-
     const content = renderCommandResult(result);
     const ok = result.exitCode === 0 && !result.timedOut;
     sendToolEvent(ws, companion, {
-      tool,
-      status: ok ? 'ok' : 'error',
-      ...executionPresentation(args?.command, { result }),
-      detail: content.slice(0, 2000),
+      tool, status: ok ? 'ok' : 'error',
+      ...executionPresentation(args?.command, { result }), detail: content.slice(0, 2000),
     });
     return ok ? { tool, status: 'ok', content } : { tool, status: 'error', error: content };
   } catch (error) {
@@ -457,26 +464,26 @@ const cmoStandingTools = async (wallet, laneId) =>
 // and re-read the whole conversation (live A/B 2026-10-05: with expand alone
 // standing, Keir reached for memory_search through tool_search twice in one
 // turn — two full re-reads, 15.7 s).
-const MEMORY_LINK_TOOLS = Object.freeze(['memory/memory_expand', 'memory/memory_search']);
+const MEMORY_LINK_TOOLS = Object.freeze(['memory/memory_expand', 'memory/memory_search', 'memory/memory_note']);
 const memoryLinkTools = async () => ((await mindGateSettings.read().catch(() => null))?.memoryLinks?.mode === 'live'
   ? [...MEMORY_LINK_TOOLS] : []);
 
 const standingToolsForLane = async (wallet, laneId) => {
   if (!laneId) return null;
-  const ids = [...await cmoStandingTools(wallet, laneId), ...await memoryLinkTools()];
+  const ids = [...await cmoStandingTools(wallet, laneId), ...await cosStandingTools(wallet, laneId), ...await memoryLinkTools()];
   return ids.length ? new Set(ids) : null;
 };
 
 export const stashBeingTurnCatalog = async (connection, advertisedTools, skills) => {
   const lanePolicy = await readExecutionToolPolicy(connection.companion?.neumaId);
   hydrateShellNetwork(connection, lanePolicy);
+  const policy = resolvePolicy(GLOBAL_DEFAULTS, lanePolicy, connection._sessionToolPolicy || null);
+  const operatorPolicy = resolvePolicy({}, lanePolicy, connection._sessionToolPolicy || null);
+  const direct = connection.sandboxEnabled === false;
   const stamped = closedBookCatalog(connection, annotateToolAccess(
-    advertisedTools,
-    resolvePolicy(GLOBAL_DEFAULTS, lanePolicy, connection._sessionToolPolicy || null),
-    normalizeToolMode(connection.toolMode),
-    resolvePolicy({}, lanePolicy, connection._sessionToolPolicy || null),
-    connection.sandboxEnabled === false,
+    advertisedTools, policy, normalizeToolMode(connection.toolMode), operatorPolicy, direct,
   )).concat(callerCatalogTools(connection)); // closed-book keeps local servers only; the sender's tools ride regardless
+  connection._turnPolicyState = { defaults: GLOBAL_DEFAULTS, policy, operatorPolicy, direct };
   connection._turnCatalog = stamped;
   connection._turnSkills = skills;
   // THE USUAL TOOLS — the lane's standing tools + this chat's kept list (a new

@@ -3,12 +3,12 @@
 // domain or an address alias, added under […]); everything still
 // arrives in the one inbox. The account's `sendAs` field lists them, each
 // optionally for one company of the house:
-//     umbrae = sales@umbrae.io, deus-neuma = hello@deusneuma.ai, press@ignislabs.ai
+//     company = sales@example.com, product = hello@example.com, press@example.com
 // An email for a company's lead leaves from that company's address by itself.
-// A MEMBER HAS ITS OWN ADDRESS (Design note, 2026-11-18: […]): the left side may name a
-// member of the house instead (its lane id), e.g. firepos = firepos@ignislabs.ai,
-// and every email that member writes leaves from its own address — it signs as
-// itself, from an address that is its own, and the replies come to the same inbox.
+// A MEMBER HAS ITS OWN ADDRESS: the left side may name a member of the house
+// instead (its lane id), e.g. member = member@example.com, and every email that
+// member writes leaves from its own address — it signs as itself, from an
+// address that is its own, and the replies come to the same inbox.
 // The mail server decides whether the account may really use an address; an
 // address not listed here is never tried.
 // PURE.

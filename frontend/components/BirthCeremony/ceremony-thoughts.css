@@ -40,3 +40,6 @@
   overflow-wrap: anywhere;
 }
 .thoughts-body[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .ceremony-thoughts:not(.is-settled) .thoughts-line { animation: none; }
+}

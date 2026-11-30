@@ -18,6 +18,21 @@
 // Verify on a desktop: `npm install && npm run build && npm run electron:dev`.
 
 const { app, BrowserWindow, Notification, dialog, ipcMain, safeStorage, shell, session } = require('electron');
+const { applyChromiumPrivacy } = require('./chromium-privacy.cjs');
+const { installEgressGuards } = require('./egress-guard.cjs');
+
+// Zero-telemetry Chromium floor: must run before app.whenReady() so Chromium's
+// network service never dials component-update, Safe Browsing, or autofill servers.
+applyChromiumPrivacy(app);
+
+// PR20 §9 / L-15 hardening: refuse remote CDP debugging switches in packaged builds
+// so same-user malware cannot attach to the desk, confirm, or unlock renderers.
+if (
+  app.isPackaged
+  && (app.commandLine.hasSwitch('remote-debugging-port') || app.commandLine.hasSwitch('remote-debugging-pipe'))
+) {
+  app.exit(1);
+}
 const { getOrigin, killBackendTree, stopBackend, startBackend, waitForBackend, resolveStartupPort, restartBackendInPlace } = require('./backend-spawn.cjs');
 const { createDeskWindows } = require('./desk-windows.cjs');
 const { registerIpcHandlers } = require('./ipc-handlers.cjs');
@@ -77,6 +92,8 @@ if (!app.requestSingleInstanceLock()) {
     // Electron grants every camera/mic/screen/location ask by default; the
     // floor is deny, before any page exists (permission-guard.cjs).
     guardAppSessions(session, getOrigin);
+    // Outbound webRequest wall: loopback-only on desk & ComfyUI workbench; no LAN/metadata in dev-browser.
+    installEgressGuards({ session });
     // Spellcheck checks the shipped languages and never downloads — set before any page exists.
     registerSpellcheck({ app, session, shipped: spellcheckLanguages });
     registerKeyLockIpc({ ipcMain, safeStorage, isDesk, getWindow: deskWindows.fallbackWindow });

@@ -46,6 +46,9 @@ export const resolvePostMedia = async (connection, rawMedia, { channelId = null 
   if (rawMedia == null) return { ok: true, media: [] };
   if (!Array.isArray(rawMedia)) return { ok: false, detail: 'media must be a list of {path, alt}' };
   const video = ownMediaChannel(channelId);
+  if (rawMedia.length > 0 && channelId && channelId !== 'x' && !video) {
+    return { ok: false, detail: `media attachments are not supported on ${channelId}` };
+  }
   if (video && rawMedia.length > 1) return { ok: false, detail: `a ${video.name} post is exactly one video` };
   if (rawMedia.length > MEDIA_PER_POST_MAX) {
     return { ok: false, detail: `at most ${MEDIA_PER_POST_MAX} images ride one post` };

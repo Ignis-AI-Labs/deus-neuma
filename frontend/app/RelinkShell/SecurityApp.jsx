@@ -19,6 +19,7 @@ import {
 import { filterThreats } from './security-view.js';
 import { SecurityBody, SecurityIcon } from './SecurityBody.jsx';
 import { DecoyWatch } from './DecoyWatch.jsx';
+import { SecurityNetworkPanel } from './SecurityNetworkPanel.jsx';
 
 const SecurityAppBody = () => {
   const [posture, setPosture] = useState(null);
@@ -97,6 +98,7 @@ const SecurityAppBody = () => {
       filters={filters}
       onFilter={(f) => { uiSound('open'); setFilters(f); }}
       decoys={<DecoyWatch />}
+      networkPanel={<SecurityNetworkPanel />}
     />
   );
 };

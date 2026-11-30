@@ -10,6 +10,8 @@
 import { ethers } from 'ethers';
 import { readSpendRecords } from './spend-records.js';
 import { readFlags } from './treasury-office-store.js';
+import { listPendingDeposits } from '../umbrae-lp/lp-budget.js';
+import { readGoals } from '../umbrae-lp/lp-rewards.js';
 
 const TITLE_MAX = 280;
 
@@ -45,6 +47,26 @@ const treasuryFlagItem = (flag, names) => Object.freeze({
   at: flag.at,
 });
 
+/** A pending LP deposit over budget as an item. Pure. */
+const lpDepositItem = (request, neumaId, names) => Object.freeze({
+  id: `lp-deposit:${neumaId}:${request.id}`,
+  kind: 'lp-deposit',
+  title: `LP deposit $${request.depositUsd}${request.reason ? ` — ${request.reason}` : ''}`.slice(0, TITLE_MAX),
+  who: { laneId: neumaId, name: names.get(neumaId) ?? null },
+  where: { app: 'wallet', tab: 'liquidity', neumaId, depositId: request.id },
+  at: request.askedAt || new Date(0).toISOString(),
+});
+
+/** A requested LP reward as an item. Pure. */
+const lpRewardItem = (goal, neumaId, names) => Object.freeze({
+  id: `lp-reward:${neumaId}:${goal.id}`,
+  kind: 'lp-reward',
+  title: `Reward: ${goal.what} ($${Number(goal.costUsd).toFixed(2)})`.slice(0, TITLE_MAX),
+  who: { laneId: neumaId, name: names.get(neumaId) ?? null },
+  where: { app: 'wallet', tab: 'liquidity', neumaId, rewardId: goal.id },
+  at: goal.requestedAt || goal.setAt || new Date(0).toISOString(),
+});
+
 /**
  * impure — the treasury's items for one house.
  * @param {Array<{neumaId: string}>} lanes - the house's lanes
@@ -54,9 +76,18 @@ const treasuryFlagItem = (flag, names) => Object.freeze({
  */
 export const treasuryWaitingItems = async (lanes, wallet, names) => {
   const nowSec = Math.floor(Date.now() / 1000);
-  const spends = (await Promise.all(lanes.map(async ({ neumaId }) => (await readSpendRecords(neumaId, nowSec))
-    .filter((r) => r.status === 'pending' && Number(r.expiry) > nowSec)
-    .map((r) => spendItem(r, neumaId, names))))).flat();
+  const perLane = (await Promise.all(lanes.map(async ({ neumaId }) => {
+    const [spends, deposits, goals] = await Promise.all([
+      readSpendRecords(neumaId, nowSec),
+      listPendingDeposits(neumaId).catch(() => []),
+      readGoals(neumaId).catch(() => []),
+    ]);
+    return [
+      ...spends.filter((r) => r.status === 'pending' && Number(r.expiry) > nowSec).map((r) => spendItem(r, neumaId, names)),
+      ...deposits.map((r) => lpDepositItem(r, neumaId, names)),
+      ...goals.filter((g) => g.status === 'requested').map((g) => lpRewardItem(g, neumaId, names)),
+    ];
+  }))).flat();
   const flags = (await readFlags(wallet)).filter((f) => f.status === 'open').map((f) => treasuryFlagItem(f, names));
-  return [...spends, ...flags];
+  return [...perLane, ...flags];
 };

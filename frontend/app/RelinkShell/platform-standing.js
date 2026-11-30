@@ -46,8 +46,8 @@ export const holderCandidates = ({ roster, cmoLaneId, crew }) => {
   const members = Array.isArray(roster) ? roster : [];
   const out = [];
   const offer = (m, seat) => {
-    if (m && !out.some((o) => o.neumaId === m.neumaId)) {
-      out.push({ neumaId: m.neumaId, name: nameOf(m), seat, witness: m.participantKind === 'witness' });
+    if (m && m.participantKind !== 'witness' && !out.some((o) => o.neumaId === m.neumaId)) {
+      out.push({ neumaId: m.neumaId, name: nameOf(m), seat, witness: false });
     }
   };
   offer(members.find((m) => cmoLaneId && m.neumaId === cmoLaneId), 'CMO');

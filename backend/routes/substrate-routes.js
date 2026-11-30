@@ -32,6 +32,7 @@ import { lastServingFit, saveServingShare, servingFitStatus } from '../services/
 import { refitServing } from '../services/serving-refit.js';
 import { activeLaunchConfig } from '../services/supervisor-launch-config.js';
 import { readMachineThermals } from '../services/machine-thermals.js';
+import { readPcieAer, readDiskStats, recentHardwareAlerts } from '../services/hardware/pcie-health.js';
 import { readMachineHolders } from '../services/machine-holders.js';
 import { readEngineLens } from '../services/image-forge/engine-lens.js';
 import { resolveComfyConfig, supervisedEnginePid } from '../services/image-forge/comfyui-supervisor.js';
@@ -345,6 +346,21 @@ router.get('/network/history', requireInstallOwner, async (req, res) => {
   } catch (error) {
     log.error('Network history read', { error: error.message });
     res.status(500).json({ error: 'Failed to read the network history' });
+  }
+});
+
+// HARDWARE FAULTS — PCIe AER sysfs error counters, link speed/width downgrades, rising fault alerts, and /proc/diskstats.
+const readHardwareFaultsShared = createSharedSnapshot(async () => ({
+  pcie: await readPcieAer(),
+  disks: await readDiskStats(),
+  alerts: recentHardwareAlerts(),
+}), 5000);
+router.get('/hardware-faults', requireInstallOwner, async (_req, res) => {
+  try {
+    res.json(await readHardwareFaultsShared());
+  } catch (error) {
+    log.error('Hardware faults read', { error: error.message });
+    res.status(500).json({ error: 'Failed to read hardware fault counters' });
   }
 });
 

@@ -20,6 +20,9 @@ import express from 'express';
 import { requireAuth } from '../services/auth.js';
 import { createLogger } from '../services/logger.js';
 import { testEndpoint } from '../services/test-endpoint-door.js';
+import { isConnectionOn } from '../services/connections/connection-switches.js';
+
+const MARKET_PRICES_CONNECTION = 'market-prices';
 
 const router = express.Router();
 const log = createLogger('Prices');
@@ -91,6 +94,7 @@ const loadEthPrice = async () => {
 // GET /api/v1/prices/eth → { usd, change24h, asOf } | { usd: null }
 router.get('/eth', async (_req, res) => {
   try {
+    if (!isConnectionOn(MARKET_PRICES_CONNECTION)) return res.json({ usd: null, off: true });
     if (ethCache && Date.now() - ethCache.at < TTL_MS) return res.json(ethCache.data);
     // Coalesce concurrent cold-miss callers onto one in-flight upstream request.
     if (!ethInFlight) ethInFlight = loadEthPrice().finally(() => { ethInFlight = null; });
@@ -123,6 +127,7 @@ const loadTokenPrices = async (ids, key) => {
 // caller renders "—" rather than a fabricated value.
 router.get('/tokens', async (req, res) => {
   try {
+    if (!isConnectionOn(MARKET_PRICES_CONNECTION)) return res.json({});
     const ids = [...new Set(String(req.query.ids || '').split(',').map((s) => s.trim()).filter(Boolean))]
       .filter((id) => ID_RE.test(id));
     if (ids.length === 0) return res.json({});

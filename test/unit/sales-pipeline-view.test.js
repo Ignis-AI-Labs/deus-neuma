@@ -43,22 +43,26 @@ describe('the line: ten stages in order, each counted, the operator\'s marked', 
   it('over every campaign: what each stage holds, and where it waits on the operator', () => {
     const s = by(pipelineOf({ engine, view: ALL, setup, deals }));
     expect(s.setup).toMatchObject({ head: 'DONE', you: false });
-    expect(s.discover).toMatchObject({ head: '7', unit: 'FOUND', lines: ['2 SEARCHES', '3 AUDIENCES'], you: true, yours: '1 TO APPROVE' });
-    expect(s.filter).toMatchObject({ head: '3', unit: 'SHORTLISTED', lines: ['2 TO FILTER', '1 PASSED'], you: false });
+    // The number on top is what is LEFT at the stage; what it did is under it (Design note, 2026-11-26.
+    expect(s.discover).toMatchObject({ head: '2', unit: 'TO FILTER', lines: ['7 FOUND', '2 SEARCHES', '3 AUDIENCES'], you: true, yours: '1 TO APPROVE', clear: false });
+    expect(s.filter).toMatchObject({ head: '1', unit: 'TO READ', lines: ['3 SHORTLISTED', '1 PASSED'], you: false });
     // Nothing in VALIDATE waits on the operator: a fit not yet confirmed is a lead run's to validate (Design note, 2026-11-21.
-    expect(s.validate).toMatchObject({ unit: 'LEADS', you: false });
+    expect(s.validate).toMatchObject({ head: '3', unit: 'TO DECIDE', you: false });
     expect(s.emails).toMatchObject({ head: '1', unit: 'TO REVIEW', you: true, lines: expect.arrayContaining(['1 RETURNED']) });
-    expect(s.sent).toMatchObject({ head: '3', unit: 'WRITTEN', lines: ['1 TO FOLLOW UP'] });
-    expect(s.validate.lines).toEqual(['1 TO READ', '1 TO SCORE', '1 TO VALIDATE', '1 TO FILE']);
-    expect(s.replies).toMatchObject({ head: '1', unit: 'REPLIED', lines: ['1 TO ANSWER'] });
+    expect(s.sent).toMatchObject({ head: '1', unit: 'TO FOLLOW UP', lines: ['3 WRITTEN'] });
+    expect(s.validate.lines.slice(0, 4)).toEqual(['1 TO SCORE', '1 TO VALIDATE', '0 FIND PEOPLE', '1 TO FILE']);
+    expect(s.validate.lines[4]).toMatch(/^\d+ LEADS MADE$/);
+    expect(s.replies).toMatchObject({ head: '1', unit: 'TO ANSWER', lines: ['1 REPLIED'] });
     expect(s.deals).toMatchObject({ head: '1', unit: 'OPEN', lines: ['1 WON'] });
+    // A stage with nothing left in it says so: SETUP done is clear; one that holds work is not.
+    expect([s.setup.clear, s.discover.clear, s.emails.clear]).toEqual([true, false, false]);
   });
 
   it('one campaign at a time: only its audiences, its leads and the emails to them count', () => {
     const fund = by(pipelineOf({ engine, view: 'k-fund', setup, deals }));
     expect(fund.discover).toMatchObject({ head: '0', you: true });
     expect(fund.emails).toMatchObject({ head: '0', you: false, lines: expect.arrayContaining(['1 RETURNED']) });
-    expect(fund.sent.head).toBe('1');
+    expect(fund.sent.lines).toEqual(['1 WRITTEN']);
     expect(by(pipelineOf({ engine, view: LOOSE, setup })).discover.head).toBe('1');
     // The choices: ALL, each open campaign, and the audiences under none; each marked when something in it waits on the operator.
     expect(campaignChoices(engine).map((c) => [c.id, c.label, c.you])).toEqual([[ALL, 'ALL', true], ['k-ua', 'Umbrae UA', true], ['k-fund', 'Umbrae Funding', true], [LOOSE, 'NO CAMPAIGN', false]]);
@@ -161,7 +165,7 @@ describe('VALIDATED stands between the validating and the emails: every lead con
     const fresh = { ...engine, leads: [...engine.leads, lead('R1', 'cold', 'k-ua', { name: 'Kaan Akin, Managing Partner at Tenity', updatedAt: '2026-11-21T06:00:00Z' }), lead('R2', 'cold', 'k-fund', { name: 'IVP team, general address at IVP', updatedAt: '2026-11-21T05:00:00Z' }), lead('R3', 'cold', 'k-ua', { bounced: { at: '2026-11-21', address: 'R3@x.io' } })], checks: { 'r1@x.io': { status: 'valid', checker: 'Apollo' } } };
     expect(readyRows(fresh, ALL).map((l) => [l.id, l.general, l.check?.status ?? null])).toEqual([['R1', false, 'valid'], ['R2', true, null]]);
     expect(readyRows(fresh, 'k-fund').map((l) => l.id)).toEqual(['R2']);
-    expect(by(pipelineOf({ engine: fresh, view: ALL, setup, deals })).ready).toMatchObject({ n: 5, label: 'VALIDATED', head: '2', unit: 'READY', lines: ['1 NAMED PEOPLE', '1 GENERAL MAILBOXES'], you: false });
+    expect(by(pipelineOf({ engine: fresh, view: ALL, setup, deals })).ready).toMatchObject({ n: 5, label: 'VALIDATED', head: '2', unit: 'TO WRITE', lines: ['1 NAMED PEOPLE', '1 GENERAL MAILBOXES'], you: false });
     expect(readyRows(engine, ALL)).toEqual([]);
   });
 });

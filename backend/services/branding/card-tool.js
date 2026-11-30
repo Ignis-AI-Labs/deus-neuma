@@ -351,7 +351,17 @@ const CARD_CONTENT_POLICY = "default-src 'none'; img-src data:; style-src 'unsaf
 /** Rasterise with scripts off, a sandbox and every non-inline request refused. impure — browser. */
 export const chromiumRasterize = async (svg, out, { width, height, scale = CARD_RASTER_SCALE }) => {
   const { chromium } = await import('playwright');
-  const browser = await chromium.launch({ args: ['--disable-gpu'], chromiumSandbox: true });
+  const browser = await chromium.launch({
+    args: [
+      '--disable-gpu',
+      '--disable-background-networking',
+      '--disable-component-update',
+      '--disable-sync',
+      '--disable-default-apps',
+      '--no-pings',
+    ],
+    chromiumSandbox: true,
+  });
   try {
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, javaScriptEnabled: false });
     const page = await context.newPage();

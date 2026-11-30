@@ -12,6 +12,7 @@ import { sendEmail } from '../email/smtp-sender.js';
 import { fromFor } from '../email/send-as.js';
 import { normalizeEmail } from '../sales/suppress-shape.js';
 import { suppressedRecipients, recordSent, threadFor } from '../sales/email-ledger.js';
+import { countryHold } from '../sales/country-hold.js';
 import { typoOf } from '../sales/address-typo.js';
 
 /** The email an invoice goes out as. pure. */
@@ -40,6 +41,8 @@ export const sendInvoice = async (wallet, { invoiceId, to, greeting = '', by }) 
     invoice = (await readInvoices(wallet)).invoices.find((v) => v.id === invoice.id);
   }
   if ((await suppressedRecipients(wallet, [address])).length) return { ok: false, reason: `${address} is on the do-not-contact list` };
+  const held = await countryHold(wallet, [address]).catch((err) => `never-list check failed (${err.message})`);
+  if (held) return { ok: false, reason: held };
   const credentials = await resolveEmailCredential(wallet).catch(() => null);
   if (!credentials) return { ok: false, reason: 'the house mailbox is not connected — connect it under MAILBOX, then send' };
   const sender = fromFor(credentials, { company: invoice.companyId });

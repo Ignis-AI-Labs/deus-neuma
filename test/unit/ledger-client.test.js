@@ -60,10 +60,10 @@ describe('listLedgerAccounts', () => {
   });
 
   test('passes the requested count through to the bridge', async () => {
-    const spy = vi.fn(async () => []);
-    installBridge(spy);
+    const calls = [];
+    installBridge(async (opts) => { calls.push(opts); return []; });
     await ledger.listLedgerAccounts({ count: 8 });
-    expect(spy).toHaveBeenCalledWith({ count: 8 });
+    expect(calls).toEqual([{ count: 8 }]);
   });
 
   test('a non-array response degrades to an empty list', async () => {

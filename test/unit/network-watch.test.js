@@ -27,7 +27,7 @@ describe('the network watch reads the machine\'s own socket table', () => {
   test('every socket is read with both its ends and its program; a line that is not one is left', () => {
     const s = parseSockets(SS);
     expect(s).toHaveLength(12);
-    expect(s[0]).toEqual({ proto: 'tcp', state: 'LISTEN', local: { address: '127.0.0.1', port: 3375 }, peer: { address: '0.0.0.0', port: null }, process: 'node', pid: 41 });
+    expect(s[0]).toEqual({ proto: 'tcp', state: 'LISTEN', local: { address: '127.0.0.1', port: 3375 }, peer: { address: '0.0.0.0', port: null }, process: 'node', pid: 41, bytesSent: 0, bytesReceived: 0 });
     expect(s[3].local).toEqual({ address: 'fe80::76ce:fba3', port: 546 });
     expect(s[6].peer).toEqual({ address: '2404:6800:4003:c0f::65', port: 443 });
     expect(s[2]).toMatchObject({ process: null, pid: null });
@@ -48,7 +48,7 @@ describe('the network watch reads the machine\'s own socket table', () => {
     // IN: its own end is a port something here listens on. From another computer on the network, into the engine's open port.
     expect(net.in.map((r) => [r.place, r.process, r.address, r.port, r.owner, r.ours])).toEqual([['lan', 'llama-server', '192.168.1.77', 8089, 'house llama-server', true], ['machine', 'node', '127.0.0.1', 3375, 'the desk', true]]);
     expect(net.listening.map((l) => [l.port, l.reach, l.owner, l.ours])).toEqual([[3375, 'machine', 'the desk', true], [8089, 'any', 'house llama-server', true], [22, 'any', null, false], [546, 'lan', null, false]]);
-    expect(net.counts).toEqual({ leaving: 2, leavingOurs: 1, addresses: 2, lan: 1, onMachine: 1, inFromOutside: 1, open: 3, listening: 4 });
+    expect(net.counts).toEqual({ leaving: 2, leavingOurs: 1, leavingThirdParty: 1, telemetryDaemons: 0, addresses: 2, bytesSent: 0, bytesReceived: 0, lan: 1, onMachine: 1, inFromOutside: 1, open: 3, listening: 4 });
     // A socket closing down is not a connection.
     expect(net.out.some((r) => r.address === '9.9.9.9')).toBe(false);
   });
@@ -62,3 +62,23 @@ describe('the network watch reads the machine\'s own socket table', () => {
     expect(html).toMatch(/brave \(900\).*2404:6800:4003:c0f::65.*ANOTHER PROGRAM/);
   });
 });
+
+describe('the watch reads reach from the firewall and UDP direction honestly (2026-11-28)', () => {
+  const FIREWALL = { read: true, tailnet: true, zones: [{ name: 'public', interfaces: ['enp130s0'], target: 'default', ports: ['22/tcp'] }] };
+  const TABLE = [
+    'udp UNCONN 0 0 0.0.0.0:50301 0.0.0.0:* users:(("Discord",pid=6161,fd=90))',
+    'udp ESTAB 0 0 192.168.1.53:50301 162.159.136.232:443 users:(("Discord",pid=6161,fd=91))',
+    'tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=9,fd=3))',
+  ].join('\n');
+  test('a socket bound everywhere reads as the firewall admits it; a passing UDP port that talks to a server went OUT', () => {
+    const net = networkOf(parseSockets(TABLE), { ports: [], pids: new Set(), firewall: FIREWALL });
+    expect(net.listening.find((l) => l.port === 50301).reach).toBe('tailnet');
+    expect(net.listening.find((l) => l.port === 22).reach).toBe('lan');
+    expect(net.in).toEqual([]);
+    expect(net.out).toEqual([expect.objectContaining({ process: 'Discord', address: '162.159.136.232', port: 443, place: 'internet' })]);
+    // Open = reachable from beyond this machine; ssh's port counts, the tailnet's own devices count too.
+    expect(net.counts.open).toBe(2);
+    expect(networkOf(parseSockets(TABLE), { firewall: { ...FIREWALL, tailnet: false } }).counts.open).toBe(1);
+  });
+});
+

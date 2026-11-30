@@ -15,6 +15,7 @@
  */
 import { officeContext } from './revenue-acts.js';
 import { readSegments, readCampaigns, placeLead } from '../sales/sales-store.js';
+import { readOutbox, withdrawDrafts } from '../sales/email-outbox.js';
 import { normalizeEmail } from '../sales/suppress-shape.js';
 import { domainOfAddress } from '../sales/top-first.js';
 import { leadLedgerFor } from '../leads/lead-ledger.js';
@@ -48,8 +49,21 @@ const salesPlaceIntent = Object.freeze({
     const placed = await placeLead(context.wallet, { leadId: lead.id, segmentId: segment.id, name: lead.name, domain: domainOfAddress(lead.contact) || null, by: context.laneId });
     if (!placed.ok) return { ok: false, reason: placed.reason };
     const campaign = segment.campaign ? (await readCampaigns(context.wallet)).find((c) => c.id === segment.campaign) : null;
+    // Withdraw any waiting/returned formula drafts written for a DIFFERENT campaign so the old pitch can never leak into the new campaign.
+    const address = normalizeEmail(lead.contact);
+    const wrongCampaignIds = address
+      ? (await readOutbox(context.wallet).catch(() => ({ drafts: [] }))).drafts
+        .filter((d) => ['waiting', 'returned'].includes(d.state) && d.formula?.campaignId && d.formula.campaignId !== (segment.campaign ?? null) && d.to.some((a) => normalizeEmail(a) === address))
+        .map((d) => d.id)
+      : [];
+    for (const id of wrongCampaignIds) {
+      await withdrawDrafts(context.wallet, { id, why: `lead moved to audience "${segment.name}" (${campaign?.name ?? 'no campaign'})`, by: context.laneId }).catch(() => {});
+    }
     const under = campaign ? `campaign "${campaign.name}" [${campaign.id}]` : 'no campaign yet (the audience itself stands under none — the operator puts an audience under a campaign)';
-    return { ok: true, detail: `Lead ${lead.name} [${lead.id}] now stands under audience "${segment.name}" [${segment.id}] — ${under}. Emails staged to it read the same; none needs staging again.` };
+    const draftNote = wrongCampaignIds.length
+      ? ` ${wrongCampaignIds.length} staged email(s) written for the old campaign [${wrongCampaignIds.join(', ')}] were withdrawn — stage a new email for "${campaign?.name ?? segment.name}".`
+      : ' Emails staged to it read the same; none needs staging again.';
+    return { ok: true, detail: `Lead ${lead.name} [${lead.id}] now stands under audience "${segment.name}" [${segment.id}] — ${under}.${draftNote}` };
   },
 });
 

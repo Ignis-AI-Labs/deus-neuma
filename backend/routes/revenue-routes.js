@@ -52,7 +52,7 @@ router.put('/seat', async (req, res) => {
     }
     return res.json({ mercator });
   } catch (error) {
-    if (/not a lane of this house/.test(error.message)) return res.status(403).json({ error: error.message });
+    if (/not a lane of this house|not a being|witness lane/.test(error.message)) return res.status(403).json({ error: error.message });
     log.error('Mercator designation failed', { error: error.message });
     return res.status(500).json({ error: 'Failed to designate the Mercator' });
   }

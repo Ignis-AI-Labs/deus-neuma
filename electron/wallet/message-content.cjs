@@ -11,8 +11,8 @@
 const { ethers } = require('ethers');
 
 const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
-// Control characters a person cannot read (tab, line feed and carriage return are text).
-const UNREADABLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+// Control characters, C1 controls, and Unicode BiDi overrides a person cannot safely read.
+const UNREADABLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
 
 // pure — bytes that crossed IPC as a typed array, a Buffer or a plain byte list
 const isByteList = (m) => m instanceof Uint8Array || (Array.isArray(m) && m.length > 0 && m.every((b) => Number.isInteger(b) && b >= 0 && b <= 255));
@@ -29,7 +29,12 @@ const isByteList = (m) => m instanceof Uint8Array || (Array.isArray(m) && m.leng
 const readMessage = (message) => {
   if (isByteList(message)) return readMessage(ethers.hexlify(Uint8Array.from(message)));
   if (typeof message !== 'string') throw new Error('That is not a message the wallet can show you. Nothing was signed.');
-  if (!message.startsWith('0x')) return { sign: message, text: message, opaque: false };
+  if (!message.startsWith('0x')) {
+    if (UNREADABLE.test(message)) {
+      return { sign: message, text: ethers.hexlify(ethers.toUtf8Bytes(message)), opaque: true };
+    }
+    return { sign: message, text: message, opaque: false };
+  }
   if (!ethers.isHexString(message) || message.length % 2) throw new Error('That message is not valid hex. Nothing was signed.');
   const sign = ethers.getBytes(message);
   try {
@@ -67,7 +72,7 @@ const parseSignIn = (text) => {
   const domain = SIGN_IN_HEAD.exec(lines[0])?.[1];
   if (!domain || !ADDRESS_RE.test(lines[1] || '') || lines[2] !== '') return null;
   const hasStatement = lines[3] !== '';
-  if (hasStatement && lines[4] !== '') return null;
+  if (hasStatement && (lines[4] !== '' || UNREADABLE.test(lines[3]))) return null;
   const out = { domain, address: lines[1], statement: hasStatement ? lines[3] : null };
   let at = hasStatement ? 5 : 4;
   for (const field of SIGN_IN_FIELDS) {
@@ -90,6 +95,7 @@ const parseSignIn = (text) => {
 };
 
 const MAX_UINT256 = (1n << 256n) - 1n;
+const MAX_UINT160 = (1n << 160n) - 1n; // Permit2 unlimited allowance
 
 const canonicalTypedValue = (types, type, value, name) => {
   const array = /^(.*)\[\d*\]$/.exec(type);
@@ -109,7 +115,8 @@ const canonicalTypedValue = (types, type, value, name) => {
 const leafWords = (type, value) => {
   if (/^u?int/.test(type)) {
     const n = BigInt(value);
-    return n === MAX_UINT256 ? `UNLIMITED (${n})` : n.toString();
+    if (n === MAX_UINT256 || (type === 'uint160' && n === MAX_UINT160)) return `UNLIMITED (${n})`;
+    return n.toString();
   }
   return String(value);
 };
@@ -131,9 +138,43 @@ const typedLines = (types, type, value, name, depth) => {
   return [`${pad}${name}: ${leafWords(type, value)}`];
 };
 
-// Field names that hand another address power over this wallet's tokens.
-const GRANT_FIELDS = Object.freeze(['spender', 'operator']);
+// Field names that hand another address power over this wallet's tokens (top-level or nested).
+const GRANT_FIELDS = Object.freeze(['spender', 'operator', 'delegate', 'recipient']);
 const GRANT_FLAGS = Object.freeze(['authorized', 'allowed', 'approved', 'isAuthorized']);
+
+const findNestedGrant = (types, type, value, seen = new Set()) => {
+  if (!value || typeof value !== 'object' || seen.has(type)) return null;
+  const fields = types[type];
+  if (!Array.isArray(fields)) return null;
+  seen.add(type);
+  const direct = fields.find((f) => GRANT_FIELDS.includes(f.name) && f.type === 'address' && value[f.name]);
+  if (direct) return String(value[direct.name]);
+  const flag = fields.find((f) => GRANT_FLAGS.includes(f.name) && f.type === 'bool' && value[f.name] === true);
+  if (flag) return 'another address';
+  for (const f of fields) {
+    const base = f.type.replace(/\[\d*\]$/, '');
+    if (!types[base]) continue;
+    const items = Array.isArray(value[f.name]) ? value[f.name] : [value[f.name]];
+    for (const item of items) {
+      const hit = findNestedGrant(types, base, item, seen);
+      if (hit) return hit;
+    }
+  }
+  return null;
+};
+
+const hasGrantFlagField = (types, type, seen = new Set()) => {
+  if (seen.has(type)) return false;
+  const fields = types[type];
+  if (!Array.isArray(fields)) return false;
+  seen.add(type);
+  if (fields.some((f) => GRANT_FLAGS.includes(f.name) && f.type === 'bool')) return true;
+  for (const f of fields) {
+    const base = f.type.replace(/\[\d*\]$/, '');
+    if (types[base] && hasGrantFlagField(types, base, seen)) return true;
+  }
+  return false;
+};
 
 /**
  * Typed data as the person reads it: every signed field, in the order its type
@@ -142,19 +183,20 @@ const GRANT_FLAGS = Object.freeze(['authorized', 'allowed', 'approved', 'isAutho
  * @param {object} domain
  * @param {object} types - without EIP712Domain
  * @param {object} value
- * @returns {{primaryType: string, body: string, grantee: string|null}}
+ * @returns {{primaryType: string, body: string, grantee: string|null, canonical: object}}
  */
 const describeTypedData = (domain, types, value) => {
   const { primaryType } = ethers.TypedDataEncoder.from(types);
   const canonical = canonicalTypedValue(types, primaryType, value, primaryType);
   ethers.TypedDataEncoder.hash(domain || {}, types, canonical); // refuses anything the wallet could not sign
   const lines = typedLines(types, primaryType, canonical, '', 0);
-  const granted = types[primaryType].find((f) => GRANT_FIELDS.includes(f.name) && f.type === 'address');
-  const grantFlag = types[primaryType].find((f) => GRANT_FLAGS.includes(f.name) && f.type === 'bool' && canonical[f.name] === true);
+  const nested = findNestedGrant(types, primaryType, canonical);
+  const explicitFlagOff = !nested && hasGrantFlagField(types, primaryType);
   return {
     primaryType,
+    canonical,
     body: [primaryType, ...lines.slice(1)].join('\n'),
-    grantee: granted || grantFlag || /permit/i.test(primaryType) ? String(canonical[granted?.name ?? 'spender'] ?? 'another address') : null,
+    grantee: nested || (!explicitFlagOff && /permit|authorization/i.test(primaryType) ? 'another address' : null),
   };
 };
 

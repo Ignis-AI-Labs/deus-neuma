@@ -4,6 +4,7 @@ import express from 'express';
 import { startLeadRun, stopLeadRun, clearLeadRun, leadRunOf, leadRunsOf, runRoom } from '../services/sales/lead-run.js';
 import { readRunHistory, readRunLines } from '../services/sales/lead-run-record.js';
 import { readRunStanding } from '../services/sales/lead-run-standing.js';
+import { STAGE_STARTS } from '../services/sales/lead-run-stages.js';
 import { startListGather, listGathersOf, LIST_SOURCES } from '../services/sales/list-gather.js';
 import { salesIntents } from '../services/intents/sales-acts.js';
 import { readPipelineReview } from '../services/sales/pipeline-review-read.js';
@@ -17,14 +18,15 @@ const log = createLogger('LeadRunRoutes');
 const router = express.Router();
 
 // run: the one to show first; runs: every one standing (several audiences can be worked at once); room: how many may work at once.
-const standing = (wallet) => ({ run: leadRunOf(wallet), runs: leadRunsOf(wallet), room: runRoom() });
+const standing = (wallet) => ({ run: leadRunOf(wallet), runs: leadRunsOf(wallet), room: runRoom(), starts: STAGE_STARTS });
 router.get('/run', (req, res) => res.json(standing(req.walletAddress)));
 
-// {segment, leads?, credits?} — the run answers at once and works beside everything else.
+// {segment, leads?, credits?, from?, also?} — the run answers at once and works beside everything else. from: the stage it
+// starts at (lead-run-stages.js); also: at EMAILS, the other audiences whose waiting leads it writes too.
 router.post('/run', async (req, res) => {
-  const started = await startLeadRun(req.walletAddress, { segmentId: req.body?.segment, want: req.body?.leads, credits: req.body?.credits }, { intents: salesIntents }).catch((err) => ({ ok: false, reason: err.message }));
+  const started = await startLeadRun(req.walletAddress, { segmentId: req.body?.segment, want: req.body?.leads, credits: req.body?.credits, from: req.body?.from, also: Array.isArray(req.body?.also) ? req.body.also : [] }, { intents: salesIntents }).catch((err) => ({ ok: false, reason: err.message }));
   if (!started.ok) return res.status(409).json({ error: started.reason });
-  log.info('A lead run was started by the operator', { run: started.run.id, segment: started.run.segmentId, want: started.run.want });
+  log.info('A lead run was started by the operator', { run: started.run.id, segment: started.run.segmentId, want: started.run.want, from: started.run.from });
   return res.json({ ok: true, ...standing(req.walletAddress), run: started.run });
 });
 

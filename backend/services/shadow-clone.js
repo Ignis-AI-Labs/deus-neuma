@@ -47,6 +47,7 @@ import neumaWorkspace from '../../core/workspace/neuma-workspace.js';
 import { noteSubChat } from './chat-threads.js';
 import { armWatch, fireWatches } from './chat-watch.js';
 import { saveSplit, updateSplit, readSplit, stoppedClones } from './clone-splits.js';
+import { seatOf } from './flight-check.js';
 import { createLogger } from './logger.js';
 
 const log = createLogger('ShadowClone');
@@ -81,6 +82,7 @@ export const SHADOW_CLONE_TOOL = Object.freeze({
       shared: Object.freeze({ type: 'string', description: 'What every clone needs to know that its task does not say' }),
       resume: Object.freeze({ type: 'string', description: 'The id of a split whose stopped clones should carry on where they left off' }),
       clones: Object.freeze({ type: 'array', items: Object.freeze({ type: 'number' }), description: 'With resume: which clones (their numbers); all the stopped ones when left out' }),
+      alongside: Object.freeze({ type: 'boolean', description: 'Start a second independent wave alongside an already-running split' }),
     }),
   }),
 });
@@ -174,6 +176,7 @@ export const handleShadowClone = async (connection, args) => {
     return { tool: TOOL, status: 'error', error };
   };
   if (!laneId) return refuse('Only a being with its own lane can split into shadow clones.');
+  if (seatOf(connection) !== 'neuma') return refuse('Only a sovereign neuma can split into shadow clones.');
   if (connection._shadowClone) return refuse('You are a shadow clone: a clone works its one task and does not split again.');
   if (connection._teamMember) return refuse('A team member works its part; split into clones from your own sitting, not inside a team run.');
   if (args?.resume) {
@@ -298,6 +301,7 @@ const inBackground = async ({ connection, splitId, tell, sessionId, label, watch
 export const resumeShadowClones = async (connection, { splitId, clones = null }) => {
   const laneId = connection.companion?.neumaId;
   if (!laneId) return { ok: false, error: 'Only a being with its own lane has shadow clones to resume.' };
+  if (seatOf(connection) !== 'neuma') return { ok: false, error: 'Only a sovereign neuma has shadow clones to resume.' };
   if (isSplitLive(splitId)) return { ok: false, error: `Split ${splitId} is still at work — its clones report back when they finish.` };
   const kept = await readSplit(laneId, splitId);
   if (!kept) return { ok: false, error: `No split ${splitId} is kept in this lane — a split from before splits were kept cannot be resumed; split again.` };
@@ -313,7 +317,8 @@ export const resumeShadowClones = async (connection, { splitId, clones = null })
     why: c.state === 'failed' ? `it stopped: ${String(c.report ?? 'an error').replace(/^DID NOT FINISH — /, '').slice(0, 300)}` : 'the app closed, or the run was cut, while you worked',
   }]));
   const label = `${stopped.length} shadow clone(s) resumed (${stopped.map((c) => c.title).join(' · ')})`;
-  const watch = await inBackground({ connection, tasks, shared: kept.shared ?? '', kind: 'turn', splitId, tell, budget: listingRoom(connection._turnRoom), sessionId: kept.parentSessionId ?? connection.sessionId, label, watchRef: `${splitId}:resume:${Date.now()}`, resume, carried: kept.clones });
+  const kind = ['wake', 'member'].includes(leaseKind()) ? 'member' : 'turn';
+  const watch = await inBackground({ connection, tasks, shared: kept.shared ?? '', kind, splitId, tell, budget: listingRoom(connection._turnRoom), sessionId: kept.parentSessionId ?? connection.sessionId, label, watchRef: `${splitId}:resume:${Date.now()}`, resume, carried: kept.clones });
   const content = `Resumed ${stopped.length} stopped clone(s) of split ${splitId} where they left off, each in its own sitting: ${stopped.map((c) => `${c.index}. ${c.title}`).join('; ')}. ${watch ? 'When they finish, the chat they were split from is given a new turn with every report.' : 'Their reports are kept in your lane at clones/ when they finish.'}`;
   return { ok: true, count: stopped.length, content };
 };
@@ -332,78 +337,83 @@ const runSplit = async ({ connection, tasks, shared, kind, tell, budget, signal,
     grantedWriteRoots: connection._grantedWriteRoots || [],
     toolWorkspace: connection.toolWorkspace || null,
   };
-  // Loaded on use: the turn engine imports the tool dispatch this handler is reached from.
-  const { runMemberTurn } = await import('./team-member-turn.js');
   const keep = (index, patch) => updateSplit(laneId, splitId, index, patch).catch(() => {});
   const started = Date.now();
   let running = 0;
   let together = 0;
   const acts = tasks.map(() => []);
-  const results = await Promise.all(tasks.map((task, i) => withLineKind(kind, async () => {
-    const index = i + 1;
-    // A resume leaves a clone that reported as it was.
-    if (resume && !resume.has(index)) {
-      const was = carried.find((c) => c.index === index) ?? {};
-      return { ok: was.state === 'done', title: task.title, goal: task.goal, text: was.report ?? '', error: String(was.report ?? 'it did not report').replace(/^DID NOT FINISH — /, ''), sessionId: was.sessionId ?? null, carried: true };
-    }
-    const again = resume?.get(index) ?? null;
-    const brief = again ? resumeBrief({ task, why: again.why }) : cloneBrief({
-      name, index, count: tasks.length, task, shared,
-      siblings: tasks.filter((_, j) => j !== i).map((t) => t.title),
-    });
-    let admitted = false;
-    let sitting = again?.sessionId ?? null;
-    // This clone's own STOP, beside the split's (a wake's turn ending stops them all).
-    const stop = new AbortController();
-    live.stops.set(index, stop);
-    try {
-      const out = await runMemberTurn({
-        neumaId: laneId, name, wallet: connection.walletAddress, brief,
-        workspace: connection._teamWorkspace || null, signal: signal ? AbortSignal.any([signal, stop.signal]) : stop.signal, sessionId: sitting,
-        onLine: ({ state, position }) => {
-          if (state === 'running' && !admitted) { admitted = true; running += 1; together = Math.max(together, running); keep(index, { state: 'working' }); }
-          tell({ type: 'clone:state', index, state: state === 'running' ? 'working' : 'waiting', position: position ?? null });
-        },
-        onSession: (sessionId) => {
-          sitting = sessionId;
-          keep(index, { sessionId });
-          tell({ type: 'clone:state', index, sessionId });
-          // The clone's sitting is a chat of its own: filed under the chat it was split from (chat-threads.js).
-          if (!again) noteSubChat(laneId, { child: sessionId, parent: connection.sessionId, kind: 'clone', title: `Clone ${index}: ${task.title}` });
-        },
-        onText: (chunk) => tell({ type: 'clone:text', index, chunk }),
-        onTool: (event) => {
-          const act = { tool: event.tool, status: event.status, summary: event.summary ?? '' };
-          if (event.status !== 'executing') acts[i].push(act);
-          tell({ type: 'clone:tool', index, act });
-        },
-        as: {
-          kind,
-          label: `${name} (clone ${index}/${tasks.length})`,
-          refusal: `You are ${name}'s shadow clone and nobody watches this sitting: an act that needs your operator's approval cannot be taken here. Name it in your report and your original will ask.`,
-          askAnswer: 'Nobody watches a shadow clone\'s sitting. Put the question in your final report: your original is with your operator and will ask it.',
-          reach,
-          // the original's standing in this sitting (ask, auto, observe) — a clone has no more and no less
-          toolMode: connection.toolMode,
-        },
+  let results;
+  try {
+    // Loaded on use: the turn engine imports the tool dispatch this handler is reached from.
+    const { runMemberTurn } = await import('./team-member-turn.js');
+    results = await Promise.all(tasks.map((task, i) => withLineKind(kind, async () => {
+      const index = i + 1;
+      // A resume leaves a clone that reported as it was.
+      if (resume && !resume.has(index)) {
+        const was = carried.find((c) => c.index === index) ?? {};
+        return { ok: was.state === 'done', title: task.title, goal: task.goal, text: was.report ?? '', error: String(was.report ?? 'it did not report').replace(/^DID NOT FINISH — /, ''), sessionId: was.sessionId ?? null, carried: true };
+      }
+      const again = resume?.get(index) ?? null;
+      const brief = again ? resumeBrief({ task, why: again.why }) : cloneBrief({
+        name, index, count: tasks.length, task, shared,
+        siblings: tasks.filter((_, j) => j !== i).map((t) => t.title),
       });
-      const done = { ok: true, title: task.title, goal: task.goal, text: out.text, sessionId: out.sessionId };
-      const kept = keptClone(index, task, done, acts[i]);
-      await keep(index, { state: 'done', report: kept.report, sessionId: out.sessionId });
-      tell({ type: 'clone:end', clone: kept });
-      return done;
-    } catch (err) {
-      // Its sitting is kept with it: what it did so far is there, and a resume carries on in it.
-      const failed = { ok: false, title: task.title, goal: task.goal, error: err.message, sessionId: sitting };
-      const kept = keptClone(index, task, failed, acts[i]);
-      await keep(index, { state: 'failed', report: kept.report, sessionId: sitting });
-      tell({ type: 'clone:end', clone: kept });
-      return failed;
-    } finally {
-      live.stops.delete(index);
-      if (admitted) running = Math.max(0, running - 1);
-    }
-  }))).finally(() => liveSplits.delete(splitId));
+      let admitted = false;
+      let sitting = again?.sessionId ?? null;
+      // This clone's own STOP, beside the split's (a wake's turn ending stops them all).
+      const stop = new AbortController();
+      live.stops.set(index, stop);
+      try {
+        const out = await runMemberTurn({
+          neumaId: laneId, name, wallet: connection.walletAddress, brief,
+          workspace: connection._teamWorkspace || null, signal: signal ? AbortSignal.any([signal, stop.signal]) : stop.signal, sessionId: sitting,
+          onLine: ({ state, position }) => {
+            if (state === 'running' && !admitted) { admitted = true; running += 1; together = Math.max(together, running); keep(index, { state: 'working' }); }
+            tell({ type: 'clone:state', index, state: state === 'running' ? 'working' : 'waiting', position: position ?? null });
+          },
+          onSession: (sessionId) => {
+            sitting = sessionId;
+            keep(index, { sessionId });
+            tell({ type: 'clone:state', index, sessionId });
+            // The clone's sitting is a chat of its own: filed under the chat it was split from (chat-threads.js).
+            if (!again) noteSubChat(laneId, { child: sessionId, parent: connection.sessionId, kind: 'clone', title: `Clone ${index}: ${task.title}` });
+          },
+          onText: (chunk) => tell({ type: 'clone:text', index, chunk }),
+          onTool: (event) => {
+            const act = { tool: event.tool, status: event.status, summary: event.summary ?? '' };
+            if (event.status !== 'executing') acts[i].push(act);
+            tell({ type: 'clone:tool', index, act });
+          },
+          as: {
+            kind,
+            label: `${name} (clone ${index}/${tasks.length})`,
+            refusal: `You are ${name}'s shadow clone and nobody watches this sitting: an act that needs your operator's approval cannot be taken here. Name it in your report and your original will ask.`,
+            askAnswer: 'Nobody watches a shadow clone\'s sitting. Put the question in your final report: your original is with your operator and will ask it.',
+            reach,
+            // the original's standing in this sitting (ask, auto, observe) — a clone has no more and no less
+            toolMode: connection.toolMode,
+          },
+        });
+        const done = { ok: true, title: task.title, goal: task.goal, text: out.text, sessionId: out.sessionId };
+        const kept = keptClone(index, task, done, acts[i]);
+        await keep(index, { state: 'done', report: kept.report, sessionId: out.sessionId });
+        tell({ type: 'clone:end', clone: kept });
+        return done;
+      } catch (err) {
+        // Its sitting is kept with it: what it did so far is there, and a resume carries on in it.
+        const failed = { ok: false, title: task.title, goal: task.goal, error: err.message, sessionId: sitting };
+        const kept = keptClone(index, task, failed, acts[i]);
+        await keep(index, { state: 'failed', report: kept.report, sessionId: sitting });
+        tell({ type: 'clone:end', clone: kept });
+        return failed;
+      } finally {
+        live.stops.delete(index);
+        if (admitted) running = Math.max(0, running - 1);
+      }
+    })));
+  } finally {
+    liveSplits.delete(splitId);
+  }
 
   const record = await keepRecord(laneId, { tasks, results, shared }).catch((err) => {
     log.warn('the clones\' record could not be kept', { laneId, error: err.message });

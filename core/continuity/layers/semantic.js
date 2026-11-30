@@ -27,12 +27,19 @@
 import { createHash } from 'crypto';
 import { buildCommunities } from '../../memory/community-detection.js';
 import { createBM25Index, bm25Search } from '../../memory/bm25-engine.js';
-import { makeRecord } from '../record.js';
+import {
+  assertStanding,
+  makeGnosisReceipt,
+  makeEpistemicMeta,
+  standingOf,
+} from '../../epistemic/index.js';
+import { makeRecord, GENERAL_SPACE } from '../record.js';
 import { recordToText, byRecencyDesc } from './record-util.js';
 
 const DEFAULT_K = 5;
 const MIN_CLUSTER_SIZE = 2;          // a through-line needs ≥2 episodes
 const SUPERSEDE_OVERLAP = 0.5;       // share >50% of members ⇒ the same evolving cluster
+const CONSOLIDATION_STANDINGS = Object.freeze(['gnosis', 'claim', 'subjective', null]);
 
 /** Stable identity of a cluster: sha256 of its sorted member ids (short).
  *  Internal — pure. */
@@ -50,17 +57,70 @@ function overlap(a, b) {
   return inter / Math.min(a.length, b.length);
 }
 
+const spaceOf = (record) =>
+  (typeof record?.space === 'string' && record.space.trim() ? record.space.trim() : GENERAL_SPACE);
+
+/** Partition episodes by (space, epistemic standing) before clustering so
+ *  separate project spaces never merge into general and disproven claims
+ *  (`refuted`) never consolidate into semantic truths. Pure. */
+function partitionConsolidationBuckets(episodes) {
+  const bySpace = new Map();
+  for (const ep of episodes) {
+    const standing = standingOf(ep);
+    if (standing === 'refuted') continue;
+    const epSpace = spaceOf(ep);
+    let standingMap = bySpace.get(epSpace);
+    if (!standingMap) {
+      standingMap = new Map(CONSOLIDATION_STANDINGS.map((s) => [s, []]));
+      bySpace.set(epSpace, standingMap);
+    }
+    standingMap.get(standing).push(ep);
+  }
+  const buckets = [];
+  for (const [epSpace, standingMap] of bySpace) {
+    for (const standing of CONSOLIDATION_STANDINGS) {
+      const list = standingMap.get(standing);
+      if (list.length > 0) buckets.push([epSpace, standing, list]);
+    }
+  }
+  return buckets;
+}
+
+/** Build epistemic metadata for a consolidated semantic record. For gnosis,
+ *  attaches a derivation receipt referencing the verified member episode ids. Pure. */
+function buildSemanticEpistemic(standing, cluster, space, verifiedAt) {
+  if (standing === null) return undefined;
+  if (standing === 'gnosis') {
+    const evidenceRef = [...cluster.memberIds].map(String).sort();
+    const receipt = makeGnosisReceipt({
+      method: 'derivation',
+      observed: `Consolidated semantic gnosis from ${evidenceRef.length} verified gnosis episodes (${cluster.label})`,
+      verifiedAt,
+      scope: space || GENERAL_SPACE,
+      evidenceRef,
+    });
+    return makeEpistemicMeta({ standing: 'gnosis', receipt });
+  }
+  return makeEpistemicMeta({ standing });
+}
+
+/** Rank a pre-filtered list of semantic records by BM25 relevance. Pure. */
+function rankSemanticRecords(records, query, k) {
+  if (!records.length) return [];
+  const byId = new Map(records.map((r) => [r.id, r]));
+  const index = createBM25Index(records.map((r) => ({ id: r.id, text: recordToText(r) })));
+  const hits = bm25Search(index, query, k);
+  return hits.map((h) => ({ record: byId.get(h.id), score: h.score }));
+}
+
 // impure — the CURRENT semantic records: superseded ones removed via their
-// `supersedes` links, regardless of adapter behavior. A conforming StoreAdapter
-// already excludes retired records (the supersededIds set is then empty → no-op),
-// but the continuity engine is explicitly adapter-portable, so consolidate /
-// biography / recallSemantic must NOT silently depend on list() excluding
-// superseded records — we derive the current set here so they stay correct even
-// for an adapter that returns retired records.
-async function currentSemantic(adapter, opts) {
-  const all = await adapter.list('semantic', opts);
+// `supersedes` links, regardless of adapter behavior, and refuted records
+// excluded by default (opt-in `{ includeRefuted: true }` for audit).
+async function currentSemantic(adapter, opts = {}) {
+  const includeRefuted = opts?.includeRefuted === true;
+  const all = await adapter.list('semantic', { space: opts?.space, asOf: opts?.asOf });
   const supersededIds = new Set(all.map((r) => r.supersedes).filter(Boolean));
-  return all.filter((r) => !supersededIds.has(r.id));
+  return all.filter((r) => !supersededIds.has(r.id) && (includeRefuted || standingOf(r) !== 'refuted'));
 }
 
 /**
@@ -93,49 +153,66 @@ export async function consolidate(adapter, opts = {}) {
 
   const episodes = await adapter.list('episodic', { space });
   const byId = new Map(episodes.map((e) => [e.id, e]));
-  const docs = episodes.map((e) => ({ id: e.id, text: recordToText(e) })).filter((d) => d.text);
-  if (!docs.length) return { written: [], skipped: [], clusters: 0 };
+  const buckets = partitionConsolidationBuckets(episodes);
+  if (!buckets.length) return { written: [], skipped: [], clusters: 0 };
 
-  const clusters = buildCommunities(docs, { threshold }).filter((c) => c.size >= minClusterSize);
-
-  // current (non-superseded) semantic records, indexed by cluster hash for idempotence
+  // current (non-superseded, non-refuted) semantic records, indexed by (space, hash) for idempotence
   const existing = (await currentSemantic(adapter, { space })).filter((r) => r.meta && r.meta.memberHash);
-  const byHash = new Map(existing.map((r) => [r.meta.memberHash, r]));
+  const hashKey = (sp, h) => `${sp}::${h}`;
+  const byHash = new Map(existing.map((r) => [hashKey(spaceOf(r), r.meta.memberHash), r]));
 
   const written = [];
   const skipped = [];
-  for (const cluster of clusters) {
-    const hash = memberHash(cluster.memberIds);
-    if (byHash.has(hash)) { skipped.push({ reason: 'unchanged', hash }); continue; } // idempotent
+  let totalClusters = 0;
 
-    const snippets = cluster.memberIds.map((id) => recordToText(byId.get(id))).filter(Boolean);
-    if (!snippets.length) { skipped.push({ reason: 'no-text', hash }); continue; }
+  for (const [bucketSpace, standing, bucketEpisodes] of buckets) {
+    const docs = bucketEpisodes.map((e) => ({ id: e.id, text: recordToText(e) })).filter((d) => d.text);
+    if (!docs.length) continue;
 
-    const summary = String(await summarize(snippets, { label: cluster.label }) || '').trim();
-    if (!summary) { skipped.push({ reason: 'empty-summary', hash }); continue; }
+    const clusters = buildCommunities(docs, { threshold }).filter((c) => c.size >= minClusterSize);
+    totalClusters += clusters.length;
 
-    // an evolved cluster (majority-overlap with a prior through-line) supersedes it
-    const prior = existing.find((r) => overlap(cluster.memberIds, r.meta.memberIds || []) > SUPERSEDE_OVERLAP);
-    const rec = makeRecord({
-      layer: 'semantic',
-      content: summary,
-      space,
-      supersedes: prior ? prior.id : undefined,
-      meta: { memberHash: hash, memberIds: cluster.memberIds, label: cluster.label },
-    }, { now });
-    await adapter.append(rec);
-    written.push(rec);
+    for (const cluster of clusters) {
+      const hash = memberHash(cluster.memberIds);
+      if (byHash.has(hashKey(bucketSpace, hash))) { skipped.push({ reason: 'unchanged', hash }); continue; } // idempotent
+
+      const snippets = cluster.memberIds.map((id) => recordToText(byId.get(id))).filter(Boolean);
+      if (!snippets.length) { skipped.push({ reason: 'no-text', hash }); continue; }
+
+      const summary = String(await summarize(snippets, { label: cluster.label, standing, space: bucketSpace }) || '').trim();
+      if (!summary) { skipped.push({ reason: 'empty-summary', hash }); continue; }
+
+      // an evolved cluster (majority-overlap within the SAME space & standing) supersedes its prior through-line
+      const prior = existing.find(
+        (r) => spaceOf(r) === bucketSpace
+          && standingOf(r) === standing
+          && overlap(cluster.memberIds, r.meta.memberIds || []) > SUPERSEDE_OVERLAP,
+      );
+      const stamp = now || new Date().toISOString();
+      const epistemic = buildSemanticEpistemic(standing, cluster, bucketSpace, stamp);
+      const rec = makeRecord({
+        layer: 'semantic',
+        content: summary,
+        space: bucketSpace,
+        supersedes: prior ? prior.id : undefined,
+        ...(epistemic ? { epistemic } : {}),
+        meta: { memberHash: hash, memberIds: cluster.memberIds, label: cluster.label },
+      }, { now: stamp });
+      await adapter.append(rec);
+      written.push(rec);
+    }
   }
 
-  return { written, skipped, clusters: clusters.length };
+  return { written, skipped, clusters: totalClusters };
 }
 
 /**
  * Recall semantic through-lines relevant to a query (BM25 over the distilled
- * summaries). Impure (reads the adapter).
+ * summaries). Refuted records are excluded by default (`{ includeRefuted: true }`
+ * for audit). Impure (reads the adapter).
  * @param {Object} adapter
  * @param {string} query
- * @param {{k?: number, space?: string, asOf?: string}} [opts]
+ * @param {{k?: number, space?: string, asOf?: string, includeRefuted?: boolean}} [opts]
  * @returns {Promise<Array<{record: Object, score: number}>>}
  */
 // impure — reads the adapter
@@ -143,26 +220,53 @@ export async function recallSemantic(adapter, query, opts = {}) {
   opts = opts || {};
   if (typeof query !== 'string' || !query.trim()) return [];
   const k = Number.isInteger(opts.k) && opts.k > 0 ? opts.k : DEFAULT_K;
-  const records = await currentSemantic(adapter, { space: opts.space, asOf: opts.asOf });
-  if (!records.length) return [];
-  const byId = new Map(records.map((r) => [r.id, r]));
-  const index = createBM25Index(records.map((r) => ({ id: r.id, text: recordToText(r) })));
-  const hits = bm25Search(index, query, k);
-  return hits.map((h) => ({ record: byId.get(h.id), score: h.score }));
+  const records = await currentSemantic(adapter, {
+    space: opts.space,
+    asOf: opts.asOf,
+    includeRefuted: opts.includeRefuted === true,
+  });
+  return rankSemanticRecords(records, query, k);
+}
+
+/**
+ * Recall semantic through-lines strictly filtered to a single epistemic standing
+ * (`gnosis`, `claim`, `subjective`, or `refuted`) before BM25 ranking. Impure.
+ * @param {Object} adapter
+ * @param {string} query
+ * @param {string} standing - one of EPISTEMIC_STANDINGS
+ * @param {{k?: number, space?: string, asOf?: string, includeRefuted?: boolean}} [opts]
+ * @returns {Promise<Array<{record: Object, score: number}>>}
+ */
+// impure — reads the adapter
+export async function recallSemanticByStanding(adapter, query, standing, opts = {}) {
+  assertStanding(standing);
+  opts = opts || {};
+  if (typeof query !== 'string' || !query.trim()) return [];
+  const k = Number.isInteger(opts.k) && opts.k > 0 ? opts.k : DEFAULT_K;
+  const records = (await currentSemantic(adapter, {
+    space: opts.space,
+    asOf: opts.asOf,
+    includeRefuted: standing === 'refuted' || opts.includeRefuted === true,
+  })).filter((r) => standingOf(r) === standing);
+  return rankSemanticRecords(records, query, k);
 }
 
 /**
  * The biographical arc — the always-on through-line (the current semantic
- * records, newest first), bounded. This is the cheap, always-loaded layer that
- * answers […] without dumping history. Impure (reads the adapter).
+ * records, newest first), bounded. Refuted records are excluded by default
+ * (`{ includeRefuted: true }` for audit). Impure (reads the adapter).
  * @param {Object} adapter
- * @param {{space?: string, limit?: number, asOf?: string}} [opts]
+ * @param {{space?: string, limit?: number, asOf?: string, includeRefuted?: boolean}} [opts]
  * @returns {Promise<Object[]>}
  */
 // impure — reads the adapter
 export async function biography(adapter, opts = {}) {
   opts = opts || {};
   const limit = Number.isInteger(opts.limit) && opts.limit > 0 ? opts.limit : 10;
-  const records = await currentSemantic(adapter, { space: opts.space, asOf: opts.asOf });
+  const records = await currentSemantic(adapter, {
+    space: opts.space,
+    asOf: opts.asOf,
+    includeRefuted: opts.includeRefuted === true,
+  });
   return [...records].sort(byRecencyDesc).slice(0, limit);
 }

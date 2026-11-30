@@ -113,13 +113,23 @@ export const createFileStorage = (rootDir) => {
     return emanation;
   };
 
+  const SAFE_ID = /^[a-zA-Z0-9_-]{1,128}$/;
+  const SAFE_ADDR = /^0x[a-fA-F0-9]{40}$/;
+
+  const safeJsonPath = (root, name, pattern) => {
+    if (typeof name !== 'string' || !pattern.test(name)) return null;
+    const resolved = path.resolve(root, `${name}.json`);
+    return resolved.startsWith(`${path.resolve(root)}${path.sep}`) ? resolved : null;
+  };
+
   /**
    * Get a single emanation by ID.
    * @param {string} id - Emanation ID
    * @returns {Promise<object|null>} The emanation, or null if not found
    */
   const getEmanation = async (id) => {
-    return readJSON(path.join(dirs.emanations, `${id}.json`));
+    const file = safeJsonPath(dirs.emanations, id, SAFE_ID);
+    return file ? readJSON(file) : null;
   };
 
   /**
@@ -129,10 +139,12 @@ export const createFileStorage = (rootDir) => {
    * @returns {Promise<object|null>} Updated emanation, or null if not found
    */
   const updateEmanation = async (id, updates) => {
-    const emanation = await getEmanation(id);
+    const file = safeJsonPath(dirs.emanations, id, SAFE_ID);
+    if (!file) return null;
+    const emanation = await readJSON(file);
     if (!emanation) return null;
     const updated = { ...emanation, ...updates, updatedAt: new Date().toISOString() };
-    await writeJSON(path.join(dirs.emanations, `${id}.json`), updated);
+    await writeJSON(file, updated);
     return updated;
   };
 
@@ -378,7 +390,8 @@ export const createFileStorage = (rootDir) => {
    * @returns {Promise<object|null>} Profile data, or null if not found
    */
   const getProfile = async (address) => {
-    return readJSON(path.join(dirs.profiles, `${address.toLowerCase()}.json`));
+    const file = safeJsonPath(dirs.profiles, typeof address === 'string' ? address.toLowerCase() : '', SAFE_ADDR);
+    return file ? readJSON(file) : null;
   };
 
   /**
@@ -388,13 +401,15 @@ export const createFileStorage = (rootDir) => {
    * @returns {Promise<object>} Merged profile with updated timestamp
    */
   const saveProfile = async (address, profile) => {
+    const lower = typeof address === 'string' ? address.toLowerCase() : '';
+    const filePath = safeJsonPath(dirs.profiles, lower, SAFE_ADDR);
+    if (!filePath) throw new Error('Invalid profile address');
     await ensureDirs();
-    const filePath = path.join(dirs.profiles, `${address.toLowerCase()}.json`);
-    const existing = await getProfile(address);
+    const existing = await readJSON(filePath);
     const merged = {
       ...existing,
       ...profile,
-      address: address.toLowerCase(),
+      address: lower,
       updatedAt: new Date().toISOString(),
     };
     await writeJSON(filePath, merged);

@@ -25,6 +25,7 @@ import WebSocket from 'ws';
 import { promises as fsp } from 'fs';
 import { join } from 'path';
 import { createTempDir } from '../helpers/temp-fs.js';
+import { makeInstallOwner } from '../helpers/install-owner-kit.js';
 import { setConfig } from '../../backend/services/llm-provider.js';
 import { setupPortalRoutes } from '../../backend/routes/portal-routes.js';
 import { generateChallenge, verifySignature, createSessionToken } from '../../backend/services/auth.js';
@@ -110,6 +111,7 @@ const startProvider = () => new Promise((resolve) => {
 // Real session token via the real challenge-sign-verify flow.
 const mintToken = async () => {
   const keypair = generateKeypair();
+  await makeInstallOwner(keypair.address);
   const challenge = generateChallenge(keypair.address);
   const signature = await signMessage(keypair.privateKey, challenge);
   const verified = verifySignature(keypair.address, challenge, signature);

@@ -21,6 +21,7 @@ import { Router } from 'express';
 import { requireAuth } from '../services/auth.js';
 import { assertNeumaOwner } from '../middleware/require-neuma-owner.js';
 import { isWitnessLaneId } from '../services/witness-lane.js';
+import { isHarnessLane } from '../../core/workspace/lane-grounds.js';
 import { openLpWallet } from '../services/umbrae-lp/lp-wallet.js';
 import { writeLpBudget } from '../services/umbrae-lp/lp-budget.js';
 import { writeLpCapitalControls } from '../services/umbrae-lp/lp-capital-controls.js';
@@ -57,7 +58,9 @@ router.get('/:neumaId/lp', ...owned(async (req, res) => {
 }));
 
 router.post('/:neumaId/lp/open', ...owned(async (req, res) => {
-  if (isWitnessLaneId(req.params.neumaId)) return res.status(403).json({ error: 'A witness seat holds no LP wallet on this platform.' });
+  if (isWitnessLaneId(req.params.neumaId) || isHarnessLane(req.params.neumaId)) {
+    return res.status(403).json({ error: 'Only a sovereign neuma may hold an LP wallet on this platform.' });
+  }
   const opened = await openLpWallet(req.params.neumaId);
   log.info('LP wallet opened', { neumaId: req.params.neumaId, address: opened.address, created: opened.created });
   return res.json({ neumaId: req.params.neumaId, ...opened });

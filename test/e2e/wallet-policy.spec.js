@@ -92,7 +92,7 @@ const openWallet = async (page) => {
 
 // The wallet owner is chosen in one grouped dropdown (WalletIdentityPicker.jsx):
 // 'me', or a house member by neumaId.
-const ownerPicker = (page) => page.locator('.wal-identity-picker select');
+const ownerPicker = (page) => page.getByLabel('Wallet owner');
 const chooseNeuma = (page) => ownerPicker(page).selectOption(NEUMA);
 
 // The witness's spend policy for the neuma lives under the neuma identity's

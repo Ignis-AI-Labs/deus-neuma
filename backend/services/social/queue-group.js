@@ -77,6 +77,7 @@ export const approveGroupIn = (entries, groupId, { ids, decidedBy, textsSeen = {
     e.status = 'approved';
     e.decidedBy = String(decidedBy || '');
     e.decidedAt = now.toISOString();
+    delete e.decidedUnder;
   }
   return { approved: deciding, ownCard };
 };

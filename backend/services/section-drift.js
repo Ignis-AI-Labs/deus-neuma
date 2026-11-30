@@ -52,10 +52,30 @@ const appendLine = async (line) => {
 };
 
 /**
+ * Pure — where this turn's stable head stands: 'first-sight' (this backend has
+ * never seen the being), 'same' / 'moved' against the chat's last head, or
+ * 'new-chat-same' / 'new-chat-moved' against the being's last head in another
+ * chat. The turn-timing line carries it, so a turn that read its conversation
+ * again can be told apart: a head that moved, or a cache the server let go.
+ * @param {Map<string, string>|undefined} chatPrev
+ * @param {Map<string, string>|undefined} beingPrev
+ * @param {Map<string, string>} next
+ * @returns {string}
+ */
+export const headStateOf = (chatPrev, beingPrev, next) => {
+  const against = chatPrev || beingPrev;
+  if (!against) return 'first-sight';
+  const moved = changedSections(against, next).length > 0;
+  if (!chatPrev) return moved ? 'new-chat-moved' : 'new-chat-same';
+  return moved ? 'moved' : 'same';
+};
+
+/**
  * impure — compare this turn's stable head with the chat's last one and log
  * which sections moved. Fire-and-forget.
  * @param {Object} connection
  * @param {ReadonlyArray<{id: string, text: string}>} sections the final prompt sections
+ * @returns {string|null} the head's state (headStateOf), null when it could not be read
  */
 export const recordSectionDrift = (connection, sections) => {
   try {
@@ -71,9 +91,11 @@ export const recordSectionDrift = (connection, sections) => {
     lastByBeing.set(neumaId, next);
     if (lastByBeing.size > MAX_CHATS) lastByBeing.delete(lastByBeing.keys().next().value);
     const against = prev || beingPrev;
-    if (!against) return;
+    const state = headStateOf(prev, beingPrev, next);
+    if (!against) return state;
     appendLine(JSON.stringify({
       at: new Date().toISOString(), sections: next.size, changed: changedSections(against, next), ...(prev ? {} : { newChat: true }),
     })).catch(() => {});
-  } catch { /* observability never breaks a turn */ }
+    return state;
+  } catch { return null; /* observability never breaks a turn */ }
 };

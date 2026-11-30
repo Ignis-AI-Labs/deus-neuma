@@ -7,8 +7,9 @@ import { proveLpReceipt } from './lp-receipt-proof.js';
 import { lpWalletAddress } from './lp-wallet.js';
 
 const ACTIVE = new Set(['broadcast', 'unknown']);
+const TERMINAL = new Set(['confirmed', 'reverted', 'dropped', 'aborted']);
 const VOLATILE_QUOTE_FIELDS = new Set([
-  'activeIdDesired', 'amountOutMin', 'amountXMin', 'amountYMin', 'baseFactor',
+  'activeId', 'activeIdDesired', 'amountOutMin', 'amountXMin', 'amountYMin', 'baseFactor',
   'bidAskRatio', 'centerBinId', 'idSlippage', 'minTotalLiquidity', 'skipActiveBin',
 ]);
 export const actionHash = (tx, asked) => crypto.createHash('sha256').update(JSON.stringify({
@@ -106,5 +107,9 @@ export const recordLpBroadcast = async ({ neumaId, actionHash: hash, signed }) =
 export const settleLpExecution = async ({ neumaId, actionHash: hash, state }) => {
   const current = await read(neumaId, hash);
   if (!current) throw new Error('LP execution record is missing');
+  if (TERMINAL.has(current.state)) {
+    if (current.state === state) return;
+    throw new Error(`LP execution already settled as ${current.state}; cannot overwrite with ${state}`);
+  }
   await write(neumaId, hash, { ...current, state, updatedAt: new Date().toISOString() });
 };

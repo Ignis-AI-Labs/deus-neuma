@@ -70,6 +70,11 @@ router.post('/emanations', requireAuth, async (req, res) => {
   }
 });
 
+router.param('id', (_req, res, next, value) => (
+  /^[a-zA-Z0-9_-]{1,128}$/.test(value) ? next() : res.status(400).json({ error: 'Invalid id format' })));
+router.param('address', (_req, res, next, value) => (
+  /^0x[a-fA-F0-9]{40}$/.test(value) ? next() : res.status(400).json({ error: 'Invalid address format' })));
+
 // Get single emanation
 router.get('/emanations/:id', async (req, res) => {
   try {
@@ -194,9 +199,12 @@ router.get('/profile/:address', async (req, res) => {
 
 router.put('/profile', requireAuth, async (req, res) => {
   try {
-    const { displayName, bio, avatarUrl, mode } = req.body;
+    const { displayName, bio, avatarUrl, mode } = req.body || {};
     const validModes = ['social', 'marketplace'];
-    const profileUpdate = { displayName, bio, avatarUrl };
+    const profileUpdate = {};
+    if (displayName !== undefined) profileUpdate.displayName = displayName;
+    if (bio !== undefined) profileUpdate.bio = bio;
+    if (avatarUrl !== undefined) profileUpdate.avatarUrl = avatarUrl;
     if (mode && validModes.includes(mode)) {
       profileUpdate.mode = mode;
     }

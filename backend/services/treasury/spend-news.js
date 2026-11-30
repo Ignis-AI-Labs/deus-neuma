@@ -20,6 +20,7 @@ const LINE = Object.freeze({
   rejected: (r) => `- DECLINED: your operator did not send ${r.value} ETH to ${r.to}${reasonOf(r)}.${r.note ? ` Their note: "${r.note}"` : ' They left no note.'} Nothing was sent.`,
   expired: (r) => `- EXPIRED: your request for ${r.value} ETH to ${r.to}${reasonOf(r)} waited 24 hours without a decision. Nothing was sent. If it still matters, ask again or tell your operator why.`,
   failed: (r) => `- FAILED: your operator approved ${r.value} ETH to ${r.to}${reasonOf(r)}, but it did not go out: ${r.failure || 'the chain refused it'}. It is never retried on its own.`,
+  uncertain: (r) => `- UNCERTAIN: your operator approved ${r.value} ETH to ${r.to}${reasonOf(r)}, and it broadcast${r.txHash ? ` (tx ${r.txHash})` : ''}, but confirmation did not finish: ${r.failure || 'chain check needed'}. Do not retry until verified on-chain.`,
 });
 
 /**

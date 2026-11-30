@@ -5,7 +5,7 @@
 import { Router } from 'express';
 import { requireAuth } from '../services/auth.js';
 import { requireInstallOwner } from '../services/install-owner.js';
-import { connectionStates, isSwitchedConnection, setConnection } from '../services/connections/connection-switches.js';
+import { connectionStates, isSwitchedConnection, setConnection, setAllConnectionsOff } from '../services/connections/connection-switches.js';
 import { createLogger } from '../services/logger.js';
 
 const log = createLogger('ConnectionRoutes');
@@ -32,6 +32,22 @@ router.put('/:id', requireAuth, requireInstallOwner, async (req, res) => {
   } catch (error) {
     log.error('connection switch failed', { id, error: error.message });
     res.status(500).json({ error: 'Failed to save the switch' });
+  }
+});
+
+router.post('/air-gap', requireAuth, requireInstallOwner, async (req, res) => {
+  try {
+    const includeWeb = req.body?.includeWeb === true;
+    const summary = await setAllConnectionsOff({ includeWeb });
+    log.warn('Air-Gap mode activated — all switched connections OFF', {
+      turnedOff: summary.turnedOff,
+      webDisabled: summary.webDisabled,
+      wallet: req.walletAddress,
+    });
+    res.json({ ok: true, ...summary, connections: await connectionStates() });
+  } catch (error) {
+    log.error('air-gap switch failed', { error: error.message });
+    res.status(500).json({ error: 'Failed to activate Air-Gap mode' });
   }
 });
 

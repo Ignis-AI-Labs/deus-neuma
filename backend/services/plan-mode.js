@@ -25,7 +25,8 @@ import { noteLiveCard, clearLiveCard } from './waiting/live-cards.js';
 import { submitPlan, persistApprovedPlan, PLAN_UNANSWERED, operatorRoster } from './team-plan.js';
 import { teamRoster } from './team-workers.js';
 import { ensureFilesystemRoots } from './mcp-filesystem.js';
-import { normalizeChatMode, toolModeForChatMode } from './tool-policy.js';
+import { normalizeChatMode, toolModeForChatMode, annotateToolAccess, GLOBAL_DEFAULTS, resolvePolicy } from './tool-policy.js';
+import { requireCosAuthority } from './staff/cos-authority.js';
 import { createLogger } from './logger.js';
 
 const log = createLogger('PlanMode');
@@ -145,6 +146,13 @@ const _pending = (connection) => {
 const _applyChatMode = (connection, mode) => {
   connection.chatMode = normalizeChatMode(mode);
   connection.toolMode = toolModeForChatMode(connection.chatMode);
+  if (Array.isArray(connection._turnCatalog)) {
+    const state = connection._turnPolicyState;
+    const policy = state?.policy || resolvePolicy(GLOBAL_DEFAULTS, null, connection._sessionToolPolicy || null);
+    const operatorPolicy = state?.operatorPolicy || resolvePolicy({}, null, connection._sessionToolPolicy || null);
+    const direct = state ? state.direct : connection.sandboxEnabled === false;
+    connection._turnCatalog = annotateToolAccess(connection._turnCatalog, policy, connection.toolMode, operatorPolicy, direct);
+  }
   _safeSend(connection.ws, { type: 'chat:mode', mode: connection.chatMode });
   _safeSend(connection.ws, { type: 'tool:mode', mode: connection.toolMode });
 };
@@ -315,6 +323,8 @@ const _handlePlanSubmit = async (connection, args, opts = {}) => {
   if (!connection.walletAddress) {
     return { tool, status: 'error', error: 'This portal has no operator wallet bound — a plan needs a house to draw its team from.' };
   }
+  const denied = await requireCosAuthority(connection, 'submit a multi-seat or external-model team plan');
+  if (denied) return { tool, status: 'denied', error: denied.reason };
 
   let outcome, plan, roster;
   try {

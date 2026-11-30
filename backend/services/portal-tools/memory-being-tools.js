@@ -9,7 +9,9 @@
  * portal-stream imports it, never the reverse (direction law).
  */
 import { neumaRecall, neumaWorkspace } from '../../../core/index.js';
+import { makeRecord, WorkspaceAdapter } from '../../../core/continuity/index.js';
 import { searchMemory, expandMemory } from '../../../core/memory/memory-query.js';
+import { normalizeSpace } from '../../../core/memory/space.js';
 // The lifecycle mutators and the whole pin ledger left this file with their
 // handlers (2026-08-24) — memory-acts.js owns them now. Only the note mint and
 // the audit walk are still served from here.
@@ -61,12 +63,12 @@ const MEMORY_EXPAND_TOOL = Object.freeze({
 const MEMORY_NOTE_TOOL = Object.freeze({
   name: 'memory_note',
   server: 'memory',
-  description: 'Write one deliberate fact into YOUR OWN memory — args {content, kind?, attestation?}. Your act of remembering IS the significance: the note enters your recall immediately, at full fidelity (up to 1000 chars), forever searchable with memory_search. kind: note | fact | identity (default note). For identity facts sealed on-chain — your house, your title, your role — attestation {houseId?, chain?} rides the record as provenance.',
+  description: 'Write one deliberate fact or learned tool/workflow procedure into YOUR OWN memory — args {content, kind?, attestation?}. Your act of remembering IS the significance: the note enters your recall immediately, at full fidelity (up to 1000 chars), forever searchable with memory_search. kind: note | fact | identity | procedure (default note; use procedure for reusable tool recipes, argument patterns, and error workarounds so they resurface automatically on matching tasks). For identity facts sealed on-chain — your house, your title, your role — attestation {houseId?, chain?} rides the record as provenance.',
   inputSchema: Object.freeze({
     type: 'object',
     properties: Object.freeze({
-      content: Object.freeze({ type: 'string', description: 'the fact, in your own words (≤1000 chars)' }),
-      kind: Object.freeze({ type: 'string', description: 'note | fact | identity (default note)' }),
+      content: Object.freeze({ type: 'string', description: 'the fact or procedure, in your own words (≤1000 chars)' }),
+      kind: Object.freeze({ type: 'string', enum: Object.freeze(['note', 'fact', 'identity', 'procedure']), description: 'note | fact | identity | procedure (default note)' }),
       attestation: Object.freeze({
         type: 'object',
         description: 'optional on-chain provenance for identity facts, e.g. {houseId, chain}',
@@ -96,7 +98,7 @@ const MEMORY_LIST_TOOL = Object.freeze({
     properties: Object.freeze({
       offset: Object.freeze({ type: 'number', description: 'skip this many newest entries (default 0)' }),
       limit: Object.freeze({ type: 'number', description: 'max entries, 1-25 (default 10)' }),
-      kind: Object.freeze({ type: 'string', description: 'optional filter — note | fact | identity | exchange | self-note' }),
+      kind: Object.freeze({ type: 'string', enum: Object.freeze(['note', 'fact', 'identity', 'procedure', 'exchange', 'self-note']), description: 'optional filter — note | fact | identity | procedure | exchange | self-note' }),
     }),
   }),
 });
@@ -105,7 +107,7 @@ const MEMORY_TOOLS = Object.freeze([
   MEMORY_SEARCH_TOOL, MEMORY_EXPAND_TOOL, MEMORY_NOTE_TOOL, MEMORY_LIST_TOOL, MEMORY_MAP_TOOL,
 ]);
 
-const NOTE_KINDS = Object.freeze(['note', 'fact', 'identity']);
+const NOTE_KINDS = Object.freeze(['note', 'fact', 'identity', 'procedure']);
 const NOTE_MAX_CHARS = 1000;
 
 // Does this parsed call target memory_note? (both dialects)
@@ -159,10 +161,22 @@ const _handleNoteTool = async (ws, connection, neumaPolicy, toolMode, args) => {
       significance: 0.9,
       source: 'self-authored',
       memoryRef,
+      ...(connection.space ? { space: normalizeSpace(connection.space) } : {}),
       ...(attestation && Object.keys(attestation).length > 0 ? { attestation } : {}),
     });
     // A self-note is a pure add — append to the hot index (friction-map T2).
     neumaRecall.appendObservation(neumaId, written);
+    // Procedures also land in the continuity procedural layer so recallProcedure surfaces them on matching goals.
+    if (kind === 'procedure') {
+      const adapter = new WorkspaceAdapter(neumaId, { workspace: neumaWorkspace });
+      await adapter.append(makeRecord({
+        layer: 'procedural',
+        kind: 'procedure',
+        content,
+        space: normalizeSpace(connection.space).id,
+        source: 'self-authored',
+      }));
+    }
     noteRef = memoryRef;
   } catch (err) {
     const error = `the note could not be written: ${err.message}`;
@@ -315,7 +329,7 @@ const _handleMemoryTool = async (ws, connection, neumaPolicy, toolMode, match, a
     const result = await searchMemory({
       neumaId,
       query: args?.query,
-      space: args?.space,
+      space: args?.space ?? (normalizeSpace(connection.space).id === 'general' ? undefined : normalizeSpace(connection.space).id),
       before: args?.before,
       after: args?.after,
       limit: args?.limit,

@@ -112,7 +112,12 @@ const run = async (conn, credentials) => {
       const wait = BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)];
       attempt += 1;
       conn.status.restarts += 1;
-      await new Promise((r) => { const t = setTimeout(r, wait); t.unref?.(); conn.controller.signal.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true }); });
+      await new Promise((r) => {
+        const onAbort = () => { clearTimeout(t); r(); };
+        const t = setTimeout(() => { conn.controller.signal.removeEventListener('abort', onAbort); r(); }, wait);
+        t.unref?.();
+        conn.controller.signal.addEventListener('abort', onAbort, { once: true });
+      });
     }
   }
   conn.status.running = false;

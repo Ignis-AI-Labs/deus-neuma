@@ -327,6 +327,11 @@ const ChatBody = () => {
       : sendThought(text, preset, attachments, 'now')
   ), [sendRevision, sendThought]);
   const recallHeld = useCallback(() => pullQueuedThought(), [pullQueuedThought]);
+  // Surface pending approval/ask/plan/seal gates inside VoiceSitting so live
+  // CoS or tool-using voice turns never silently deadlock behind display:none.
+  const pendingGates = state.messages.reduce((n, m) => n + (m.segments || []).filter(
+    (s) => s.phase === 'pending' && (s.kind === 'approval' || s.kind === 'ask' || s.kind === 'plan' || s.kind === 'seal'),
+  ).length, 0);
   // The room is a FORMAT of this window: same frame, same composer grammar,
   // the arbiter's order on top. All hooks above run either way.
   if (council.room) return <CouncilRoom />;
@@ -386,6 +391,8 @@ const ChatBody = () => {
               name={activeCompanion?.name}
               thinking={state.thinking}
               getPlaybackState={getPlaybackState}
+              pendingGates={pendingGates}
+              liveMessages={state.messages}
               onExit={exitVoiceSitting}
             >
               {panel}

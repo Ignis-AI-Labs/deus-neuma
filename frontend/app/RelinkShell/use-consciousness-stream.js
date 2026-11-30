@@ -413,7 +413,9 @@ export const useConsciousnessStream = (wsService, {
     }
     erroredRef.current = false;
     historyLoadedRef.current = true; // a reconnect must not clobber the switched view
-    // The previous neuma's voice must not keep speaking over the new one.
+    // The previous neuma's voice must not keep speaking over the new one, and
+    // any in-flight voice:audio frames for that turn stay cut on arrival.
+    cutVoiceTurnRef.current = lastVoiceTurnRef.current;
     if (sinkRef.current) sinkRef.current.interrupt();
     clearStreamPipeline();
     streamSeenRef.current = false;

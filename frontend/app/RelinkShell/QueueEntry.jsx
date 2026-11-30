@@ -355,6 +355,8 @@ export const QueueEntry = ({ entry, byId, roster, channels, campaigns, onChanged
                     </span>
                   ) : null}
                   <ReplyTierMark tier={entry.tier} />
+                  {/* Said outright (Design note, 2026-11-25: the handle was already the link, and nothing told him so. */}
+                  <XPostLink postId={entry.reply.toPostId} className="queue-preview-via queue-open-x">OPEN ON X ↗</XPostLink>
                 </div>
                 <p className="queue-preview-text">{entry.reply.toTextPreview}</p>
               </div>

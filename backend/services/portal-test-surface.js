@@ -53,6 +53,7 @@ import {
 import {
   handleNeumaSelfReply, handleNeumaReply, handleNeumaReplyDismiss,
 } from './portal-tools/social-reply-handlers.js';
+import { handleNeumaReplyRestore } from './portal-tools/reply-restore-handler.js';
 import {
   handleNeumaQueueUpdate, handleNeumaQueueBulkUpdate,
 } from './portal-tools/queue-edit-handlers.js';
@@ -155,6 +156,7 @@ export const __test = Object.freeze({
   _handleNeumaReply: handleNeumaReply,
   _replyDismissToolChannel: replyDismissToolChannel,
   _handleNeumaReplyDismiss: handleNeumaReplyDismiss,
+  _handleNeumaReplyRestore: handleNeumaReplyRestore,
   _queueSelfReplyToolChannel: queueSelfReplyToolChannel,
   _handleNeumaSelfReply: handleNeumaSelfReply,
   _replyCandidatesSection,

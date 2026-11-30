@@ -163,7 +163,17 @@ export const ValidateStage = ({ engine, view, busy, onList, onHand, onPass }) =>
   return (
     <>
       {approvals.length ? (
-        <p className="spl-note label-data" data-list-waits="">{n(approvals.reduce((t, a) => t + a.count, 0))} COMPANIES WAIT TO BE VALIDATED ({approvals.map((a) => `${a.count} · ${a.segment.name}`).join('; ')}). YOU APPROVE NO LIST: START A LEAD RUN ABOVE AND IT VALIDATES EVERY ONE FROM ITS OWN PAGE, THEN GOES ON TO FILE LEADS.</p>
+        engine?.outbox?.review === false && onList ? (
+          <div className="spl-note label-data" data-list-waits="">
+            <span>{n(approvals.reduce((t, a) => t + a.count, 0))} COMPANIES WAIT FOR YOUR APPROVAL (REVIEW FIRST IS OFF): </span>
+            {approvals.map((a) => (
+              <button key={a.segment.id} type="button" className="sec-scan cline-mini label-data" disabled={busy}
+                onClick={() => onList(a.segment, a.ids)}>APPROVE {n(a.count)} · {a.segment.name}</button>
+            ))}
+          </div>
+        ) : (
+          <p className="spl-note label-data" data-list-waits="">{n(approvals.reduce((t, a) => t + a.count, 0))} COMPANIES WAIT TO BE VALIDATED ({approvals.map((a) => `${a.count} · ${a.segment.name}`).join('; ')}). YOU APPROVE NO LIST: START A LEAD RUN ABOVE AND IT VALIDATES EVERY ONE FROM ITS OWN PAGE, THEN GOES ON TO FILE LEADS.</p>
+        )
       ) : null}
       <Sheet label="companies being validated" rows={validateRows(engine, view)} rowKey={(r) => `${r.kind}:${r.id}`} rowName={(r) => r.name}
         rowAttrs={(r) => ({ ...(r.kind === 'prospect' ? { 'data-prospect-id': r.id } : { 'data-company': r.domain }), ...(r.waits ? { 'data-waits': '1' } : {}) })}

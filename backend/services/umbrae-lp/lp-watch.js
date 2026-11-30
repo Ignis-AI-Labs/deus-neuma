@@ -23,7 +23,7 @@ import { readCharter } from '../house-clock/charter-read.js';
 import { charterStanding, charterSeat } from '../house-clock/charter-shape.js';
 import { createLogger } from '../logger.js';
 import { callUmbrae, UMBRAE_LP_CONNECTION } from './umbrae-lp-client.js';
-import { lpWalletAddress } from './lp-wallet.js';
+import { lpFundsAddress } from '../agent-vault/vault-store.js';
 import { readHoldings } from './lp-holdings.js';
 import { readPositions } from './lp-view.js';
 import { bookTick } from './lp-book.js';
@@ -89,7 +89,7 @@ const brief = (figures, exits) => `value $${figures.valueUsd.toFixed(2)} · earn
 
 // impure — one member's look; the wakes it raised.
 const watchOne = async (neumaId, payload, opened, nowMs) => {
-  const address = await lpWalletAddress(neumaId);
+  const address = await lpFundsAddress(neumaId);
   if (!address) return [];
   const [holdings, held, pace] = await Promise.all([
     readHoldings(address, { pools: payload }).catch(() => null), readPositions(neumaId).catch(() => ({})), readLpPace(neumaId),
@@ -140,8 +140,8 @@ export const watchLpTick = async (nowMs = Date.now()) => {
  * @returns {() => void} stop
  */
 export const startLpWatch = () => {
-  watchLpTick().catch(() => {});
-  const timer = setInterval(() => { watchLpTick().catch(() => {}); }, WATCH_EVERY_MS);
+  watchLpTick().catch((err) => log.warn('LP watch initial tick failed', { error: err.message }));
+  const timer = setInterval(() => { watchLpTick().catch((err) => log.warn('LP watch tick failed', { error: err.message })); }, WATCH_EVERY_MS);
   timer.unref?.();
   return () => clearInterval(timer);
 };

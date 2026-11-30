@@ -31,7 +31,7 @@ import { createWriteChain } from '../write-chain.js';
 import { validateDraft, queuedSecretRefusal, quoteFieldsOf, REPLY_LIVE_STANDINGS, REPLY_TTL_MS } from './queue-rules.js';
 import { previewUpdate, appendRevision, EDITABLE_STANDINGS } from './queue-edit.js';
 import { approveThreadIn } from './queue-thread.js';
-import { approveRefusal, sealQueueMedia } from './approval-seal.js';
+import { approveRefusal, sealQueueMedia, seenRefusal } from './approval-seal.js';
 import { channelOfAccountId, firstAccountId } from './account-shape.js';
 import { disclosed, markedMedia, IN_METADATA } from './disclosure-line.js';
 import { restageFailed } from './queue-retry.js';
@@ -270,8 +270,8 @@ export const createPostQueue = (opts = {}) => {
         entry.status = 'approved';
         entry.decidedBy = String(decidedBy || '');
         entry.decidedAt = new Date().toISOString();
-        // A decision the operator's MANDATE made (marketing/mandate/): it stands only while that mandate does.
         if (under) entry.decidedUnder = String(under);
+        else delete entry.decidedUnder;
         if (scheduledFor !== undefined) entry.scheduledFor = scheduledFor;
       });
     },
@@ -358,10 +358,13 @@ export const createPostQueue = (opts = {}) => {
         const preview = previewUpdate(entry, patch);
         if (!preview.ok) return { error: preview.error };
         for (const field of Object.keys(preview.changed)) entry[field] = preview.patch[field];
+        if ('text' in preview.changed && preview.patch.text) delete entry.placeholder;
         if (preview.resetsApproval) {
           entry.status = 'draft';
           delete entry.decidedBy;
           delete entry.decidedAt;
+          delete entry.decidedUnder;
+          delete entry.tiktokConsent;
         }
         const at = new Date().toISOString();
         entry.updatedBy = String(by || '');
@@ -411,14 +414,13 @@ export const createPostQueue = (opts = {}) => {
      * @param {string} id
      * @param {{decidedBy: string, textSeen: string}} decision
      */
-    claimReplyForSend(id, { decidedBy, textSeen, under } = {}) {
+    claimReplyForSend(id, { decidedBy, textSeen, mediaSeen, under } = {}) {
       return transition(id, ['draft'], (entry) => {
         if (entry.kind !== 'reply') {
           return { error: 'only a reply is sent on approval — approve posts through the schedule lane' };
         }
-        if (typeof textSeen !== 'string' || textSeen !== entry.text) {
-          return { error: 'the copy moved since it was read — re-read the reply and decide again' };
-        }
+        const moved = seenRefusal(entry, { textSeen, mediaSeen });
+        if (moved) return { error: moved };
         const secret = queuedSecretRefusal(entry, 'nothing was sent');
         if (secret) return { error: secret };
         const at = new Date();

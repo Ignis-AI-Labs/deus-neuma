@@ -254,7 +254,7 @@ const closePreparedState = async (prepared, staged) => {
  */
 export const spawnPreparedServingArtifacts = async (
   prepared,
-  { stdio, gpuAuthority, operation },
+  { stdio, gpuAuthority, operation, upstreamPort = null, gateKey = null },
 ) => {
   const staged = preparedServingArtifacts.get(prepared);
   if (!staged || staged.phase !== 'open' || staged.transferred) {
@@ -270,13 +270,25 @@ export const spawnPreparedServingArtifacts = async (
   });
   return spawnServingProcessOwner({
     executable: staged.config.bin,
-    config: staged.config,
+    // Behind the serving gate (serving-gate/gate-launch.js) the server listens on a private port; the gate holds the
+    // public one, and every reader and attestation keeps the public port it always had.
+    config: upstreamPort === null ? staged.config : { ...staged.config, port: upstreamPort },
     artifacts,
     lineageConfig: staged.lineageConfig,
     stdio,
     gpuAuthority,
     operation,
+    gateKey,
   });
+};
+
+/**
+ * Where a prepared serving launch listens and what it serves — what the serving gate needs to stand in front of it.
+ * @returns {?{host: string, port: number, model: ?string, contextLength: ?number}}
+ */
+export const preparedServingLaunch = (prepared) => {
+  const config = preparedServingArtifacts.get(prepared)?.config;
+  return config ? Object.freeze({ host: config.host, port: config.port, model: config.model ?? null, contextLength: config.contextLength ?? null }) : null;
 };
 
 /** Release a prepared owner that has not transferred into a child process. */

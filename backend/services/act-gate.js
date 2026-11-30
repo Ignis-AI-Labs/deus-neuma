@@ -192,7 +192,7 @@ export const gateAct = async (connection, opts) => {
     return { ok: false, result: { tool: toolLabel, status: 'denied', error: result.error } };
   }
 
-  if (access === 'approval_required' && !opts.ownWork) {
+  if (access === 'approval_required' && !opts.ownWork && !opts.mandateCovered) {
     const decision = await requestToolApproval(connection, {
       tool: toolLabel, args: cardArgs ?? args, signal,
     });

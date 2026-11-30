@@ -23,17 +23,20 @@ import { resolvePolicy, checkToolAccess, applyToolMode, normalizeToolMode, READ_
 import { ACT_REFUSALS, grantAlwaysAllow, refusalForDecision } from './act-gate.js';
 import { capturePolicyGrant } from './policy-grant-context.js';
 import { readExecutionToolPolicy } from './execution-tool-policy.js';
-import { applyProtocolGuard, holdForWake } from './protocol-guard.js';
+import { applyProtocolGuard, holdForWake, canAlwaysAllow } from './protocol-guard.js';
 import { landsInOpenFolder } from './open-folder-autonomy.js';
 import { requestToolApproval } from './tool-approval.js';
 import { checkToolArgs } from './rogue-detector.js';
 import { requestablePattern, sensitiveGrantCovers } from './sensitive-grants.js';
 import { createSandboxedCallTool, findUngrantedReadPaths, findUngrantedWritePaths, normalizeToolArgs, resolveGrantDir, isWriteOperation, collectPathArgs, checkPathAccess, logToolCall } from './tool-sandbox.js';
-import { withFsPrimitives, withFsRouting, fsPolicyTarget, fsRetiredHint } from './fs-primitives.js';
+import { withFsPrimitives, withFsRouting, fsPolicyTarget, fsRetiredHint, settleShortPaths } from './fs-primitives.js';
 import { focusGroundOf, focusGroundRoots, ensureFocusGroundReachable } from './focus-ground.js';
 import { resolveCeremonyScratchDir, ceremonyWriteRoots } from '../../core/birth/ceremony-write.js';
+import { dirname as _ptlDirname, resolve as _ptlResolve } from 'node:path';
+import { fileURLToPath as _ptlUrlToPath } from 'node:url';
+const CEREMONY_PROJECT_ROOT = _ptlResolve(_ptlDirname(_ptlUrlToPath(import.meta.url)), '../..');
 import { sweepIntents } from './intents/intent-sweep.js';
-import { benchmarkTrailMark, recordBenchmarkToolCall, settleBenchmarkToolTrail } from './benchmark-tool-trail.js';
+import { benchmarkTrailMark, settleBenchmarkToolTrail } from './benchmark-tool-trail.js';
 import { extractMCPContent } from '../routes/mcp-routes.js';
 import { safeChatId } from '../../core/tasks/task-chat.js';
 import { recordWork, artifactFor } from '../../core/tasks/task-work.js';
@@ -56,7 +59,7 @@ import {
 import { createTurnToolEpochs, heldCallResult, recordCallOutcome, recordIntentReceipts } from './portal-tool-epochs.js';
 import { heldRepeatResult } from './witness-tool-epochs.js';
 import { unwrapCalls, unknownToolHint } from './tool-hud.js';
-import { admitCall } from './turn-catalog-gate.js';
+import { prepareAdmittedCall, unsmashAgainstCatalog as _unsmashToolName } from './tool-admission.js';
 import { beginTurnOperation, finishTurnOperation, checkpointTurnEpoch } from './turn-operation-checkpoint.js';
 import { scopeRecoveryCall } from './coding-recovery-repeat.js';
 import { toolRepeatEvent } from './tool-repeat-event.js';
@@ -91,34 +94,7 @@ const _resolveServer = (call, availableTools) => {
   return byTool;
 };
 
-// pure — a substrate that smashes server and tool into ONE name
-// ("filesystem_write_file", observed live from qwen3.5 during crystallization)
-// still routes: when the literal name matches no connected tool but
-// `<server>_<tool>` of one does, split it back apart. A name that already
-// resolves passes through untouched — `write_file` itself contains an
-// underscore, so this only ever fires on names that would otherwise be
-// unavailable.
-// The separators substrates actually put between server and tool. `_` was the
-// first seen (qwen3.5's "filesystem_write_file"). `:` arrived from Ollama on
-// 2026-08-05 as "filesystem:create_directory" — it matched nothing, the act
-// was reported UNAVAILABLE, and crystallization completed having done nothing,
-// while the being had named its act correctly by OUR OWN documentation: the
-// ceremony's text protocol literally shows `<tool_call>call:server:tool_name`.
-// A model blending that with native calling is following instructions, so the
-// resolver meets it rather than failing the birth over punctuation.
-const TOOL_NAME_SEPARATORS = Object.freeze([':', '__', '_', '.', '/', '-']);
-
-const _unsmashToolName = (call, availableTools) => {
-  if (!call?.toolName || call.server) return call;
-  if (availableTools.some((t) => t.name === call.toolName)) return call;
-  const bare = (name) => (name?.includes('/') ? name.split('/').pop() : name);
-  const hit = availableTools.find(
-    (t) => TOOL_NAME_SEPARATORS.some((sep) =>
-      `${t.server}${sep}${t.name}` === call.toolName || `${t.server}${sep}${bare(t.name)}` === call.toolName)
-      || t.name?.replace('/', '_') === call.toolName,
-  );
-  return hit ? { ...call, server: hit.server, toolName: bare(hit.name) } : call;
-};
+// _unsmashToolName lives in tool-admission.js (shared across seats) and stays re-exported below.
 
 /**
  * One real act, filed against whatever this chat has in focus. Reads and writes
@@ -193,16 +169,22 @@ const processToolCalls = async (ws, response, connection, nativeToolCalls = [], 
     // completes, but nothing further starts.
     if (connection.activeTurn?.signal.aborted) break;
 
-    // Substrate dialect repair: a smashed "<server>_<tool>" name routes to the
-    // real tool instead of reading as unavailable. The list is BEING-FACING:
-    // the seven fs primitives stand where the 16 organ spellings used to.
-    const { match, refused } = admitCall(connection, noteWorkingSetCall(connection, recordBenchmarkToolCall(connection, await scopeRecoveryCall(_unsmashToolName(rawMatch, withFsPrimitives(mcpService.getToolsContext()?.available_tools || [])), connection))));
-    const { toolName, args } = match;
-    if (refused) { results.push(refused); continue; } // unreadable args, a nested door, a tool never offered, arguments that do not fit its schema
-    // Repeats retain their prior verdict; recovery is scoped to observed shell state.
+    const { match, args, refused } = await prepareAdmittedCall(connection, rawMatch, {
+      availableTools: withFsPrimitives(mcpService.getToolsContext()?.available_tools || []),
+      roots: [focusGroundOf(connection), companion?.neumaId ? neumaWorkspace.pathFor(companion.neumaId) : null],
+      settleShortPaths,
+      scopeRecoveryCall,
+    });
+    const { toolName } = match;
     const epoch = turnEpochs.epoch;
+    if (refused) {
+      results.push(refused);
+      _sendToolEvent(ws, companion, { tool: refused.tool, status: refused.status, detail: refused.error });
+      recordCallOutcome(turnEpochs, match, epoch, refused);
+      continue;
+    }
     const resultIndex = results.length;
-    let operation, releaseActScope = null; // a one-act yes's scope (house work) is released once the act is done
+    let operation, releaseActScope = null;
     try {
       const held = heldCallResult(turnEpochs, match, epoch);
       if (held) {
@@ -217,6 +199,10 @@ const processToolCalls = async (ws, response, connection, nativeToolCalls = [], 
         ws, connection, companion, policy: neumaPolicy, toolMode, args,
       });
       if (platformResult) {
+        if (platformResult.status === 'ok') {
+          noteWorkingSetCall(connection, match);
+          await recordWorkAgainstFocus(connection, toolName, args);
+        }
         const ref = await _persistOverCapResult(connection, platformResult); // a long web page or catalog stays retrievable, never a dead cut
         sendResultDetail(ws, platformResult, ref); // every act opens to what it returned (tool-events.js)
         results.push(platformResult);
@@ -306,7 +292,7 @@ const processToolCalls = async (ws, response, connection, nativeToolCalls = [], 
         const writeRoots = [
           ...ceremonyWriteRoots({
             laneRoot: neumaWorkspace.pathFor(companion.neumaId),
-            scratchDir: resolveCeremonyScratchDir(process.cwd()),
+            scratchDir: resolveCeremonyScratchDir(CEREMONY_PROJECT_ROOT),
             birthActive: Boolean(connection.birthSession),
           }),
           ...(connection._grantedWriteRoots || []), ...(connection._teamWorkspace?.root ? [connection._teamWorkspace.root] : []),
@@ -374,7 +360,7 @@ const processToolCalls = async (ws, response, connection, nativeToolCalls = [], 
         });
         if (decision === 'allow' || decision === 'always') {
           releaseActScope = await _grantApprovedScope(connection, { read: readScopeDirs, write: writeScopeDirs, decision, origin: grantOrigin });
-          if (policyApprovalNeeded && decision === 'always') await grantAlwaysAllow(connection, policyTarget.server, policyTarget.tool, grantOrigin);
+          if (policyApprovalNeeded && decision === 'always' && canAlwaysAllow(policyTarget.server, policyTarget.tool)) await grantAlwaysAllow(connection, policyTarget.server, policyTarget.tool, grantOrigin);
         } else {
           // The being's journal records this refusal at the broker's choke point.
           const refusal = refusalForDecision(connection, decision);
@@ -436,6 +422,7 @@ const processToolCalls = async (ws, response, connection, nativeToolCalls = [], 
       // nothing is in focus: guessing an owner would file a being's file write
       // under whatever task happened to be open, which is worse than recording
       // nothing. Strictly non-critical — the turn never pays for bookkeeping.
+      noteWorkingSetCall(connection, match);
       await recordWorkAgainstFocus(connection, toolName, args);
       // Persist first, ref second (CCR-lite). A minted ref makes the chip's
       // "session record" claim true (FR-7) — no ref keeps the honest old form.

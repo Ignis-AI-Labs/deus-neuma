@@ -17,6 +17,7 @@
 // is exactly one or two candidates. Overlap of the shorter phrase's tokens is
 // corpus-size-independent and deterministic.
 
+import { GENERAL_SPACE } from '../record.js';
 import { recordToText, byRecencyDesc } from '../layers/record-util.js';
 import {
   MIND_LAYER,
@@ -73,21 +74,26 @@ export async function activeMindRecords(adapter, opts = {}) {
     .sort(byStrengthThenRecency);
 }
 
+const mindSpaceOf = (value) =>
+  (typeof value === 'string' && value.trim() ? value.trim() : GENERAL_SPACE);
+
 /**
- * Find the active same-kind record the new phrase reinforces, if any: the
- * highest phrase overlap at or above REINFORCE_MIN_OVERLAP. Pure.
+ * Find the active same-kind, same-space record the new phrase reinforces, if
+ * any: the highest phrase overlap at or above REINFORCE_MIN_OVERLAP. Pure.
  *
  * @param {Object[]} active - active mind records
- * @param {{phrase: string, kind: string}} fields
+ * @param {{phrase: string, kind: string, space?: string}} fields
  * @returns {Object|null}
  */
 export function findReinforcementMatch(active, fields) {
   const phrase = normalizeMindPhrase(fields?.phrase);
   if (!phrase) return null;
+  const targetSpace = mindSpaceOf(fields?.space);
   let best = null;
   let bestOverlap = 0;
   for (const record of active) {
     if (record.meta.kind !== fields.kind) continue;
+    if (mindSpaceOf(record.space) !== targetSpace) continue;
     const overlap = phraseOverlap(phrase, recordToText(record));
     if (overlap > bestOverlap) { best = record; bestOverlap = overlap; }
   }

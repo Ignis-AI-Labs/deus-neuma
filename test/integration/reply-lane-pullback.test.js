@@ -19,7 +19,7 @@ import { TOOL_RESULT_MAX_CHARS } from '../../backend/services/tool-exchange.js';
 import { __test } from '../../backend/services/portal-test-surface.js';
 import { buildReplyLaneHouse, teardownReplyLaneHouse, freshConnection, NEUMA_ID } from '../helpers/reply-lane-house.js';
 
-const { _handleNeumaReplyDismiss, _handleSocialTool } = __test;
+const { _handleNeumaReplyDismiss, _handleNeumaReplyRestore, _handleSocialTool } = __test;
 
 let h;
 beforeAll(async () => {
@@ -61,6 +61,51 @@ describe('set aside = not engaged', () => {
     expect(queue.find((e) => e.id === bad.id)).toMatchObject({ status: 'withdrawn' });
     expect(queue.find((e) => e.id === other.id)).toMatchObject({ status: 'draft' });
     expect((await h.candidates.byPostId('2001')).dismissed).toBe(true);
+  });
+});
+
+// Design note, 2026-11-25: his CMO binned eight congratulations as low-effort, was refused when it tried to answer them, and
+// had no way back. […]
+describe('a member takes back what it set aside', () => {
+  test('one, several, or all its own: out of the bin on one card, the set-aside kept on the record, and answerable again', async () => {
+    const connection = connect();
+    h.decide = () => 'allow';
+    await h.candidates.restore('2001', { by: 'test' }); // the test above left it in the bin
+    for (const id of ['3100', '3101', '3102']) expect((await _handleNeumaReplyDismiss(h.serverWs, connection, null, 'ask', { toPostId: id, reason: 'low-effort' }, getChannel('x'))).status).toBe('ok');
+    // Someone else's set-aside is not "mine".
+    await h.candidates.dismiss('3103', { by: 'the operator', reason: 'bait' });
+
+    const one = await _handleNeumaReplyRestore(h.serverWs, connection, null, 'ask', { toPostId: '3100' }, getChannel('x'));
+    expect(one.status).toBe('ok');
+    expect(one.content).toContain('Out of the bin: 1 reply — @voice0 (3100).');
+    expect(await h.candidates.byPostId('3100')).toMatchObject({ dismissed: false, reason: 'low-effort', restoredBy: connection.companion.name });
+
+    const mine = await _handleNeumaReplyRestore(h.serverWs, connection, null, 'ask', { mine: true }, getChannel('x'));
+    expect(mine.content).toContain('Out of the bin: 2 replies');
+    expect((await h.candidates.byPostId('3101')).dismissed).toBe(false);
+    expect((await h.candidates.byPostId('3102')).dismissed).toBe(false);
+    expect((await h.candidates.byPostId('3103')).dismissed).toBe(true); // the operator's stands
+    // By id, any binned reply of the house comes back; an id not in the bin is named and left alone.
+    const listed = await _handleNeumaReplyRestore(h.serverWs, connection, null, 'ask', { toPostIds: ['3103', '3104'] }, getChannel('x'));
+    expect(listed.content).toContain('Out of the bin: 1 reply — @voice3 (3103).');
+    expect(listed.content).toContain('Not in the bin, left alone: 3104.');
+    // Nothing named, nothing in the bin, and the operator's no each say so.
+    expect((await _handleNeumaReplyRestore(h.serverWs, connection, null, 'ask', {}, getChannel('x'))).error).toMatch(/needs \{toPostId\}/);
+    expect((await _handleNeumaReplyRestore(h.serverWs, connection, null, 'ask', { mine: true }, getChannel('x'))).error).toBe('you have set nothing aside that is still in the bin');
+    await h.candidates.dismiss('3105', { by: connection.companion.name });
+    h.decide = () => 'deny';
+    expect((await _handleNeumaReplyRestore(h.serverWs, connection, null, 'ask', { toPostId: '3105' }, getChannel('x'))).status).toBe('denied');
+    expect((await h.candidates.byPostId('3105')).dismissed).toBe(true);
+    await h.candidates.restore('3105', { by: 'test' });
+    await h.candidates.dismiss('2001', { by: 'test' }); // …and the tests below read the inbox with it there
+  });
+
+  test('the rule a member reads: a short reply is engagement, and the bin is only for bait, abuse, spam and scams', async () => {
+    const { X_REPLY_DISMISS_TOOL, X_REPLY_RESTORE_TOOL, X_QUEUE_REPLY_TOOL } = await import('../../backend/services/portal-tools/social-queue-tools.js');
+    expect(X_REPLY_DISMISS_TOOL.description).toContain('The bin is ONLY for bait, abuse, spam and scams. A short or low-effort reply is NOT for the bin');
+    expect(X_REPLY_DISMISS_TOOL.description).not.toContain('not worth the house');
+    expect(X_QUEUE_REPLY_TOOL.description).toContain('is answered at its own size: a few warm words, no pitch, no link');
+    expect(X_REPLY_RESTORE_TOOL.description).toContain('{mine: true} for every reply you set aside yourself');
   });
 });
 

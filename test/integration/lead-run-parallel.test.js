@@ -16,7 +16,7 @@ import { useTempRealm } from '../helpers/temp-realm.js';
 import { fullAuth } from '../helpers/audit-auth.js';
 import workspace, { setWorkspacesRoot, getWorkspacesRoot } from '../../core/workspace/neuma-workspace.js';
 import revenueRouter from '../../backend/routes/revenue-routes.js';
-import { fileSegment, setSegmentState, addCandidates, readProspects } from '../../backend/services/sales/sales-store.js';
+import { fileSegment, setSegmentState, addCandidates, readProspects, readSegments } from '../../backend/services/sales/sales-store.js';
 import { makeSegment } from '../../backend/services/sales/segment-shape.js';
 import { startLeadRun, leadRunsOf, runRoom } from '../../backend/services/sales/lead-run.js';
 import { lineWidth } from '../../backend/services/substrate-lease.js';
@@ -33,6 +33,7 @@ describe('several lead runs work at once, one an audience, within the places the
   let me, app, llm, priorConfig, open;
   const waiting = [];
   let asked = 0;
+  let garbles = 0;
   const prompts = [];
   const as = (req) => req.set('Authorization', `Bearer ${me.token}`);
   const audiences = [];
@@ -63,7 +64,9 @@ describe('several lead runs work at once, one an audience, within the places the
       req.on('end', () => {
         asked += 1;
         prompts.push(JSON.parse(raw).messages.at(-1).content);
-        const answer = answerFor(JSON.parse(raw).messages.at(-1).content);
+        // Asked about Garbled, it first answers in prose with no JSON at all; asked again, it answers properly.
+        const garbled = /Garbled/.test(JSON.parse(raw).messages.at(-1).content) && (garbles += 1) === 1;
+        const answer = garbled ? 'I think this one could be a fit, but I am not sure.' : answerFor(JSON.parse(raw).messages.at(-1).content);
         const send = () => {
           res.writeHead(200, { 'Content-Type': 'text/event-stream' });
           res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: answer } }] })}\n\n`);
@@ -152,7 +155,14 @@ describe('several lead runs work at once, one an audience, within the places the
     const act = salesIntents.find((i) => i.name === 'sales/run');
     const seat = { walletAddress: me.address, companion: { neumaId: 'merc', name: 'merc' } };
     const told = await act.execute((await act.validate({ status: true }, { connection: seat })).value, {});
-    expect(told.detail).toContain('WHERE EACH AUDIENCE STANDS:');
+    // Every audience stands FIRST and whole in the answer (it was shortened in its middle, where the audiences were), each
+    // line short enough for all of them; one audience asked for by name is told whole.
+    expect(told.detail).toMatch(/^WHERE EACH AUDIENCE STANDS \(every one is listed; do each one's NEXT\):\n- \[/);
+    expect(told.detail.length).toBeLessThanOrEqual(3800);
+    for (const a of audiences) expect(told.detail).toContain(`- [${a.id}] `);
+    expect(told.detail.indexOf('THE RUNS:')).toBeGreaterThan(told.detail.lastIndexOf('- [s-'));
+    const single = await act.execute((await act.validate({ status: true, segment: audiences[1].id }, { connection: seat })).value, {});
+    expect(single.detail).toMatch(new RegExp(`^- \\[${audiences[1].id}\\] Audience 2: `));
     expect(told.detail).toMatch(new RegExp(`- \\[${audiences[1].id}\\] Audience 2: 0 wait to be screened \\(0 look likely\\), 1 screened, 0 a fit \\(0 in 100\\), 0 lead\\(s\\)\\. NEXT: NOTHING WAITS TO BE SCREENED`));
 
     // EVERY RUN IS KEPT, WHOLE: its start, its end with what it found, and every line it said — on disk, not only on the desk.
@@ -210,4 +220,30 @@ describe('several lead runs work at once, one an audience, within the places the
     expect(ended.ended).toBe('the companies left are not this audience: only 0 of the last 150 screened were a fit, so it stopped rather than read 21 more like them — gather narrower for this audience, then run it again');
     expect(ended.last.join('\n')).toContain('THE POOL HAS RUN THIN: only 0 of the last 150 companies screened were a fit — the rest are not read');
   }, 120000);
+
+  // The sales bench, 2026-11-27: Aerodrome, whose own description reads […],
+  // was screened […]: a long page, and its description stood after the part the screener reads.
+  test('what a page says of itself is the first thing the screener reads, however long the page is', async () => {
+    const segment = (await readSegments(me.address)).find((s) => s.name === 'Thin pool');
+    await addCandidates(me.address, segment.id, [{ source: 'apollo-discover', domain: 'longpage.example', name: 'Long Page' }], 'merc');
+    const html = `<html><head><title>Long Page</title><meta name="description" content="Long Page is a studio building a software product for field crews."></head><body><p>${'Menu. Products. Pricing. Sign in. Careers. Press. '.repeat(400)}</p></body></html>`;
+    const before = prompts.length;
+    const ended = await (await startLeadRun(me.address, { segmentId: segment.id, want: 1, screenOnly: true, only: ['longpage.example'] }, { intents: salesIntents, fetchPage: async (url) => ({ ok: true, url, html }), width: 1 })).done;
+    expect(ended.counts).toMatchObject({ looked: 1, screened: 1 });
+    const shown = prompts[before];
+    expect(shown.length).toBeLessThan(html.length / 2); // the page is cut for the screener…
+    expect(shown).toContain('Long Page is a studio building a software product for field crews.'); // …and what it says of itself is not what is cut
+    expect(shown.indexOf('Long Page is a studio')).toBeLessThan(shown.indexOf('Menu. Products.'));
+  }, 60000);
+
+  // Live, 2026-11-27: […], the same company, three runs in a row.
+  test('an answer that cannot be read is asked for once more, and the company is screened instead of left', async () => {
+    const segment = (await readSegments(me.address)).find((s) => s.name === 'Thin pool');
+    await addCandidates(me.address, segment.id, [{ source: 'apollo-discover', domain: 'garbled.example', name: 'Garbled' }], 'merc');
+    const fetchPage = async (url) => ({ ok: true, url, html: '<html><head><title>Garbled</title></head><body><p>Garbled sells running shoes for every distance, shipped across the country, with free returns for a month.</p></body></html>' });
+    const ended = await (await startLeadRun(me.address, { segmentId: segment.id, want: 1, screenOnly: true, only: ['garbled.example'] }, { intents: salesIntents, fetchPage, width: 1 })).done;
+    expect(garbles).toBe(2);
+    expect(ended.counts).toMatchObject({ looked: 1, screened: 1, unclear: 0 });
+    expect((await readProspects(me.address)).some((p) => p.domain === 'garbled.example')).toBe(true);
+  }, 60000);
 });

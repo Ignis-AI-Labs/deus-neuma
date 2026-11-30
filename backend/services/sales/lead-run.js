@@ -27,51 +27,53 @@ import { resolveNeumaRoute } from '../neuma-route-resolver.js';
 import { withLineKind, lineWidth } from '../substrate-lease.js';
 import { croDesignation } from '../revenue/cro-designation.js';
 import { notifyOperator } from '../notification-bus.js';
+import { tellRunWatch } from './lead-run-watch.js';
 import { signalWake } from '../house-clock/wake-signal.js';
 import { KIND, STANDING } from '../../../core/runtime/notification-record.js';
 import { noteRunStarted, noteRunLine, noteRunEnded } from './lead-run-record.js';
-import { readCompanySite, guardedPage, describedAs } from './company-reader.js';
+import { readSitePages, guardedPage, describedAs } from './company-reader.js';
+import { renderedPage } from './rendered-page.js';
+import { readCause, passes, LEFT_FILTER, followsMove } from './site-signs.js';
+import { aloneIn } from './lead-run-claims.js';
+import { startOf, stageTakes, stageName } from './lead-run-stages.js';
 import { extractTitle } from '../html-to-text.js';
 import { isFundingCampaign } from './company-entity.js';
-import { readCandidates, readProspects, readSegments, readCampaigns, readSearches, readContactPeople, noteSites, noteShortlist, moveCandidate, listScreened, noteProspectCountry, settleProspect, handProspect, rescoreProspect } from './sales-store.js';
-import { makeProspect, countryOfAddress } from './prospect-shape.js';
+import { addCandidates, readCandidates, readProspects, readSegments, readCampaigns, readSearches, noteSites, noteShortlist, moveCandidate, listScreened, noteProspectCountry, settleProspect, handProspect, rescoreProspect } from './sales-store.js';
+import { makeProspect } from './prospect-shape.js';
 import { requiredState } from './required-signs.js';
 import { leadLedgerFor } from '../leads/lead-ledger.js';
 import { readResearch } from './research-store.js';
-import { readAddressChecks, readContactLookups } from './sales-store.js';
-import { confirmWithAny } from './address-check.js';
-import { attachedProviders } from './lead-spend.js';
+import { readContactLookups } from './sales-store.js';
+import { makeLeadStep } from './lead-run-people.js';
+import { rescueAddresses } from './lead-run-rescue.js';
+import { findPublishedAddress } from './own-page-address.js';
+import { soughtLately } from './lead-pipeline.js';
+import { runProviders, providersWords } from './provider-credits.js';
 import { wideFinds } from './wide-search.js';
 import { refillPlan, refillGatherWithinCredits } from './lead-run-refill.js';
-import { peopleMessages, readPeople, reachWords, PEOPLE_FROM_PAGE } from './own-page-people.js';
-import { rootdataKey } from './rootdata-key.js';
-import { rootdataProject } from './rootdata-api.js';
 import { makeWriter } from './lead-run-write.js';
 import { readLegalPages } from './where-pages.js';
 import { neverSign } from './never-countries.js';
 import { readNeverList } from '../legal/never-list.js';
-import { pageWords, screenMessages, whereMessages, readWhere, readAnswer, filingOf, firstToWrite, runWords, definingFit, belongsElsewhere, sourceYield, screenable, sound, signWords, leanOf, sentenceWith, whereScored, DEFINING_MIN, TEXT_MAX } from './lead-run-shape.js';
+import { wakeClo } from '../legal/clo-wake.js';
+import { pageWords, screenMessages, whereMessages, readWhere, readAnswer, filingOf, recordWords, runWords, definingFit, belongsElsewhere, sourceYield, screenable, sound, signWords, leanOf, sentenceWith, whereScored, queueWords, DEFINING_MIN, TEXT_MAX } from './lead-run-shape.js';
 
 const log = createLogger('LeadRun');
 export const RUN_MAX = 1000;
 export const RUN_WIDTH = 4;       // companies worked at once
 // A POOL THAT HAS RUN THIN IS LEFT (found 2026-11-21: a run read 921 companies for 17 fits, forty minutes, because
 // nothing told it to stop): once this many have been screened in a row with almost no fit, the rest are not read.
-const THIN_AFTER = 150;           // companies screened in a row…
-const THIN_FITS = 2;              // …with no more fits than this
+const THIN_AFTER = 150, THIN_FITS = 2; // companies screened in a row, with no more fits than this
 const LOOK_FACTOR = 12;           // at most this many companies looked at per lead asked for
 const THIN_PAGE = 40;           // fewer characters than this of its own words (body, title, description), and a page says nothing to screen
-const CHECKS_A_COMPANY = 3;       // addresses asked of a checker before a company is left for the seat
 const runs = new Map();           // house → audience → its run (running, or the last one finished)
-const finished = new Map();       // house → "audience:domain" → when a run last finished working it
-const claimed = new Map();        // house → the companies being worked right now, by any run (no company is worked twice at once)
 const ofHouse = (wallet) => [...(runs.get(String(wallet).toLowerCase())?.values() ?? [])];
 // SEVERAL RUNS AT ONCE (Design note, 2026-11-21: […]): one an audience, and as many as the model answers at once less the one kept for the operator's
 // own chat (substrate-line.js keeps that place whatever runs here).
 export const runRoom = () => Math.max(1, lineWidth() - 1);
 
 const emptyCounts = () => ({ checked: 0, held: 0, out: 0, left: 0, looked: 0, dead: 0, screened: 0, fit: 0, weak: 0, nofit: 0, moved: 0, unclear: 0, people: 0, noAddress: 0, leads: 0, countryOpen: 0, spentStop: null });
-const view = (run) => (run ? { id: run.id, segmentId: run.segmentId, segment: run.segment, want: run.want, credits: run.credits ?? null, spent: run.spent ?? 0, active: run.active, startedAt: run.startedAt, endedAt: run.endedAt ?? null, stopped: run.stopped, counts: { ...run.counts }, words: runWords(run.counts), last: run.lines.slice(-60), ended: run.ended ?? null } : null);
+const view = (run) => (run ? { id: run.id, segmentId: run.segmentId, segment: run.segment, want: run.want, credits: run.credits ?? null, spent: run.spent ?? 0, active: run.active, startedAt: run.startedAt, endedAt: run.endedAt ?? null, stopped: run.stopped, from: run.from, counts: { ...run.counts }, words: runWords(run.counts), last: run.lines.slice(-60), ended: run.ended ?? null } : null);
 const spendOfRun = async (wallet, run) => {
   const lookups = (await readContactLookups(wallet)).filter((l) => String(l.at) >= run.startedAt);
   run.spent = Math.round(lookups.filter((l) => run.domains.has(l.domain)).reduce((n, l) => n + (Number.isFinite(Number(l.spent)) ? Number(l.spent) : 1), 0) * 10) / 10;
@@ -116,13 +118,16 @@ const askModel = (lane, messages, signal, { temperature = 0, seed = 1 } = {}) =>
 /**
  * Start a run. Refused in words when the audience may not be worked, the seat is empty, or one already runs.
  * @param {string} wallet
- * @param {{segmentId: string, want?: number, screenOnly?: boolean, credits?: ?number}} ask - credits: the most lookup and
- *   check credits THIS run may spend (beside the operator's monthly rule); reached, it stops looking people up
- * @param {{intents: object[], fetchPage?: Function, ask?: Function, width?: number, by?: string}} deps - intents: the
- *   seat's own acts (sales/prospect, sales/contacts, sales/lead), handed in by the caller so this file imports no act
+ * @param {{segmentId: string, want?: number, screenOnly?: boolean, credits?: ?number, from?: string, also?: string[]}} ask - credits: the most
+ *   lookup and check credits THIS run may spend (beside the operator's monthly rule); reached, it stops looking people up.
+ *   from: the stage it starts at (lead-run-stages.js); also: at EMAILS, the other audiences whose waiting leads it writes too
+ * @param {{intents: object[], fetchPage?: Function, render?: ?Function, ask?: Function, width?: number, by?: string}} deps - intents: the
+ *   seat's own acts (sales/prospect, sales/contacts, sales/lead), handed in by the caller so this file imports no act; render: a
+ *   page a browser must draw (rendered-page.js) — by default only when the run reads the web itself (a caller serving its own pages
+ *   draws none unless it hands a renderer too)
  * @returns {Promise<{ok: true, run: object, done: Promise<object>} | {ok: false, reason: string}>}
  */
-export const startLeadRun = async (wallet, { segmentId, want = 100, screenOnly = false, credits = null, only = null, refill = false }, { intents, fetchPage = guardedPage, ask = askModel, width = RUN_WIDTH } = {}) => {
+export const startLeadRun = async (wallet, { segmentId, want = 100, screenOnly = false, credits = null, only = null, refill = false, from = null, also = [] }, { intents, fetchPage = guardedPage, render = fetchPage === guardedPage ? renderedPage : null, ask = askModel, width = RUN_WIDTH } = {}) => {
   const house = String(wallet).toLowerCase();
   const officer = await croDesignation.getOfficer(wallet).catch(() => null);
   if (!officer?.laneId) return { ok: false, reason: 'no one is seated as the sales member: a run files as the seat, and the seat is empty' };
@@ -138,20 +143,21 @@ export const startLeadRun = async (wallet, { segmentId, want = 100, screenOnly =
   const act = (name) => intents.find((i) => i.name === name);
   if (!act('sales/prospect') || !act('sales/contacts') || !act('sales/lead')) return { ok: false, reason: 'the run was not handed the seat\'s acts' };
   // screenOnly: read and screen, and stop there — no lookup, no check, no lead: nothing that spends a credit.
-  const run = { id: `run-${Date.now().toString(36)}`, segmentId: segment.id, segment: segment.name, want: number, screenOnly: Boolean(screenOnly) || Boolean(only), refill: refill === true, only: Array.isArray(only) && only.length ? new Set(only) : null, credits: Number(credits) > 0 ? Math.floor(Number(credits)) : null, active: true, stopped: false, startedAt: new Date().toISOString(), counts: emptyCounts(), lines: [], domains: new Set(), abort: new AbortController() };
+  const parsedCredits = credits !== null && credits !== undefined && credits !== '' && Number.isFinite(Number(credits)) && Number(credits) >= 0 ? Math.floor(Number(credits)) : null;
+  const run = { id: `run-${Date.now().toString(36)}`, segmentId: segment.id, segment: segment.name, want: number, screenOnly: Boolean(screenOnly) || Boolean(only), from: startOf(from, refill === true), also: Array.isArray(also) ? also.map(String).slice(0, 40) : [], only: Array.isArray(only) && only.length ? new Set(only) : null, credits: parsedCredits, active: true, stopped: false, startedAt: new Date().toISOString(), counts: emptyCounts(), lines: [], domains: new Set(), abort: new AbortController() };
   if (!runs.has(house)) runs.set(house, new Map());
   runs.get(house).set(segment.id, run);
   const connection = { walletAddress: wallet, companion: { neumaId: officer.laneId, name: officer.laneId } };
   // The desk shows the last lines; EVERY line is kept on the run's record (lead-run-record.js).
   const say = (line) => { const at = new Date().toISOString(); run.lines.push(`${at.slice(11, 19)} ${line}`); if (run.lines.length > 200) run.lines.shift(); noteRunLine(wallet, run.id, line, at); };
   noteRunStarted(wallet, run, officer.laneId);
-  const done = work({ wallet, run, segment, segments, connection, act, fetchPage, ask, width, say })
+  const done = work({ wallet, run, segment, segments, connection, act, fetchPage, render, ask, width, say })
     .catch((err) => { run.ended = `it failed: ${err.message}`; log.error('A lead run failed', { run: run.id, error: err.message }); })
     .then(async () => {
       run.active = false;
       run.endedAt = new Date().toISOString();
-      run.ended ??= run.stopped ? 'stopped' : run.thin && run.counts.leads < run.want ? `the companies left are not this audience: only ${run.thin.fits} of the last ${THIN_AFTER} screened were a fit, so it stopped rather than read ${run.thin.left + (run.waiting ?? 0)} more like them — gather narrower for this audience, then run it again` : run.counts.leads >= run.want ? 'it reached the number asked for' : run.counts.spentStop ? `the spending rule stopped the lookups: ${run.counts.spentStop}` : run.waiting > 0 ? `it looked at ${run.counts.looked} companies, the most one run looks at for ${run.want} lead(s) — ${run.waiting} more wait: start another run to go on` : 'every company gathered for this audience has been worked — gather more to go on';
-      await noteRunEnded(wallet, run, officer.laneId);
+      run.ended ??= run.stopped ? 'stopped' : !stageTakes(run.from).screen ? `it worked what waited at ${stageName(run.from)} and after it` : run.thin && run.counts.leads < run.want ? `the companies left are not this audience: only ${run.thin.fits} of the last ${THIN_AFTER} screened were a fit, so it stopped rather than read ${run.thin.left + (run.waiting ?? 0)} more like them — gather narrower for this audience, then run it again` : run.counts.leads >= run.want ? 'it reached the number asked for' : run.counts.spentStop ? `the spending rule stopped the lookups: ${run.counts.spentStop}` : run.waiting > 0 ? `it looked at ${run.counts.looked} companies, the most one run looks at for ${run.want} lead(s) — ${run.waiting} more wait: start another run to go on` : 'every company gathered for this audience has been worked — gather more to go on';
+      await noteRunEnded(wallet, run, officer.laneId); await tellRunWatch(run, runWords(run.counts)); // …and the chat that started it is told there (lead-run-watch.js)
       // The seat is woken to carry on: the research and first email for each new lead, then the next run or gather
       // (the house clock decides whether it may wake: its charter, its caps, its quiet hours).
       signalWake({ seat: officer.laneId, reason: 'lead-run-ended', ref: run.id, detail: { segment: segment.name, segmentId: segment.id, ended: run.ended, leads: run.counts.leads, written: run.counts.written ?? 0, unwritten: run.counts.unwritten ?? 0 } });
@@ -163,27 +169,31 @@ export const startLeadRun = async (wallet, { segmentId, want = 100, screenOnly =
 };
 
 // impure — one act of the seat's, run as the seat: its own validation, then its own execution.
-const file = async (intent, payload, connection, signal) => {
+const file = async (intent, payload, connection, signal, pagesRead = null) => {
   const checked = await intent.validate(payload, { connection });
   if (!checked.ok) return { ok: false, reason: checked.reason, status: checked.status ?? 'invalid' };
-  const out = await intent.execute(checked.value, { signal, emit: () => {} });
+  const out = await intent.execute(checked.value, { signal, emit: () => {}, pagesRead });
   return out.ok ? { ok: true, detail: out.detail ?? '' } : { ok: false, reason: out.reason ?? 'it did not land', status: 'failed' };
 };
 
-const work = async ({ wallet, run, segment, segments, connection, act, fetchPage, ask, width, say }) => {
+const work = async ({ wallet, run, segment, segments, connection, act, fetchPage, render, ask, width, say }) => {
   const { signal } = run.abort;
+  const take = stageTakes(run.from);
+  say(`starts at ${stageName(run.from)}: it ${take.screen ? (take.refill ? 'gathers more companies first, then screens' : 'screens the companies already gathered') : take.validate ? 'works only what is already scored' : 'only writes the research and first email of leads already validated'}`);
   const by = connection.companion.neumaId;
+  // One company's site, with the pages read (a page a browser must draw is drawn; a wall is never got around).
+  const readSite = (domain, name) => readSitePages(domain, { signal, fetchPage, render, name, wallet, actor: by });
   const campaigns = await readCampaigns(wallet);
   const fundingOf = (seg) => isFundingCampaign(campaigns.find((c) => c.id === seg.campaign));
   const others = segments.filter((s) => s.id !== segment.id && s.state === 'approved').map((s) => ({ ...s, campaignName: campaigns.find((c) => c.id === s.campaign)?.name ?? '' }));
   // THE REFILL (lead-run-refill.js): too few companies waiting, and the run gathers more itself from what has worked.
-  if (run.refill && !run.only) {
+  if (take.refill && !run.only) {
     const [had, asked, held] = await Promise.all([readCandidates(wallet), readSearches(wallet), readProspects(wallet)]);
     const wide = new Set(wideFinds(asked, had).flatMap((f) => f.companies.map((c) => c.domain)));
     const plan = refillPlan({ segmentId: segment.id, want: run.want, waiting: had.filter((c) => screenable(c, segment.id, wide)).length, yields: sourceYield(had, held, segment.id), searches: asked });
     say(plan.gather ? `REFILL: ${plan.why}` : `no refill: ${plan.why}`);
     let gather = plan.gather;
-    if (gather && run.credits && /-discover$/.test(gather.source)) {
+    if (gather && run.credits !== null && /-discover$/.test(gather.source)) {
       // (spentNow is declared further down this function — read the spend directly here)
       gather = refillGatherWithinCredits(gather, Math.max(0, run.credits - (await spendOfRun(wallet, run)).spent));
       if (!gather) { run.counts.spentStop = `this run's own limit of ${run.credits} credits was reached`; say(`REFILL refused: ${run.counts.spentStop}`); }
@@ -191,21 +201,19 @@ const work = async ({ wallet, run, segment, segments, connection, act, fetchPage
     if (gather) {
       const got = await file(act('sales/gather'), { segment: segment.id, ...gather }, connection, signal);
       say(got.ok ? `REFILL: ${String(got.detail ?? got.content ?? 'gathered').split('\n')[0].slice(0, 220)}` : `REFILL refused: ${String(got.reason).slice(0, 220)}`);
-      const { lookups } = await spendOfRun(wallet, run);
-      for (const lookup of lookups) run.domains.add(lookup.domain);
-      if (run.credits && (await spendOfRun(wallet, run)).spent >= run.credits) { run.counts.spentStop = `this run's own limit of ${run.credits} credits was reached`; say(`lookups stopped: ${run.counts.spentStop}`); }
+      if (run.credits !== null && (await spendOfRun(wallet, run)).spent >= run.credits) { run.counts.spentStop = `this run's own limit of ${run.credits} credits was reached`; say(`lookups stopped: ${run.counts.spentStop}`); }
     }
   }
   const [candidates, searches] = await Promise.all([readCandidates(wallet), readSearches(wallet)]);
   const tooWide = new Set(wideFinds(searches, candidates).flatMap((f) => f.companies.map((c) => c.domain)));
   // What a run takes up: first the fits that only lack a lead, then the companies the seat kept or read, then the rest.
   const pool = await readProspects(wallet);
-  const fits = pool.filter((p) => p.segmentId === segment.id && p.stage === 'found' && definingFit(p));
+  const fits = take.people && !run.only ? pool.filter((p) => p.segmentId === segment.id && p.stage === 'found' && definingFit(p) && !soughtLately(p)) : []; // one a run found nobody at rests two weeks
   const yields = sourceYield(candidates, pool, segment.id);
   const tellWords = signWords(segment);
   const funds = fundingOf(segment);
   // AN AUDIENCE TEST (audience-test.js) screens exactly the companies named, and nothing else waits on it.
-  const queue = candidates.filter((c) => (run.only ? c.segmentId === segment.id && run.only.has(c.domain) && c.state === 'waiting' : screenable(c, segment.id, tooWide)))
+  const queue = !take.screen ? [] : candidates.filter((c) => (run.only ? c.segmentId === segment.id && run.only.has(c.domain) && c.state === 'waiting' : screenable(c, segment.id, tooWide)))
     // …and among the rest, the source whose companies have been fits most often goes first (lead-run-shape.js sourceYield).
     // The likeliest first: what was gathered about a company already says much about whether its page will fit (leanOf).
     .map((c) => ({ c, lean: leanOf(c, tellWords, funds) }))
@@ -214,137 +222,85 @@ const work = async ({ wallet, run, segment, segments, connection, act, fetchPage
     .map((x) => x.c);
   const limit = run.want * LOOK_FACTOR;
   run.waiting = Math.max(0, queue.length - limit); // what this run will not reach: said when it ends
-  say(`${fits.length} fit(s) wait for a person; ${queue.length} gathered companies wait to be screened`);
-  const likely = queue.filter((c) => leanOf(c, tellWords, funds) > 0).length;
-  if (queue.length) say(`the likeliest are read first: ${likely} of the ${queue.length} waiting say something of what this audience is in what was gathered about them${funds ? ' (an investor\'s words, or the first sign\'s)' : ''}; the other ${queue.length - likely} come after`);
-  const waitingBy = queue.reduce((m, c) => m.set(c.source, (m.get(c.source) ?? 0) + 1), new Map());
-  const order = [...waitingBy.keys()].sort((a, b) => (yields.get(b)?.rate ?? 0) - (yields.get(a)?.rate ?? 0));
-  if (order.length > 1) say(`worked in this order, the source that has given the most fits first: ${order.map((src) => { const y = yields.get(src); return `${src} (${waitingBy.get(src)} waiting; ${y?.scored ? `${y.fit} of ${y.scored} screened so far were a fit` : 'none screened yet'})`; }).join(', then ')}`);
-  // Once lookups have stopped (a limit reached), screening more companies cannot make a lead: the run ends.
-  const going = () => !signal.aborted && !run.thin && !(run.counts.spentStop && !run.screenOnly) && (run.screenOnly ? run.counts.fit : run.counts.leads) < run.want;
+  if (take.people) say(`${fits.length} fit(s) wait for a person${take.screen ? `; ${queue.length} gathered companies wait to be screened` : ''}`);
+  for (const line of queueWords({ queue, yields, tellWords, funds })) say(line);
+  // Lookups that have stopped (a limit reached) stop only what is paid: a company that publishes its own address still becomes a lead (lead-run-people.js).
+  const going = () => !signal.aborted && !run.thin && (run.screenOnly ? run.counts.fit : run.counts.leads) < run.want;
   // Validation is owed whatever the lead count: it runs to its end unless the run is stopped.
 
   // 3–5: the person, the confirmed address, the lead.
   const ORDER = ['apollo', 'tomba', 'hunter'];
-  const providers = (await attachedProviders().catch(() => [])).map((a) => a.id).sort((a, b) => (ORDER.indexOf(a) + 1 || 9) - (ORDER.indexOf(b) + 1 || 9));
-  const spentOut = new Set(); // providers that said they are out of credits, for this run
+  const lookAt = await runProviders(wallet, ORDER), providers = lookAt.use; // only the ones with credits left (provider-credits.js)
   // THE NEVER-LIST (legal/never-list.js): the places this house never writes to, read from its legal office's record.
   const neverList = await readNeverList(wallet);
   say(`never written to, by the house's never-list${neverList.reviewed ? '' : ' (the baseline: this house\'s legal member has not set its own yet)'}: ${neverList.countries.map((c) => c.name).join(', ')}`);
-  // 6–7 RESEARCH AND EMAIL (lead-run-write.js): written the moment a lead is filed, from the page already read.
-  const writer = run.screenOnly ? null : await makeWriter({ wallet, run, segment, connection, act, file, ask, fetchPage, say, signal });
-  if (writer && !writer.ok) say(`research and emails are not written by this run: ${writer.why} — its leads end cold, for the sales member`);
+  // 6–7 RESEARCH AND EMAIL (lead-run-write.js): written the moment a lead is filed, from the page already read. A run
+  // started at EMAILS writes for the other audiences it was handed too (the desk's EVERY AUDIENCE IN VIEW).
+  const writing = run.screenOnly ? [] : [segment, ...(run.from === 'write' ? others.filter((o) => run.also.includes(o.id)) : [])];
+  const writers = await Promise.all(writing.map(async (seg) => ({ seg, w: await makeWriter({ wallet, run, segment: seg, connection, act, file, ask, fetchPage, render, say, signal, classify: (p, s) => classify(p, s) }) })));
+  const writer = writers[0]?.w ?? null;
+  for (const { seg, w } of writers) if (!w.ok) say(`research and emails are not written for "${seg.name}": ${w.why} — its leads end cold, for the sales member`);
   const pagesRead = new Map(); // domain → the page this run read, for the writer
   const keep = (domain, text, url) => { pagesRead.set(domain, { text, url }); if (pagesRead.size > 400) pagesRead.delete(pagesRead.keys().next().value); };
-  say(`people are looked for at: ${providers.join(', then ') || 'no provider attached — the company\'s own pages only'}`);
+  say(providersWords(lookAt));
   // What this run has spent so far: every lookup and check on record since it began.
   const spentNow = async () => (await spendOfRun(wallet, run)).spent;
-  const lead = async (prospect, site, askedWhere = false) => {
-    if (!going() || run.screenOnly) return;
-    if (run.credits && !run.counts.spentStop && await spentNow() >= run.credits) { run.counts.spentStop = `this run's own limit of ${run.credits} credits was reached`; say(`lookups stopped: ${run.counts.spentStop}`); }
-    if (run.counts.spentStop) { run.counts.noAddress += 1; return; }
-    // A company known to be OUTSIDE the audience's countries is never written to for it, so nobody is looked up there
-    // (seen live 2026-11-21: every run asked again for the same fits in India and elsewhere, then was refused the lead).
-    if (neverSign({ country: prospect.country, domain: prospect.domain }, neverList.codes)) { run.counts.never = (run.counts.never ?? 0) + 1; return; }
-    const where = prospect.country ?? countryOfAddress(`x@${prospect.domain}`);
-    if (where && segment.countries?.length && !segment.countries.includes(where)) { run.counts.elsewhere = (run.counts.elsewhere ?? 0) + 1; return; }
-    // A fit scored with no country (an earlier run's, or the seat's) is asked where it is, from its own pages, before anyone is looked up.
-    let open = false;
-    if (!prospect.country && askedWhere) { open = true; say(`${prospect.name}: a fit, and none of its pages says where it is — its person is still found and filed, marked COUNTRY TO FIND`); }
-    else if (!prospect.country) {
-      const pages = [];
-      await readCompanySite(prospect.domain, { signal, fetchPage: async (target, o) => { const got = await fetchPage(target, o); if (got?.ok) pages.push(got); return got; } });
-      const where = pages.length ? readWhere(await ask(by, whereMessages({ company: prospect, text: pages.slice().reverse().map((p) => pageWords(p.html)).join('\n') }), signal).catch(() => null)) : null;
-      // No country never stops a lead (Design note, 2026-11-21: it is filed with its country open, and held from email until one stands.
-      if (where) { await noteProspectCountry(wallet, prospect.id, where, by); prospect = { ...prospect, country: where }; }
-      else { open = true; say(`${prospect.name}: a fit, and none of its pages says where it is — its person is still found and filed, marked COUNTRY TO FIND`); }
-    }
-    const own = (site?.emails ?? []).map((e) => (typeof e === 'string' ? { email: e } : e)).filter((e) => e.email)
-      .map((e) => ({ name: `${prospect.name} team`, role: 'general address', email: e.email, sourceUrl: e.page && /^https:/.test(e.page) ? e.page : `https://${prospect.domain}/`, general: true }));
-    const filed = (prospect.people ?? []).filter((p) => p.email);
-    let held = (await readContactPeople(wallet)).filter((l) => l.domain === prospect.domain).flatMap((l) => l.people ?? []);
-    // The decision maker is looked for at EVERY attached provider in turn, the one with the widest database first,
-    // until one returns a person with an address. (The first live run asked only the first provider attached — one
-    // that was out of credits — and so filed general mailboxes for funds whose partners another provider held.)
-    for (const source of providers) {
-      if (filed.length || held.some((p) => p.email) || run.counts.spentStop || spentOut.has(source) || !going()) break;
-      run.domains.add(prospect.domain);
-      const asked = await file(act('sales/contacts'), { domain: prospect.domain, source, people: 1 }, connection, signal);
-      if (!asked.ok && asked.status === 'denied' && /PAID LEAD DATA|the month|cap\b/i.test(asked.reason)) { run.counts.spentStop = asked.reason.slice(0, 160); say(`lookups stopped: ${run.counts.spentStop}`); }
-      else if (!asked.ok && /out of credits|quota|limit for now|plan may not|refused the key/i.test(asked.reason)) { spentOut.add(source); say(`${source} is not answering lookups (${asked.reason.slice(0, 100)}): the next provider is asked from here on`); }
-      held = (await readContactPeople(wallet)).filter((l) => l.domain === prospect.domain).flatMap((l) => l.people ?? []);
-    }
-    // NOBODY ON RECORD ANYWHERE: who the company's own page names as leading it, each looked up BY NAME (own-page-people.js).
-    const finder = act('sales/find-address');
-    if (finder && providers.length && !filed.length && !held.some((p) => p.email) && !run.counts.spentStop && going()) {
-      const page = pagesRead.get(prospect.domain)?.text ?? '';
-      const named = page ? readPeople(await ask(by, peopleMessages({ company: prospect, text: page }), signal).catch(() => null), page, prospect) : [];
-      for (const who of named.slice(0, PEOPLE_FROM_PAGE)) {
-        if (!going()) break;
-        run.domains.add(prospect.domain);
-        const found = await file(finder, { domain: prospect.domain, name: who.name, role: who.role }, connection, signal);
-        run.counts.byName = (run.counts.byName ?? 0) + 1;
-        say(`${prospect.name}: its own page names ${who.name} (${who.role}) — ${found.ok ? String(found.detail).split(' File them')[0].slice(0, 200) : `not looked up: ${String(found.reason).slice(0, 140)}`}`);
-        held = (await readContactPeople(wallet)).filter((l) => l.domain === prospect.domain).flatMap((l) => l.people ?? []);
-        if (held.some((p) => p.email)) break;
-      }
-    }
-    const order = firstToWrite([...filed, ...held, ...own], segment.targetRole);
-    if (order.length) run.counts.people += 1;
-    let asked = 0;
-    for (const person of order) {
-      if (!going()) return;
-      let confirmed = person.checked === 'valid';
-      if (!confirmed) {
-        const known = (await readAddressChecks(wallet)).find((c) => c.email === person.email);
-        if (known?.status === 'valid') confirmed = true;
-        else if (known && known.status !== 'unknown') continue; // already asked and not confirmed: the next person
-        else if (asked < CHECKS_A_COMPANY) { asked += 1; confirmed = (await confirmWithAny(wallet, person.email, { by, signal })).check?.status === 'valid'; }
-      }
-      if (!confirmed) continue;
-      const source = /^https:\/\/\S+$/.test(String(person.sourceUrl ?? '')) ? person.sourceUrl : `https://${prospect.domain}/`;
-      const put = await file(act('sales/lead'), { id: prospect.id, person: { name: person.name || `${prospect.name} team`, role: person.role || 'general address' }, email: person.email, emailSource: source, note: `filed by lead run ${run.id}` }, connection, signal);
-      if (put.ok) {
-        run.counts.leads += 1; if (open) run.counts.countryOpen += 1; say(`LEAD ${prospect.name} — ${person.name || 'team'} <${person.email}>${open ? ' · COUNTRY TO FIND' : ''}`);
-        if (writer?.ok) await writer.write({ prospect, email: person.email, person: { name: person.name || `${prospect.name} team`, role: person.role || 'general address' }, page: pagesRead.get(prospect.domain) ?? null }).catch((err) => say(`${prospect.name}: its research and email were not written (${err.message})`));
-        return;
-      }
-      say(`${prospect.name}: ${person.email} was not filed — ${put.reason.slice(0, 140)}`);
-      if (/country|not approved|no match|REQUIRED|investor|never written/i.test(put.reason)) break; // the company itself is held, not the person
-    }
-    run.counts.noAddress += 1;
-    // No address anywhere: where the company can still be reached by hand, said on the run's record.
-    // With a RootData key attached, its record of the project is read too: its team (when the plan returns one) and its X.
-    const rdKey = providers.length ? await rootdataKey() : null;
-    const rd = rdKey && !run.counts.spentStop ? await rootdataProject({ apiKey: rdKey, name: prospect.name, domain: prospect.domain, signal }).catch(() => null) : null;
-    if (rd?.ok && rd.project) { run.counts.rootdata = (run.counts.rootdata ?? 0) + 1; if (rd.project.team.length) say(`${prospect.name}: RootData names ${rd.project.team.slice(0, 4).map((m) => `${m.name} (${m.role})${m.x ? ` ${m.x}` : ''}`).join('; ')}`); }
-    const reach = reachWords({ ...(rd?.project?.reach ?? {}), ...(site?.socials ?? {}) });
-    if (reach) { run.counts.byHand = (run.counts.byHand ?? 0) + 1; say(`${prospect.name}: a fit with no address — reach it by hand: ${reach}`); }
-  };
 
   // Each page read, with its own words and its own description of itself: where a required sign may be proved from.
   // A PAGE'S OWN WORDS are what it shows a reader AND how it describes itself to one (its title and description). An
   // app drawn in the browser shows almost nothing unrendered, and its description is then all it says of itself:
   // found on the sales bench, where Moonwell ([…]), Aerodrome and Seamless were each
   // counted unreadable for want of eighty characters of body, with what they are standing in their own description.
-  const ownWords = (p) => { const shown = pageWords(p.html); const said = [extractTitle(p.html), describedAs(p.html)].filter((x) => x && !shown.includes(x)).join('\n'); return said ? `${shown}\n${said}`.trim() : shown; };
+  // WHAT IT SAYS OF ITSELF COMES FIRST (the sales bench, 2026-11-27: Aerodrome, whose own description reads […], was screened […] — its page runs to 16,000 characters,
+  // the screener reads the first 3,500, and the description stood at the end; Affirm's 200,000 lost it the same way).
+  const ownWords = (p) => { const shown = pageWords(p.html); const said = [extractTitle(p.html), describedAs(p.html)].filter((x) => x && !shown.slice(0, 1500).includes(x)).join('\n'); return said ? `${said}\n${shown}`.trim() : shown; };
   const proofPages = (pages, first) => pages.map((p, i) => ({ url: i === 0 ? first : (/^https:/.test(p.url) ? p.url : first), text: ownWords(p) }));
+  // WHY A SITE WAS NOT READ (site-signs.js readCause), counted by cause so every run says where it lost companies.
+  const notRead = (site, pages) => {
+    const cause = readCause(site, pages.length ? ownWords(pages[0]).length : 0, THIN_PAGE);
+    if (cause.read) return null;
+    run.counts.unread = { ...run.counts.unread, [cause.cause]: (run.counts.unread?.[cause.cause] ?? 0) + 1 };
+    return { ...cause, passing: passes(site) };
+  };
+  // 3–5 (lead-run-people.js): the person, the confirmed address, the lead. A fit handed no site has its own pages read there, free.
+  const readOwn = async (domain, name) => { const { site, pages } = await readSite(domain, name); if (pages[0] && !pagesRead.has(domain)) keep(domain, pages.map(ownWords).join('\n\n'), /^https:/.test(pages[0].url) ? pages[0].url : `https://${domain}/`); return site; };
+  const readDeeper = (domain, keep) => findPublishedAddress(domain, { fetchPage, keep, signal });
+  const lead = makeLeadStep({ wallet, run, segment, by, act, file, ask, say, going, connection, signal, providers, neverList, pagesRead, readOwn, readDeeper, writer, spentNow });
+  // AN ANSWER THAT CANNOT BE READ IS ASKED FOR ONCE MORE, with room to differ (live, 2026-11-27: […] for the same company three runs in a row: the same question with no chance in it
+  // gives the same unreadable answer every time).
+  const screened = async (messages, failed = () => null) => {
+    const first = await ask(by, messages, signal).catch(failed);
+    return readAnswer(first) ?? (first === null || signal.aborted ? null : readAnswer(await ask(by, messages, signal, { temperature: 0.4, seed: 2 }).catch(() => null)));
+  };
+  // The gathered record of a scored company: what the list it came from says of it (lead-run-shape.js recordWords).
+  const gatheredAs = (p) => candidates.find((c) => c.domain === p.domain && c.segmentId === p.segmentId) ?? candidates.find((c) => c.domain === p.domain) ?? null;
+  // WHAT A COMPANY IS, put on record from its own page for a funding lead that has none (lead-run-write.js asks before it writes).
+  const classify = async (prospect, seg) => {
+    const { site, pages } = await readSite(prospect.domain, prospect.name);
+    if (!site?.alive || !pages.length) return false;
+    const text = ownWords(pages[0]), all = pages.map(ownWords).join('\n\n'), url = /^https:/.test(pages[0].url) ? pages[0].url : `https://${prospect.domain}/`;
+    const answer = await screened(screenMessages({ segment: seg, company: prospect, text: `${text.slice(0, TEXT_MAX - 1500)}\n${all.slice(text.length, text.length + 1500)}`, funding: true, record: recordWords(gatheredAs(prospect)) }));
+    const made = answer ? filingOf({ segment: seg, company: prospect, answer, text, url, funding: true, all, pages: proofPages(pages, url) }) : { ok: false };
+    if (!made.ok || !made.company.entityEvidence) return false;
+    const put = await file(act('sales/entity'), { domain: prospect.domain, name: prospect.name, entityType: made.company.entityType, quote: made.company.entityEvidence.quote, source: made.company.entityEvidence.source }, connection, signal, pages);
+    if (put.ok) say(`${prospect.name}: what it is was read from its own page and put on record (${made.company.entityType})`);
+    return put.ok;
+  };
   const recent = []; // each company this run screened, in order: was it a fit
   // 1–2 for one company; a no-fit that reads as another audience of the house is moved there, for that audience's run.
   const screen = async (company, seg) => {
-    const pages = [];
-    const site = await readCompanySite(company.domain, { signal, fetchPage: async (target, o) => { const got = await fetchPage(target, o); if (got?.ok) pages.push(got); return got; } });
-    await noteSites(wallet, [{ domain: company.domain, site }], by);
-    // Dead, walled, or answering from another company's address (sold, parked, folded into someone else): left.
-    if (!site.alive || site.blocked || site.movedTo || !pages.length) { run.counts.dead += 1; return; }
+    const { site, pages } = await readSite(company.domain, company.name);
+    const unread = notRead(site, pages);
+    // A cause that will not pass by itself is kept on the reading, and the company leaves FILTER when the run ends.
+    await noteSites(wallet, [{ domain: company.domain, site: unread && !unread.passing ? { ...site, unread: unread.cause } : site }], by);
+    if (unread) { run.counts.dead += 1; const to = unread.cause === 'moved' && followsMove(site.movedTo) ? (await addCandidates(wallet, seg.id, [{ source: company.source ?? 'moved', domain: site.movedTo, name: company.name, site: `https://${site.movedTo}`, movedFrom: company.domain }], by).catch(() => [])).length : 0; if (unread.cause !== 'dead') say(`${company.domain}: not read — ${unread.words}${to ? ` — gathered at ${site.movedTo}, where it answers now, for the next run` : ''}`); return; }
     const url = /^https:/.test(pages[0].url) ? pages[0].url : `https://${company.domain}/`;
     // Every quote comes from the first page (so it stands when that page is read again); the screener reads them all.
     const text = ownWords(pages[0]);
     const all = pages.map(ownWords).join('\n\n');
-    if (text.length < THIN_PAGE) { run.counts.dead += 1; return; }
     keep(company.domain, all, url);
     const funding = fundingOf(seg);
-    const answer = readAnswer(await ask(by, screenMessages({ segment: seg, company, text: `${text.slice(0, TEXT_MAX - 1500)}\n${all.slice(text.length, text.length + 1500)}`, funding }), signal).catch((err) => { if (!signal.aborted) say(`${company.domain}: the screener did not answer (${err.message})`); return null; }));
+    const answer = await screened(screenMessages({ segment: seg, company, text: `${text.slice(0, TEXT_MAX - 1500)}\n${all.slice(text.length, text.length + 1500)}`, funding, record: recordWords(company) }), (err) => { if (!signal.aborted) say(`${company.domain}: the screener did not answer (${err.message})`); return null; });
     if (signal.aborted) { run.counts.looked -= 1; return; } // stopped mid-question: this company was not worked, and waits for the next run
     const made = answer ? filingOf({ segment: seg, company, answer, text, url, funding, all, pages: proofPages(pages, url) }) : { ok: false, why: 'the screener gave no answer that could be read' };
     if (!made.ok) { run.counts.unclear += 1; say(`${company.domain}: left for the seat — ${made.why}`); return; }
@@ -357,8 +313,12 @@ const work = async ({ wallet, run, segment, segments, connection, act, fetchPage
     }
     // A sign that it is in a place the house never writes to outranks whatever else its pages say of where it is.
     const never = neverSign({ country: made.company.country, domain: company.domain, emails: site.emails ?? [], text: all }, neverList.codes);
-    if (never) { made.company.country = never.code; say(`NEVER ${company.domain}: ${never.why} — screened and kept on record, nobody there is written to`); }
-    const put = await file(act('sales/prospect'), { segment: seg.id, companies: [whereScored(made.company, seg)] }, connection, signal);
+    if (never) {
+      made.company.country = never.code;
+      say(`NEVER ${company.domain}: ${never.why} — screened and kept on record, nobody there is written to`);
+      wakeClo(wallet, { ref: `never-hit:${company.domain}`, severity: 'medium', title: `Lead run blocked never-listed domain ${company.domain} (${never.name})`, actor: by, detail: { oversight: true, subject: 'sanctions-and-never-list', intentType: 'sales/run', summary: `${company.domain}: ${never.why}` } }).catch(() => {});
+    }
+    const put = await file(act('sales/prospect'), { segment: seg.id, companies: [whereScored(made.company, seg)] }, connection, signal, pages);
     if (!put.ok) { run.counts.unclear += 1; say(`${company.domain}: not filed — ${put.reason.slice(0, 160)}`); return; }
     run.counts.screened += 1;
     const prospect = (await readProspects(wallet)).find((p) => p.domain === made.company.domain && p.segmentId === seg.id && p.stage === 'found');
@@ -369,24 +329,36 @@ const work = async ({ wallet, run, segment, segments, connection, act, fetchPage
       run.thin = { fits: recent.slice(-THIN_AFTER).filter(Boolean).length, left: Math.max(0, Math.min(queue.length, limit) - run.counts.looked) };
       say(`THE POOL HAS RUN THIN: only ${run.thin.fits} of the last ${THIN_AFTER} companies screened were a fit — the rest are not read`);
     }
-    if (definingFit(prospect)) { run.counts.fit += 1; await listScreened(wallet, seg.id, [prospect.id], `lead-run:${by}`).catch(() => 0); await lead(prospect, site); return; }
+    if (definingFit(prospect)) {
+      run.counts.fit += 1;
+      const listed = await listScreened(wallet, seg.id, [prospect.id], `lead-run:${by}`).catch(() => 0);
+      if (!listed && !prospect.listApproved) { say(`${prospect.name}: REVIEW FIRST is off — approve its list in VALIDATE before leads are filed`); return; }
+      await lead(prospect, site);
+      return;
+    }
+    // A company on the house's legal never-list stays on record as dropped/unworked and is NEVER cross-routed.
+    if (never) return;
     // A fit by the audience's average that the page does not show to be what the audience IS: scored, never pursued by a run.
     // It was just read from its own page, so it does not wait to be validated: it is settled here, the way validation
     // settles it (found 2026-11-21 in the live records: every run left about 110 of these standing, and the next run
     // read each one a second time only to put it out).
     if (prospect?.match >= 2) {
       run.counts.weak += 1;
-      const own = others.find((o) => o.id === prospect.belongsTo) ?? belongsElsewhere(prospect, others);
+      const own = others.find((o) => o.id === prospect.belongsTo) ?? belongsElsewhere(prospect, others, { fundingOf });
       if (own) { await handProspect(wallet, prospect.id, { type: 'moved', segmentId: own.id, by: `lead-run:${by}` }); run.counts.moved += 1; say(`MOVED ${prospect.name}: it belongs to "${own.name}"`); return; }
       await settleProspect(wallet, prospect.id, { type: 'dropped', reason: `screened from its own page: ${prospect.fit?.[0]?.reasoning ?? 'it does not show what this audience is'}`.slice(0, 300), by: `lead-run:${by}` });
       return;
     }
     run.counts.nofit += 1;
-    // Where it belongs instead: where the audience's required sign sends it, or the audience its own disqualifier names.
-    const home = others.find((o) => o.id === prospect?.belongsTo) ?? belongsElsewhere(prospect, others);
+    // Where it belongs instead: where the audience's required sign sends it (respecting investor boundary), or the audience its own disqualifier names.
+    const notInvestor = Boolean(prospect?.notInvestor);
+    const direct = others.find((o) => o.id === prospect?.belongsTo && (!notInvestor || !fundingOf(o)));
+    const home = direct ?? belongsElsewhere(prospect, others, { fundingOf });
     if (!home) return;
     run.counts.moved += 1;
     say(`${company.domain}: no fit here — it belongs to "${home.name}", moved there`);
+    // Settle the old no-fit prospect in this audience first so the destination audience can screen and file it cleanly.
+    if (prospect) await settleProspect(wallet, prospect.id, { type: 'dropped', reason: `no fit here — moved to "${home.name}"`.slice(0, 300), by: `lead-run:${by}` });
     await moveCandidate(wallet, { domain: company.domain, segmentId: home.id, why: `no fit for "${seg.name}", which sends such a company here`, by });
   };
 
@@ -394,16 +366,19 @@ const work = async ({ wallet, run, segment, segments, connection, act, fetchPage
   const validate = async (prospect, seg, pursue) => {
     if (signal.aborted) return;
     run.counts.checked += 1;
-    const pages = [];
-    const site = await readCompanySite(prospect.domain, { signal, fetchPage: async (target, o) => { const got = await fetchPage(target, o); if (got?.ok) pages.push(got); return got; } });
-    const text = pages.length ? ownWords(pages[0]) : '';
-    // A page that cannot be read proves nothing either way: the company stays as it stood.
-    if (!site.alive || site.blocked || site.movedTo || text.length < THIN_PAGE) { run.counts.left += 1; say(`${prospect.name}: its site could not be read — left as it stood`); return; }
+    const { site, pages } = await readSite(prospect.domain, prospect.name);
+    const unread = notRead(site, pages);
+    // A page that cannot be read proves nothing of what the company is, but WHY it cannot be is settled: a cause that
+    // will not pass by itself takes it OUT, with the cause (Design note, 2026-11-25: seven […] in three seconds,
+    // and every run read them again); only a site that did not answer this time stays as it stood, for the next run.
+    if (unread?.passing) { run.counts.left += 1; say(`${prospect.name}: ${unread.words} — left as it stood, for the next run`); return; }
+    if (unread) { await settleProspect(wallet, prospect.id, { type: 'dropped', reason: `its site could not be read: ${unread.words}`.slice(0, 300), by: `lead-run:${by}` }); run.counts.out += 1; say(`OUT ${prospect.name}: ${unread.words}`); return; }
+    const text = ownWords(pages[0]);
     const url = /^https:/.test(pages[0].url) ? pages[0].url : `https://${prospect.domain}/`;
     const all = pages.map(ownWords).join('\n\n');
     keep(prospect.domain, all, url);
     const funding = fundingOf(seg);
-    const answer = readAnswer(await ask(by, screenMessages({ segment: seg, company: prospect, text: `${text.slice(0, TEXT_MAX - 1500)}\n${all.slice(text.length, text.length + 1500)}`, funding }), signal).catch(() => null));
+    const answer = await screened(screenMessages({ segment: seg, company: prospect, text: `${text.slice(0, TEXT_MAX - 1500)}\n${all.slice(text.length, text.length + 1500)}`, funding, record: recordWords(gatheredAs(prospect)) }));
     if (signal.aborted) { run.counts.checked -= 1; return; }
     const made = answer ? filingOf({ segment: seg, company: prospect, answer, text, url, funding, all, pages: proofPages(pages, url) }) : { ok: false };
     if (made.ok) made.company = whereScored({ ...made.company, country: made.company.country ?? prospect.country ?? undefined }, seg);
@@ -412,7 +387,7 @@ const work = async ({ wallet, run, segment, segments, connection, act, fetchPage
     if (banned) { await settleProspect(wallet, prospect.id, { type: 'dropped', reason: `never written to: ${banned.why}`.slice(0, 300), by: `lead-run:${by}` }); run.counts.out += 1; say(`NEVER ${prospect.name}: ${banned.why} — out`); return; }
     // What it IS, on record (a funding audience writes only to investors): sales/entity takes a company that is not one out by itself.
     if (funding && !(await readResearch(wallet)).entities.get(prospect.domain)) {
-      const put = await file(act('sales/entity'), { domain: prospect.domain, name: prospect.name, entityType: made.company.entityType, quote: made.company.entityEvidence.quote, source: made.company.entityEvidence.source }, connection, signal);
+      const put = await file(act('sales/entity'), { domain: prospect.domain, name: prospect.name, entityType: made.company.entityType, quote: made.company.entityEvidence.quote, source: made.company.entityEvidence.source }, connection, signal, pages); // checked on the page this run read
       if (!put.ok) { run.counts.left += 1; say(`${prospect.name}: what it is could not be recorded (${put.reason.slice(0, 120)}) — left as it stood`); return; }
       if (!(await readProspects(wallet)).some((p) => p.id === prospect.id && p.stage === 'found')) { run.counts.out += 1; say(`OUT ${prospect.name}: its own page shows ${made.company.entityType}, not an investor`); return; }
     }
@@ -421,15 +396,19 @@ const work = async ({ wallet, run, segment, segments, connection, act, fetchPage
     if (fresh) await rescoreProspect(wallet, prospect.id, fresh, `lead-run:${by}`);
     const scored = { ...prospect, match: fresh?.match ?? 2, fit: fresh?.fit ?? made.company.scores.slice(0, (seg.positiveCriteria ?? []).length), misfit: fresh?.misfit ?? made.company.scores.slice((seg.positiveCriteria ?? []).length) };
     if (!definingFit(scored)) {
-      const home = belongsElsewhere(scored, others.filter((o) => o.id !== seg.id));
+      const home = belongsElsewhere(scored, others.filter((o) => o.id !== seg.id), { fundingOf });
       if (home) { await handProspect(wallet, prospect.id, { type: 'moved', segmentId: home.id, by: `lead-run:${by}` }); run.counts.moved += 1; say(`MOVED ${prospect.name}: it belongs to "${home.name}"`); return; }
       await settleProspect(wallet, prospect.id, { type: 'dropped', reason: `screened from its own page: ${scored.fit[0]?.reasoning ?? 'it does not show what this audience is'}`.slice(0, 300), by: `lead-run:${by}` });
       run.counts.out += 1; say(`OUT ${prospect.name}: ${String(scored.fit[0]?.reasoning ?? '').slice(0, 110)}`); return;
     }
-    if (!prospect.country && made.company.country) await noteProspectCountry(wallet, prospect.id, made.company.country, by);
-    await listScreened(wallet, seg.id, [prospect.id], `lead-run:${by}`).catch(() => 0);
+    // Where it is, when the screening did not say: asked ONCE, from the page in hand, only of a company about to be pursued.
+    const country = prospect.country ?? made.company.country ?? (pursue ? readWhere(await ask(by, whereMessages({ company: prospect, text: `${all.slice(text.length)}\n${text}` }), signal).catch(() => null)) : null);
+    if (!prospect.country && country) await noteProspectCountry(wallet, prospect.id, country, by);
+    const listed = await listScreened(wallet, seg.id, [prospect.id], `lead-run:${by}`).catch(() => 0);
     run.counts.held += 1; say(`HOLDS ${prospect.name} — "${seg.name}"`);
-    if (pursue) await lead({ ...prospect, country: prospect.country ?? made.company.country ?? null }, site, true);
+    if (!listed && !prospect.listApproved) { say(`${prospect.name}: REVIEW FIRST is off — approve its list in VALIDATE before leads are filed`); return; }
+    const latest = (await readProspects(wallet)).find((p) => p.id === prospect.id) ?? prospect;
+    if (pursue) await lead({ ...latest, country }, site);
   };
   // 0a PROVE: a company filed before its audience REQUIRED something has no proof of it — and may be the wrong
   // company for it altogether (found 2026-11-21: 37 of 255 leads of the crypto-funds audience were funds whose pages
@@ -438,57 +417,57 @@ const work = async ({ wallet, run, segment, segments, connection, act, fetchPage
   // moves it to the audience it belongs to and withdraws what was written for this one (sales/prove).
   const prove = async (prospect, seg) => {
     if (signal.aborted) return;
-    const pages = [];
-    const site = await readCompanySite(prospect.domain, { signal, fetchPage: async (target, o) => { const got = await fetchPage(target, o); if (got?.ok) pages.push(got); return got; } });
-    const text = pages.length ? ownWords(pages[0]) : '';
-    if (!site.alive || site.blocked || site.movedTo || text.length < THIN_PAGE) { run.counts.left += 1; return; } // unreadable proves nothing: it stays unproved, and no first email is written to it until it is
+    const { site, pages } = await readSite(prospect.domain, prospect.name);
+    const unread = notRead(site, pages);
+    if (unread) { run.counts.left += 1; say(`${prospect.name}: not proved — ${unread.words}`); return; } // unreadable proves nothing: it stays unproved, and no first email is written to it until it is
+    const text = ownWords(pages[0]);
     const url = /^https:/.test(pages[0].url) ? pages[0].url : `https://${prospect.domain}/`;
     const proofs = seg.required.map((r) => { const quote = sentenceWith(text, r.evidence, prospect.name); return quote ? { sign: r.sign, met: true, quote, source: url } : { sign: r.sign, met: false, reasoning: `nothing on ${url} says it: none of its sentences holds ${r.evidence.map((w) => `"${w}"`).join(' or ')}` }; });
-    const put = await file(act('sales/prove'), { segment: seg.id, companies: [{ id: prospect.id, proofs }] }, connection, signal);
+    const put = await file(act('sales/prove'), { segment: seg.id, companies: [{ id: prospect.id, proofs }] }, connection, signal, pages);
     if (!put.ok) { run.counts.left += 1; say(`${prospect.name}: could not be proved against what "${seg.name}" requires — ${put.reason.slice(0, 140)}`); return; }
     run.counts.proved = (run.counts.proved ?? 0) + 1;
     if (/DOES NOT/.test(put.detail)) { run.counts.unmet = (run.counts.unmet ?? 0) + 1; say(`NOT THIS AUDIENCE ${prospect.name}: ${put.detail.replace(/^\[[^\]]+\]\s*[^:]+:\s*/, '').slice(0, 200)}`); }
   };
   const coldLeads = new Set((await (await leadLedgerFor(wallet)).load().catch(() => [])).filter((l) => l.status === 'cold').map((l) => l.id));
-  const toProve = act('sales/prove') ? [segment, ...others].filter((seg) => seg.required?.length).flatMap((seg) => pool
+  const toProve = act('sales/prove') && take.validate && !run.only ? [segment, ...others].filter((seg) => seg.required?.length).flatMap((seg) => pool
     .filter((p) => p.segmentId === seg.id && !p.placed && (p.stage === 'found' || (p.stage === 'promoted' && coldLeads.has(p.leadId))) && requiredState(seg, p).state === 'unproved')
     .map((p) => ({ p, seg }))) : [];
   if (toProve.length) say(`${toProve.length} compan${toProve.length === 1 ? 'y was' : 'ies were'} filed before their audience required something: each is proved from its own page first`);
   // What sits waiting: scored a fit and never confirmed by a screening — for this audience (and then pursued), and for every other approved one.
   const entities = (await readResearch(wallet)).entities;
   const everyone = [segment, ...others];
-  const waitingFor = (seg) => pool.filter((p) => p.segmentId === seg.id && p.stage === 'found' && p.match >= 2 && (!p.listApproved || (fundingOf(seg) && !entities.get(p.domain))));
-  const toValidate = everyone.flatMap((seg) => waitingFor(seg).map((p) => ({ p, seg })));
+  // RULED OUT BEFORE ITS RECORD WAS READ (recordWords): a no-fit the house gathered from a list that proves a sign by
+  // itself is screened again, ONCE, with that record — it ends a fit, moved, or out, and never waits here again.
+  const again = (p) => p.match < 2 && !p.validated && recordWords(gatheredAs(p)).length > 0;
+  const waitingFor = (seg) => pool.filter((p) => p.segmentId === seg.id && p.stage === 'found' && (again(p) || (p.match >= 2 && (!p.listApproved || (fundingOf(seg) && !entities.get(p.domain))))));
+  const toValidate = take.validate && !run.only ? everyone.flatMap((seg) => waitingFor(seg).map((p) => ({ p, seg }))) : [];
   const validating = new Set(toValidate.map((x) => x.p.id));
-  say(`${toValidate.length} compan${toValidate.length === 1 ? 'y waits' : 'ies wait'} to be validated across ${everyone.length} audience(s)`);
-  // One company is worked by one run at a time: a run beside this one that already has it in hand keeps it.
-  if (!claimed.has(String(wallet).toLowerCase())) claimed.set(String(wallet).toLowerCase(), new Set());
-  const inHand = claimed.get(String(wallet).toLowerCase());
-  // …and never a second time by a run working beside it: each run takes the same list of fits waiting for validation,
-  // so what one has finished since this run began is not done again by this one.
-  if (!finished.has(String(wallet).toLowerCase())) finished.set(String(wallet).toLowerCase(), new Map());
-  const settled = finished.get(String(wallet).toLowerCase());
-  const began = Date.parse(run.startedAt);
-  const alone = (domain, job, audience = segment.id) => async () => {
-    const key = `${audience}:${domain}`;
-    if (inHand.has(domain) || (settled.get(key) ?? 0) >= began) { run.counts.beside = (run.counts.beside ?? 0) + 1; return; }
-    inHand.add(domain);
-    try { await job(); } finally { inHand.delete(domain); settled.set(key, Date.now()); if (settled.size > 20000) settled.clear(); }
-  };
+  if (take.validate) say(`${toValidate.length} compan${toValidate.length === 1 ? 'y waits' : 'ies wait'} to be validated across ${everyone.length} audience(s)${toValidate.some((x) => again(x.p)) ? ` — ${toValidate.filter((x) => again(x.p)).length} of them were ruled out before the record of the list they came from was read, and are screened again with it` : ''}`);
+  // One company is worked by one run at a time, and never a second time by a run beside it (lead-run-claims.js).
+  const alone = aloneIn(wallet, run, segment.id);
   // An audience with a run of its own is that run's to validate (it also files the lead); this one leaves it alone.
   const theirs = (audienceId) => ofHouse(wallet).some((r) => r.active && r !== run && r.segmentId === audienceId);
   // What was filed before and still waits for its research or its email (Design note, 2026-11-22: a lead typically waited 8.6 hours for it).
-  const toWrite = writer?.ok ? await writer.waiting() : [];
-  if (run.only) { toProve.length = 0; toValidate.length = 0; fits.length = 0; }
-  if (toWrite.length) say(`${toWrite.length} lead(s) filed earlier still wait for their research or first email: each is written now`);
-  const writeJobs = toWrite.map((w) => alone(w.prospect.domain, async () => { const p = (await readProspects(wallet)).find((x) => x.id === w.prospect.id); if (p?.segmentId === segment.id && p.stage === 'promoted') await writer.write({ ...w, prospect: p }); }, `write:${segment.id}`));
-  const jobs = [...toProve.map(({ p, seg }) => alone(p.domain, () => prove(p, seg), `prove:${seg.id}`)), ...toValidate.map(({ p, seg }) => alone(p.domain, () => (seg.id !== segment.id && theirs(seg.id) ? (run.counts.beside = (run.counts.beside ?? 0) + 1) : validate(p, seg, seg.id === segment.id)), seg.id)), ...writeJobs, ...fits.filter((p) => !validating.has(p.id)).map((p) => alone(p.domain, () => lead(p, null))), ...queue.slice(0, limit).map((c) => alone(c.domain, async () => { run.counts.looked += 1; await screen(c, segment); }))];
-  let next = 0;
-  const worker = async () => { while ((going() || (next < toProve.length + toValidate.length + toWrite.length && !signal.aborted)) && next < jobs.length) { const job = jobs[next]; next += 1; await job().catch((err) => say(`a company failed: ${err.message}`)); } };
-  await Promise.all(Array.from({ length: Math.max(1, width) }, worker));
-  // The dead ends leave FILTER so the next run does not read them again.
-  const dead = (await readCandidates(wallet)).filter((c) => c.segmentId === segment.id && c.siteRead && !c.siteRead.alive && !c.shortlist).map((c) => c.domain);
-  if (dead.length) await noteShortlist(wallet, { segmentId: segment.id, domains: dead, verdict: 'passed', why: 'its site is dead or cannot be reached', by });
+  if (!run.only && !run.screenOnly) await rescueAddresses({ wallet, run, segments: writing, readOwn, readDeeper, say, by, going: () => !signal.aborted }); // lead-run-rescue.js
+  const toWrite = run.only ? [] : (await Promise.all(writers.filter(({ w }) => w.ok).map(async ({ seg, w }) => (await w.waiting()).map((x) => ({ ...x, seg, w }))))).flat();
+  if (toWrite.length) say(`${toWrite.length} lead(s) filed earlier still wait for their research or first email${writers.length > 1 ? ` across ${writers.length} audiences` : ''}: each is written now`);
+  const writeJobs = toWrite.map((x) => alone(x.prospect.domain, async () => { const p = (await readProspects(wallet)).find((y) => y.id === x.prospect.id); if (p?.segmentId === x.seg.id && p.stage === 'promoted') await x.w.write({ ...x, prospect: p }); }, `write:${x.seg.id}`));
+  // Run prove -> validate -> write/leads/screen as distinct parallel phases so a company never races itself across phases.
+  const runPhase = async (list, alwaysRun = false) => {
+    let idx = 0;
+    const w = async () => { while ((alwaysRun ? !signal.aborted : going()) && idx < list.length) { const job = list[idx]; idx += 1; await job().catch((err) => say(`a company failed: ${err.message}`)); } };
+    await Promise.all(Array.from({ length: Math.max(1, width) }, w));
+  };
+  await runPhase(toProve.map(({ p, seg }) => alone(p.domain, () => prove(p, seg), `prove:${seg.id}`)), true);
+  await runPhase(toValidate.map(({ p, seg }) => alone(p.domain, () => (seg.id !== segment.id && theirs(seg.id) ? (run.counts.beside = (run.counts.beside ?? 0) + 1) : validate(p, seg, seg.id === segment.id)), seg.id)), true);
+  await runPhase(writeJobs, true);
+  await runPhase([...fits.filter((p) => !validating.has(p.id)).map((p) => alone(p.domain, () => lead(p, null))), ...queue.slice(0, limit).map((c) => alone(c.domain, async () => { run.counts.looked += 1; await screen(c, segment); }))], false);
+  // The dead ends leave FILTER so the next run does not read them again, each with the cause its reading came to.
+  const ends = (await readCandidates(wallet)).filter((c) => c.segmentId === segment.id && c.siteRead && (!c.siteRead.alive || c.siteRead.unread) && c.shortlist !== 'passed'); // a kept one too: 90 were read again every run
+  for (const [cause, why] of Object.entries(LEFT_FILTER)) {
+    const domains = ends.filter((c) => (c.siteRead.alive ? c.siteRead.unread : 'dead') === cause).map((c) => c.domain);
+    if (domains.length) await noteShortlist(wallet, { segmentId: segment.id, domains, verdict: 'passed', why, by });
+  }
   await spentNow().catch(() => 0);
   say(`${runWords(run.counts)} · ${run.spent} credit(s) spent`);
 };

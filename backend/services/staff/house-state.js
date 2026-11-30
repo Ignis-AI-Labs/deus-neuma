@@ -31,6 +31,11 @@ import { listEntries, OPEN_BOARD_STATUSES, BOARD_STALE_MS } from './board-store.
 import { wakeRows } from './wake-activity.js';
 import { readWakeQueue } from '../house-clock/wake-queue.js';
 import { seatName } from '../house-clock/wake-plan.js';
+import { liveRunsFor } from '../team-run-live.js';
+import { activeWork } from '../active-work.js';
+import { threatLedgerFor, threatCounts } from '../security/threat-ledger.js';
+import { matterLedgerFor, matterCounts } from '../legal/matter-ledger.js';
+import { buildExternalRoster } from './cos-orchestration-acts.js';
 import neumaWorkspace from '../../../core/workspace/neuma-workspace.js';
 
 const LIVE_TASK_STATUSES = new Set(['open', 'active']);
@@ -222,9 +227,9 @@ export const houseActivity = async (wallet, officerLane) => {
  * @returns {Promise<{roster: Array, dispatches: Array, plan: Object|null,
  *   runs: Array, queue: Object, leads: Object, ownInbox: {count: number}}>}
  */
-export const computeHouseState = async ({ wallet = null, laneId = null } = {}) => {
-  const seat = await houseSeatFor(wallet, laneId).catch(() => null);
-  const ground = await loadHouseWorkspace(wallet).catch(() => ({ root: null }));
+export const computeHouseState = async ({ wallet = null, laneId = null, preloaded = null } = {}) => {
+  const seat = preloaded?.seat !== undefined ? preloaded.seat : await houseSeatFor(wallet, laneId).catch(() => null);
+  const ground = preloaded?.ground !== undefined ? preloaded.ground : await loadHouseWorkspace(wallet).catch(() => ({ root: null }));
   const drawer = await listDispatches(laneId).catch(() => []);
   const open = drawer.filter((d) => OPEN_DISPATCH_STATUSES.includes(d.status));
   // Read over the WHOLE drawer: a newest-first slice let ten newer charges hide
@@ -259,15 +264,26 @@ export const computeHouseState = async ({ wallet = null, laneId = null } = {}) =
     boardWork: (board.byOwner[r.neumaId] || []).slice(0, 3).map((e) => ({ id: e.id, title: e.title, status: e.status, stale: e.stale })),
   }));
 
-  const [plan, runs, queue, leads, ownInbox, campaigns, failures] = await Promise.all([
-    laneId ? neumaWorkspace.readPlanRecord(laneId).catch(() => null) : Promise.resolve(null),
-    wallet ? listRuns(wallet).catch(() => []) : Promise.resolve([]),
+  const [plan, runs, queue, leads, ownInbox, campaigns, failures, wakeQueue, threats, matters, external] = await Promise.all([
+    preloaded?.plan !== undefined ? Promise.resolve(preloaded.plan) : (laneId ? neumaWorkspace.readPlanRecord(laneId).catch(() => null) : Promise.resolve(null)),
+    preloaded?.runs !== undefined ? Promise.resolve(preloaded.runs) : (wallet ? listRuns(wallet).catch(() => []) : Promise.resolve([])),
     queuePosture(wallet).catch(() => ({ error: 'queue store unreadable' })),
     leadCounts(wallet),
     ground.root ? peekUnread(ground.root, laneId).catch(() => ({ count: 0 })) : Promise.resolve({ count: 0 }),
     campaignFold(wallet),
     failureFold(wallet),
+    wallet ? readWakeQueue(wallet).catch(() => null) : Promise.resolve(null),
+    wallet ? threatLedgerFor(wallet).then((l) => l.load()).then(threatCounts).catch(() => null) : Promise.resolve(null),
+    wallet ? matterLedgerFor(wallet).then((l) => l.load()).then(matterCounts).catch(() => null) : Promise.resolve(null),
+    wallet ? buildExternalRoster(wallet).catch(() => null) : Promise.resolve(null),
   ]);
+  const liveRuns = wallet ? liveRunsFor(wallet) : [];
+  const runningWork = wallet ? activeWork(wallet) : [];
+  const wakes = {
+    working: Object.keys(wakeQueue?.running ?? {}).length,
+    waiting: Array.isArray(wakeQueue?.items) ? wakeQueue.items.length : 0,
+    held: Array.isArray(wakeQueue?.held) ? wakeQueue.held.length : 0,
+  };
 
   return {
     houseName: seat?.houseName ?? null,
@@ -276,6 +292,12 @@ export const computeHouseState = async ({ wallet = null, laneId = null } = {}) =
     dispatches: { open: open.length, pastDue: pastDue.length, total: drawer.length, charges },
     plan: plan ? { goal: plan.goal, approvedAt: plan.approvedAt ?? null, steps: plan.steps?.length ?? 0 } : null,
     runs: runs.slice(0, 5),
+    liveRuns: liveRuns.map((r) => ({ id: r.id, name: r.name || r.id, lead: r.lead, steps: (r.steps || []).length })),
+    activeWork: runningWork.map((w) => ({ kind: w.kind, title: w.title })),
+    wakes,
+    security: threats ? { total: threats.total, open: (threats.byStatus?.new ?? 0) + (threats.byStatus?.confirmed ?? 0), critical: threats.bySeverity?.critical ?? 0 } : null,
+    legal: matters ? { total: matters.total, open: (matters.byStatus?.new ?? 0) + (matters.byStatus?.confirmed ?? 0) + (matters.byStatus?.needs_operator ?? 0) } : null,
+    external: external ? { witnesses: external.witnesses.length, harness: external.harness.length, cliReady: external.cliAgents.filter((a) => a.available).length, terminals: external.terminals.filter((t) => !t.exited).length } : null,
     queue,
     leads,
     campaigns,
@@ -370,6 +392,11 @@ export const formatHouseStateForBeing = (state, now = Date.now()) => {
     : `queue: ${q.pendingApproval ?? 0} pending approval · ${q.awaitingSend ?? 0} awaiting send · ${q.failed ?? 0} failed`
       + `${q.nextScheduled ? ` · next scheduled ${q.nextScheduled}` : ''}`);
   lines.push(`leads: ${state.leads.total} total (${Object.entries(state.leads.byStatus).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'})`);
+  lines.push('', '### Live operations, oversight & external bridge');
+  lines.push(`live team runs: ${state.liveRuns?.length ?? 0} · active background jobs: ${state.activeWork?.length ?? 0} · wakes: ${state.wakes?.working ?? 0} working, ${state.wakes?.waiting ?? 0} waiting, ${state.wakes?.held ?? 0} held`);
+  if (state.security) lines.push(`security (CSO): ${state.security.open} open threat(s) (${state.security.critical} critical, ${state.security.total} total)`);
+  if (state.legal) lines.push(`legal (CLO): ${state.legal.open} open matter(s) (${state.legal.total} total)`);
+  if (state.external) lines.push(`external bridge: ${state.external.witnesses} witness(es) · ${state.external.harness} harness worker(s) · ${state.external.cliReady} CLI agent(s) ready · ${state.external.terminals} live terminal(s) (staff/external_roster for details)`);
   lines.push(state.ownInbox.count
     ? `your office inbox: ${state.ownInbox.count} unread — collect with post_check.`
     : 'your office inbox: clear.');

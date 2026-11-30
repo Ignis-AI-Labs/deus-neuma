@@ -19,6 +19,7 @@ const openDevBrowser = (rawUrl) => {
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
+        webviewTag: false,
         partition: 'persist:neuma-dev-browser',
       },
     });
@@ -29,6 +30,9 @@ const openDevBrowser = (rawUrl) => {
       return { action: 'deny' };
     });
     browserWindow.webContents.on('will-navigate', (event, url) => {
+      if (!externalUrlFor(url)) event.preventDefault();
+    });
+    browserWindow.webContents.on('will-redirect', (event, url) => {
       if (!externalUrlFor(url)) event.preventDefault();
     });
   }

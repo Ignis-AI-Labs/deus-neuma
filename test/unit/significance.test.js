@@ -146,3 +146,25 @@ describe('assessExchange — acts are facts, not sentiments', () => {
     expect(Object.values(EXCHANGE_KIND).sort()).toEqual(['act', 'decision', 'reflection']);
   });
 });
+
+describe('a stated particular, a changed fact and a fact of the operator\'s own world are kept (2026-11-25)', () => {
+  const kept = (said) => assessExchange(said, 'ok').crystallize;
+  test('each carries alone, with no tool run and no "remember"', () => {
+    for (const said of [
+      'the meeting is on 3rd of December', 'send it by March 14', 'it is due 2027-03-28', 'the fee is $275', 'budget is 1,200 euros',
+      'call her on 503-555-0142', 'write to otto@outbox.io', 'their reference for us is MP-40719',
+      'the contact is Dana now', 'they moved the due date', 'we no longer use the white stock', 'the new deadline slipped a week',
+      'my dog is Rex', 'our wifi password is tangerine7', 'our registered agent there is Marrow and Pike',
+    ]) expect(kept(said), said).toBe(true);
+  });
+  test('a question, a request, an opinion and small talk are still let go', () => {
+    for (const said of ['how are you today?', 'what do you think about this approach?', 'my question is whether this works', 'can you make the button bigger',
+      'thanks, that looks great', 'I think our plan is to wait', 'my point is that it reads badly', 'our goal is to ship'])
+      expect(kept(said), said).toBe(false);
+  });
+  test('the weights are named', () => {
+    expect(OPERATIONAL_WEIGHTS).toMatchObject({ particulars: OPERATIONAL_GATE, amendment: OPERATIONAL_GATE, ownFact: OPERATIONAL_GATE });
+    expect(assessOperational('the fee went up to 275 dollars', '')).toBe(1);
+  });
+});
+

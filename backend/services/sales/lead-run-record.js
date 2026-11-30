@@ -17,7 +17,7 @@ const runsFile = (wallet) => officeFile(wallet, 'revenue', 'lead-runs.jsonl');
 const linesFile = (wallet) => officeFile(wallet, 'revenue', 'lead-run-lines.jsonl');
 const quiet = (work) => serialize(work).catch(() => {}); // a record that will not write never stops a run
 
-export const noteRunStarted = (wallet, run, by) => quiet(() => appendJsonLine(runsFile(wallet), { type: 'started', id: run.id, segmentId: run.segmentId, segment: run.segment, want: run.want, credits: run.credits ?? null, screenOnly: run.screenOnly === true, by, at: run.startedAt }));
+export const noteRunStarted = (wallet, run, by) => quiet(() => appendJsonLine(runsFile(wallet), { type: 'started', id: run.id, segmentId: run.segmentId, segment: run.segment, want: run.want, credits: run.credits ?? null, screenOnly: run.screenOnly === true, from: run.from ?? null, by, at: run.startedAt }));
 export const noteRunLine = (wallet, runId, line, at) => quiet(() => appendJsonLine(linesFile(wallet), { run: runId, at, line }));
 export const noteRunEnded = (wallet, run, by) => quiet(() => appendJsonLine(runsFile(wallet), { type: 'run', id: run.id, segmentId: run.segmentId, segment: run.segment, want: run.want, credits: run.credits ?? null, counts: run.counts, spent: run.spent ?? 0, ended: run.ended, by, startedAt: run.startedAt, at: run.endedAt }));
 

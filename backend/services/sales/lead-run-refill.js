@@ -19,9 +19,10 @@ import { isWide } from './wide-search.js';
 export const REFILL_MARGIN = 12;      // companies waiting for each lead wanted, below which more are gathered
 export const REFILL_MIN_SCREENED = 10; // screened companies of a source before its record is trusted
 export const REFILL_MAX = 500;
-// Sources a refill may ask again, and how: a provider search is repeated by its own words; a list takes none.
+// Sources a refill may ask again, and how: a provider search is repeated by its own words; a list takes none (or its saved query).
 const BY_WORDS = new Set(['apollo-discover', 'tomba-discover']);
-const LISTS = new Set(['base-protocols', 'base-tokens', 'from-fits']);
+const LISTS = new Set(['base-protocols', 'base-tokens', 'from-fits', 'defi-protocols', 'defi-chains', 'yc-companies', 'web-search', 'npi-registry', 'sec-edgar', 'github-orgs']);
+const LOCAL = new Set(['company-index']);
 
 /**
  * pure — what to gather before a run, or why nothing is gathered.
@@ -39,7 +40,7 @@ export const refillGatherWithinCredits = (gather, remainingCredits = null) => {
 export const refillPlan = ({ segmentId, want, waiting, yields, searches }) => {
   const floor = want * REFILL_MARGIN;
   if (waiting >= floor) return { gather: null, why: `${waiting} companies wait to be screened, enough for ${want} lead(s)` };
-  const mine = (searches ?? []).filter((s) => s.segmentId === segmentId && (BY_WORDS.has(s.source) || LISTS.has(s.source)) && !isWide(s.matched) && Number(s.gathered) > 0)
+  const mine = (searches ?? []).filter((s) => s.segmentId === segmentId && (BY_WORDS.has(s.source) || LISTS.has(s.source) || (LOCAL.has(s.source) && s.query)) && !isWide(s.matched) && Number(s.gathered) > 0)
     .sort((a, b) => String(b.at).localeCompare(String(a.at)));
   if (!mine.length) return { gather: null, why: 'no search of this audience has brought companies yet (or each was too wide): nothing is repeated by itself — gather once, with words that say what the company is' };
   const record = (source) => { const y = yields.get(source); return y && y.scored >= REFILL_MIN_SCREENED ? y.rate : null; };
@@ -51,7 +52,8 @@ export const refillPlan = ({ segmentId, want, waiting, yields, searches }) => {
   const count = Math.min(REFILL_MAX, Math.max(100, floor - waiting));
   const y = yields.get(source);
   const said = y?.scored ? `${y.fit} of the ${y.scored} screened from it were a fit` : 'none of its companies are screened yet';
-  if (LISTS.has(source)) return { gather: { source, count }, why: `only ${waiting} companies wait; ${source} is gathered again (${said})` };
+  if (LISTS.has(source)) return { gather: { source, ...(last.query ? last.query : {}), count }, why: `only ${waiting} companies wait; ${source} is gathered again (${said})` };
+  if (LOCAL.has(source)) return { gather: { source, ...last.query, count }, why: `only ${waiting} companies wait; ${source} is queried again (${said})` };
   const keywords = String(last.asked ?? '').split(',').map((k) => k.trim()).filter(Boolean).slice(0, 12);
   if (!keywords.length) return { gather: null, why: `the last ${source} search kept no words to repeat` };
   return { gather: { source, keywords, count }, why: `only ${waiting} companies wait; the ${source} search "${keywords.join(', ')}" is continued (${said})` };

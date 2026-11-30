@@ -152,6 +152,7 @@ export const spawnServingProcessOwner = async ({
   stdio,
   gpuAuthority,
   operation,
+  gateKey = null,
 }) => {
   const controls = assertRefinementProcessOperation(operation);
   const launchConfig = validatedServingLaunchConfig(config);
@@ -202,6 +203,7 @@ export const spawnServingProcessOwner = async ({
       disableCudaFusion: launchConfig.disableCudaFusion,
       gpuBinding,
       rsReplay: plan.rsReplay,
+      gateKey,
     });
     const adapters = adapterProjection(artifacts.adapters);
     const adapterSetSha256 = refinementSha256(adapters);

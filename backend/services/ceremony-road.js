@@ -34,12 +34,15 @@
  */
 import fs from 'fs/promises';
 import path from 'path';
+import { randomBytes } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { mcpService } from './mcp.js';
 import { connectFilesystemServer } from './mcp-filesystem.js';
 import { resolveCeremonyScratchDir } from '../../core/birth/ceremony-write.js';
 import { createLogger } from './logger.js';
 
 const log = createLogger('CeremonyRoad');
+const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 /** Dot-prefixed and marked — never a being, never listed as one. */
 export const PROBE_LANE = '.preflight-lane';
@@ -94,7 +97,7 @@ const writeWithHeal = async (target) => {
  * @param {{ projectRoot?: string, workspacesRoot: string }} opts
  * @returns {Promise<{ok: boolean, detail: string, remedy: string}>}
  */
-export const probeCeremonyRoad = async ({ projectRoot = process.cwd(), workspacesRoot }) => {
+export const probeCeremonyRoad = async ({ projectRoot = PROJECT_ROOT, workspacesRoot }) => {
   // The never-throws contract starts at the first line, not at the try —
   // path.join on a missing root would reject instead of returning a verdict.
   if (typeof workspacesRoot !== 'string' || !workspacesRoot) {
@@ -104,14 +107,11 @@ export const probeCeremonyRoad = async ({ projectRoot = process.cwd(), workspace
       remedy: 'Choose the neuma home in the launch panel, then re-run the flight check',
     };
   }
+  const nonce = randomBytes(6).toString('hex');
   const scratchDir = resolveCeremonyScratchDir(projectRoot);
-  const laneDir = path.join(workspacesRoot, PROBE_LANE);
+  const laneDir = path.join(workspacesRoot, `${PROBE_LANE}-${nonce}`);
   const dnaDir = path.join(laneDir, 'dna');
-  // The probe's OWN basename, deliberately — same dir, same wall, same tool
-  // as the real chosen_name.txt, but a re-run flight check during a HELD
-  // ceremony must never touch a real artifact (the scratch also holds live
-  // birth-session files).
-  const nameProbe = path.join(scratchDir, '.preflight-probe.txt');
+  const nameProbe = path.join(scratchDir, `.preflight-probe-${nonce}.txt`);
   const genesisProbe = path.join(dnaDir, 'genesis.md');
 
   // SET UP the road — these dirs existing is a ceremony precondition, and

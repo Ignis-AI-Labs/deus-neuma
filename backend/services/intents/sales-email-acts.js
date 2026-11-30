@@ -9,7 +9,7 @@
  * The Mercator's, like every lead-engine act; the same for the main seat and every clone.
  */
 import { officeContext } from './revenue-acts.js';
-import { readCampaigns, readSegments, readProspects, readCandidates, fileEmailPlan, settleProspect } from '../sales/sales-store.js';
+import { readCampaigns, readSegments, readProspects, readCandidates, fileEmailPlan, settleProspect, handProspect } from '../sales/sales-store.js';
 import { evidenceEgressRefusal } from '../sales/evidence-egress.js';
 import { makeEntity, verifyQuote, isInvestor, isFundingCampaign, entityWords, ENTITY_TYPES } from '../sales/company-entity.js';
 import { readOutbox, withdrawDrafts } from '../sales/email-outbox.js';
@@ -18,11 +18,13 @@ import { makeResearch, makeEmailPlan, researchFresh, OBJECTIVES, RESEARCH_FRESH_
 import { readResearch, noteResearch, noteFit, noteEntity } from '../sales/research-store.js';
 import { leadLedgerFor } from '../leads/lead-ledger.js';
 import { normalizeEmail } from '../sales/suppress-shape.js';
+import { neverSign } from '../sales/never-countries.js';
+import { readNeverList } from '../legal/never-list.js';
 
 const invalid = (reason) => ({ ok: false, status: 'invalid', reason });
 const denied = (reason) => ({ ok: false, status: 'denied', reason });
 const seated = async (connection) => (await officeContext(connection).catch(() => null)) || null;
-const CARD = ['name', 'role', 'company', 'what', 'now', 'when', 'where', 'need', 'sources'];
+const CARD = ['name', 'role', 'company', 'what', 'now', 'when', 'where', 'need', 'sources', 'formed'];
 
 // impure — the campaign a lead serves, by its audience.
 const campaignOfLead = async (wallet, lead) => {
@@ -34,8 +36,8 @@ const campaignOfLead = async (wallet, lead) => {
 const salesResearchIntent = Object.freeze({
   name: 'sales/research',
   policyTool: 'sales.research',
-  fieldsForPrompt: '{email, name, role, company, what, now, when?, where?, need, sources, fit: {verdict, why}}',
-  descriptionForPrompt: `THE LEAD ENGINE. GATE TWO AND THREE of a first email: what you learned about one person on the lead list, and whether they fit their campaign. email: their (confirmed) address. WHO — name (full), role. WHAT — company, and what it does (one sentence). WHEN/WHAT NOW — now: one specific, recent thing they are doing (a launch, a raise, a deal, a hire, a portfolio move), with when. WHERE — where they are, or the market they serve. WHY — need: what they likely need, read from all that. sources: the https pages you read it on, their own site first. fit: {verdict: "yes" | "no", why} — do they fit what their campaign is asking for (funding: does their thesis take us; customers: do they have the problem we solve; a partner: do they gain from it), in one sentence. The research is KEPT FOR GOOD, for every campaign after this one: a "no" here still keeps it. A card is fresh for ${RESEARCH_FRESH_DAYS} days — while it is, file only {email, fit} for a new campaign. No first email is written to anyone without a fresh card and a "yes".`,
+  fieldsForPrompt: '{email, name, role, company, what, now, when?, where?, formed?, need, sources, fit: {verdict, why}}',
+  descriptionForPrompt: `THE LEAD ENGINE. GATE TWO AND THREE of a first email: what you learned about one person on the lead list, and whether they fit their campaign. email: their (confirmed) address. WHO — name (as their own pages write it: a full name, or the handle a pseudonymous founder signs with), role. A FOUNDER WHO STAYS ANONYMOUS IS FINE when the product is real and of real use — judge the product, and then WHERE THE COMPANY IS FORMED matters more: formed — the legal entity and its jurisdiction as its terms, privacy or legal page states it (owed whenever the person goes by one name; a place on the never-list ends it). WHAT — company, and what it does (one sentence). WHEN/WHAT NOW — now: one specific, recent thing they are doing (a launch, a raise, a deal, a hire, a portfolio move), with when. WHERE — where they are, or the market they serve. WHY — need: what they likely need, read from all that. sources: the https pages you read it on, their own site first. fit: {verdict: "yes" | "no", why} — do they fit what their campaign is asking for (funding: does their thesis take us; customers: do they have the problem we solve; a partner: do they gain from it), in one sentence. The research is KEPT FOR GOOD, for every campaign after this one: a "no" here still keeps it. A card is fresh for ${RESEARCH_FRESH_DAYS} days — while it is, file only {email, fit} for a new campaign. No first email is written to anyone without a fresh card and a "yes".`,
   availableFor: async ({ connection }) => ((await seated(connection)) ? {} : null),
   validate: async (payload, { connection }) => {
     const context = await seated(connection);
@@ -54,6 +56,9 @@ const salesResearchIntent = Object.freeze({
       } catch (err) {
         return invalid(`${!known ? 'no research on them yet' : researchFresh(known) ? 'the research' : `the research on them is older than ${RESEARCH_FRESH_DAYS} days`} — ${err.message}`);
       }
+      // WHERE IT IS FORMED, put to the never-list at once (never-countries.js): what the seat read of its structure.
+      const never = neverSign({ text: `${card.formed ?? ''}\n${card.where ?? ''}`, emails: [email] }, (await readNeverList(context.wallet).catch(() => ({ codes: [] }))).codes);
+      if (never) return denied(`never written to — ${card.company}: ${never.why}. Nobody there is written to; set the company aside (sales/drop) and move on`);
     }
     const verdict = String(payload?.fit?.verdict ?? '').toLowerCase();
     const why = String(payload?.fit?.why ?? '').replace(/\s+/g, ' ').trim();
@@ -125,8 +130,9 @@ const salesEntityIntent = Object.freeze({
     return { ok: true, value: { context, entity } };
   },
   summarize: (payload) => `${String(payload?.domain ?? '?').slice(0, 60)} is ${String(payload?.entityType ?? '?').slice(0, 30)}`,
-  execute: async ({ context, entity }, { signal } = {}) => {
-    const checked = await verifyQuote(entity, { signal });
+  // pagesRead: the pages a lead run already holds for this company (company-entity.js verifyQuote); a seat's own filing has none.
+  execute: async ({ context, entity }, { signal, pagesRead = null } = {}) => {
+    const checked = await verifyQuote(entity, { signal, pagesRead });
     if (!checked.ok) return { ok: false, reason: checked.why };
     entity = { ...entity, verified: checked.verified, why: checked.why };
     await noteEntity(context.wallet, entity, context.laneId);
@@ -134,9 +140,15 @@ const salesEntityIntent = Object.freeze({
     // Not an investor: out of every funding audience, and its funding email taken back.
     const [campaigns, segments, prospects] = await Promise.all([readCampaigns(context.wallet), readSegments(context.wallet), readProspects(context.wallet)]);
     const funding = new Set(segments.filter((sg) => isFundingCampaign(campaigns.find((c) => c.id === sg.campaign))).map((sg) => sg.id));
+    const dropReason = `not an investor (${entity.entityType}) — no fit for a funding campaign`;
     const out = prospects.filter((p) => p.domain === entity.domain && funding.has(p.segmentId) && p.stage !== 'dropped');
-    for (const p of out) await settleProspect(context.wallet, p.id, { type: 'dropped', reason: `not an investor (${entity.entityType}) — no fit for a funding campaign`, by: context.laneId });
-    const leads = await (await leadLedgerFor(context.wallet)).load();
+    const ledger = await leadLedgerFor(context.wallet);
+    for (const p of out) {
+      if (p.stage === 'found') await settleProspect(context.wallet, p.id, { type: 'dropped', reason: dropReason, by: context.laneId });
+      else await handProspect(context.wallet, p.id, { type: 'dropped', reason: dropReason, by: context.laneId });
+      if (p.leadId) await ledger.touch(p.leadId, { status: 'lost', note: dropReason, by: context.laneId }).catch(() => null);
+    }
+    const leads = await ledger.load();
     const origins = leadOrigins({ campaigns, segments, prospects, leads });
     const fundingLeadAt = (address) => leads.some((l) => normalizeEmail(l.contact) === address && address.endsWith(`@${entity.domain}`) && isFundingCampaign(campaigns.find((c) => c.id === origins.get(l.id)?.campaignId)));
     const waiting = (await readOutbox(context.wallet)).drafts.filter((d) => d.state === 'waiting' && d.to.some(fundingLeadAt)).map((d) => d.id);

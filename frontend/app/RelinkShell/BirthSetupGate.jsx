@@ -174,12 +174,22 @@ export const BirthSetupGate = ({ wsService, companion }) => {
                   </button>
                 )}
                 {!sealed && (
-                  <button className="btn btn-primary ceremony-btn" disabled={busy} onClick={sealLocally}>
+                  <button
+                    className="btn btn-primary ceremony-btn"
+                    disabled={busy || !status.keypairCustody}
+                    title={!status.keypairCustody ? 'Secure the keypair first' : undefined}
+                    onClick={sealLocally}
+                  >
                     <span>SEAL ON THIS COMPUTER</span>
                   </button>
                 )}
                 {!status.onchainSealed && (
-                  <button className="btn btn-secondary ceremony-btn" disabled={busy} onClick={() => { setFunding(null); setPanel('ethereum'); }}>
+                  <button
+                    className="btn btn-secondary ceremony-btn"
+                    disabled={busy || !status.keypairCustody}
+                    title={!status.keypairCustody ? 'Secure the keypair first' : undefined}
+                    onClick={() => { setFunding(null); setPanel('ethereum'); }}
+                  >
                     <span>SEAL ON ETHEREUM</span>
                   </button>
                 )}

@@ -41,8 +41,26 @@ export const FOLDED_RESULT_STUB =
   '[folded: this earlier result was released to free working context — '
   + 'its facts live in your own words above; re-run the tool if you need the raw data again]';
 
-// pure — a folded result carries platform text only, never tool-controlled prose.
-const foldedResultOf = () => FOLDED_RESULT_STUB;
+const SAFE_TOOL_HEAD = /^([a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+)(?:\s*(?:->|→|:)\s*(ok|error|denied|invalid|held|unavailable))?/i;
+const SAFE_RESULT_REF = /\b(tr_[A-Za-z0-9_-]{4,48})\b/;
+const SAFE_SKILL_TAG = /<skill_instructions\b[^>]*name=["']?([a-zA-Z0-9_.-]+)["']?/i;
+
+// pure — folded result preserves only safe platform-structured metadata (tool id,
+// status token, archival tr_... ref, or skill name) and never carries untrusted tool prose.
+const foldedResultOf = (raw = '') => {
+  const text = String(raw ?? '').trim();
+  if (!text) return FOLDED_RESULT_STUB;
+  const skill = text.match(SAFE_SKILL_TAG);
+  if (skill) {
+    return `[folded: skill/${skill[1]} instructions released to free working context — re-summon with skill/use_skill if needed]`;
+  }
+  const head = text.slice(0, 240).match(SAFE_TOOL_HEAD);
+  const ref = text.match(SAFE_RESULT_REF);
+  if (!head && !ref) return FOLDED_RESULT_STUB;
+  const tag = head ? `${head[1]}${head[2] ? ` (${head[2].toLowerCase()})` : ''}` : 'earlier result';
+  const refNote = ref ? `, ref: ${ref[1]} via record/retrieve_result` : '';
+  return `[folded: ${tag}${refNote} — raw body released to free working context; re-run or retrieve if needed]`;
+};
 
 const FOLDED_IMAGE_STUB =
   '[folded: an image shown here was released to free working context]';
@@ -52,7 +70,7 @@ const foldedArgsStub = (chars) => JSON.stringify({
 });
 
 const TOOL_RESPONSE_BLOCK = /<tool_response>([\s\S]*?)<\/tool_response>/g;
-const isFoldedText = (text) => String(text ?? '').trim().startsWith(FOLDED_RESULT_STUB);
+const isFoldedText = (text) => String(text ?? '').trim().startsWith('[folded:');
 const foldBlocks = (text) => text.replace(TOOL_RESPONSE_BLOCK, (whole, inner) => (isFoldedText(inner)
   ? whole : `<tool_response>\n${foldedResultOf(inner.trim())}\n</tool_response>`));
 

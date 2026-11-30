@@ -11,6 +11,7 @@
  */
 import { extractModuleRefs, extractReexports } from './imports.js';
 import { extractChannels, lineOf } from './channels.js';
+import { maskNonCode } from './mask.js';
 
 export { resolveImportCandidates } from './imports.js';
 
@@ -209,71 +210,8 @@ const isCommented = (text, idx) => {
   return stripped.includes('//');
 };
 
-/**
- * Blank the CONTENTS of comments, string/template literals, and regex literals so
- * a code token that only appears inside one — `"call fetch(x)"`, `// fs.readFile`,
- * `/fetch(x)/` — is never matched as a real call. Template `${…}` interpolations
- * are treated as CODE (not blanked), so a genuine call inside one IS still seen.
- *
- * A single LEFT-TO-RIGHT stateful scan is the only correct way: a regex mask trips
- * on an apostrophe inside a comment (`// don't`), opening a bogus string span that
- * swallows real code after it. The scan enters comment state first, so such
- * apostrophes are inert. Length- and newline-preserving (interior chars → spaces,
- * newlines kept; only string/regex delimiters are retained — comment delimiters
- * are blanked with their body, which is harmless since length holds), so a masked
- * index maps to the exact same line/column in the original — lineOf and host
- * extraction read the original text. Pure.
- */
-// A `/` begins a regex (not division) when the last significant code token is an
-// expression-start: an operator, an open bracket, or a keyword like return/typeof.
-const REGEX_PREV_CH = new Set(['(', ',', '=', ':', '[', '{', ';', '!', '&', '|', '?', '+', '-', '*', '%', '<', '>', '~', '^']);
-const REGEX_PREV_KW = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'do', 'else', 'yield', 'await', 'case']);
-export const maskNonCode = (text) => {
-  const out = text.split('');
-  const n = text.length;
-  const blank1 = (k) => { if (out[k] !== '\n') out[k] = ' '; };
-  const tmpl = []; // stack: brace-depth of each open template's interpolation (0 = in literal part)
-  let i = 0, prevCh = '', prevWord = '';
-  while (i < n) {
-    const c = text[i], c2 = text[i + 1];
-    // Inside a template's literal part: blank text, but honor `${` (→ code) and the closing backtick.
-    if (tmpl.length && tmpl[tmpl.length - 1] === 0) {
-      if (c === '\\') { blank1(i); if (i + 1 < n) blank1(i + 1); i += 2; continue; }
-      if (c === '`') { tmpl.pop(); i++; prevCh = '`'; prevWord = ''; continue; }
-      if (c === '$' && c2 === '{') { tmpl[tmpl.length - 1] = 1; i += 2; prevCh = '{'; prevWord = ''; continue; }
-      blank1(i); i++; continue;
-    }
-    // Code mode (top-of-repo, or inside a `${…}` interpolation with depth > 0).
-    if (c === '/' && c2 === '/') { let j = i + 2; while (j < n && text[j] !== '\n') j++; for (let k = i; k < j; k++) blank1(k); i = j; continue; }
-    if (c === '/' && c2 === '*') { let j = i + 2; while (j < n && !(text[j] === '*' && text[j + 1] === '/')) j++; j = Math.min(n, j + 2); for (let k = i; k < j; k++) blank1(k); i = j; continue; }
-    if (c === "'" || c === '"') {
-      let j = i + 1;
-      while (j < n) { if (text[j] === '\\') { j += 2; continue; } if (text[j] === c) { j++; break; } j++; }
-      for (let k = i + 1; k < j - 1; k++) blank1(k); i = j; prevCh = c; prevWord = ''; continue;
-    }
-    if (c === '`') { tmpl.push(0); i++; prevCh = '`'; prevWord = ''; continue; }
-    if (c === '/' && (prevCh === '' || REGEX_PREV_CH.has(prevCh) || REGEX_PREV_KW.has(prevWord))) {
-      let j = i + 1, inClass = false;
-      while (j < n) {
-        const ch = text[j];
-        if (ch === '\\') { j += 2; continue; }
-        if (ch === '\n') break; // unterminated regex can't cross a line — treat the `/` as division
-        if (ch === '[') inClass = true; else if (ch === ']') inClass = false;
-        else if (ch === '/' && !inClass) { j++; break; }
-        j++;
-      }
-      for (let k = i + 1; k < j - 1; k++) blank1(k); i = j; prevCh = '/'; prevWord = ''; continue;
-    }
-    // Track `${…}` brace depth so the interpolation's matching `}` returns to the template.
-    if (tmpl.length) {
-      if (c === '{') tmpl[tmpl.length - 1]++;
-      else if (c === '}') { tmpl[tmpl.length - 1]--; if (tmpl[tmpl.length - 1] === 0) { i++; prevCh = '}'; prevWord = ''; continue; } }
-    }
-    if (!/\s/.test(c)) { prevCh = c; prevWord = /[A-Za-z_$]/.test(c) ? prevWord + c : ''; }
-    i++;
-  }
-  return out.join('');
-};
+// maskNonCode lives in mask.js (2026-11-26); re-exported here for its readers.
+export { maskNonCode };
 
 /**
  * The literal target HOST when a call's first argument is a plain URL string
@@ -476,11 +414,21 @@ const extractMounts = (text) => {
 };
 
 /**
+ * Extract only what a usage witness (a test file) is read for: its imports. The graph credits an export as used
+ * from these alone (reach.js buildUsage); every other signal of a test is never read, and extracting it was a third
+ * of a cold REPO MAP scan (2026-11-26). Pure.
+ * @returns {{ imports }}
+ */
+export const extractUsage = (text, absFile, root, { aliases = null, masked = maskNonCode(text) } = {}) => ({
+  imports: extractModuleRefs(text, masked, absFile, root, aliases),
+});
+
+/**
  * Extract every architecture signal from one file. Pure.
  * @returns {{ imports, functions, routes, nextRoutes, mounts, channels }}
  */
-export const extractFile = (relFile, text, absFile, root, { aliases = null } = {}) => {
-  const masked = maskNonCode(text); // computed once, shared by the code-token extractors
+export const extractFile = (relFile, text, absFile, root, { aliases = null, masked = maskNonCode(text) } = {}) => {
+  // `masked` computed once (or handed in by the scan), shared by the code-token extractors
   const imports = extractModuleRefs(text, masked, absFile, root, aliases);
   return {
     imports,

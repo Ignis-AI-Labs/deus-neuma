@@ -32,6 +32,7 @@ export const lineTurn = async (connection, run) => {
       kind: 'turn',
       label: companion.name || companion.neumaId || 'a chat',
       neumaId: companion.neumaId ?? null,
+      sessionId: connection.sessionId ?? null,
       signal: wait.signal,
       onWait: ({ position, ahead }) => {
         waited = true;

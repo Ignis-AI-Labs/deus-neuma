@@ -107,7 +107,8 @@ const solidOf = (name) => (name === 'tetrahedron' ? SOLIDS.tetrahedra[0] : SOLID
 const INDEX = Object.fromEntries(FUNCTIONS.map((f, i) => [f.id, i]));
 
 const ringText = (k, str, r, progress, { size, color, alpha }) => {
-  const n = str.length;
+  const chars = [...str];
+  const n = chars.length;
   const shown = Math.floor(progress * n);
   const { ctx } = k;
   ctx.font = `400 ${size}px ${k.font}`;
@@ -121,7 +122,7 @@ const ringText = (k, str, r, progress, { size, color, alpha }) => {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(Math.PI / 2 - a);
-    ctx.fillText(str[i], 0, 0);
+    ctx.fillText(chars[i], 0, 0);
     ctx.restore();
   }
 };

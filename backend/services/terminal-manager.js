@@ -226,3 +226,35 @@ process.once('exit', () => { for (const id of terminals.keys()) releaseTerminal(
 
 /** Test/custody probe — how many terminals are alive right now. */
 export const liveTerminalCount = () => terminals.size;
+
+/** impure — list active terminals owned by `wallet` (for CoS external-agent coordination). */
+export const listOwnedTerminals = (wallet) => {
+  const owner = String(wallet || '').toLowerCase();
+  if (!owner) return [];
+  const out = [];
+  for (const [id, entry] of terminals.entries()) {
+    if (entry.owner !== owner) continue;
+    out.push({
+      id,
+      agent: entry.launch?.agentId || entry.launch?.agent || null,
+      cwd: entry.launch?.cwd || null,
+      attached: entry.sockets.size,
+      exited: Boolean(entry.exited),
+    });
+  }
+  return out;
+};
+
+/** impure — deliver input into an active terminal owned by `wallet` (CoS bridge only). */
+export const sendToOwnedTerminal = (id, wallet, data) => {
+  const owner = String(wallet || '').toLowerCase();
+  const entry = terminals.get(id);
+  if (!entry || entry.owner !== owner || entry.exited) return false;
+  try {
+    entry.proc.write(String(data ?? ''));
+    return true;
+  } catch (err) {
+    log.warn('Terminal bridge write failed', { id, err: err.message });
+    return false;
+  }
+};

@@ -7,11 +7,12 @@
 // signatures and the
 // non-secret status marker — never the key.
 
-const { ipcMain, BrowserWindow } = require('electron');
+const { ipcMain, BrowserWindow, dialog } = require('electron');
 const { AsyncLocalStorage } = require('node:async_hooks');
 const path = require('node:path');
 const { ethers } = require('ethers');
 const { createWalletService } = require('./wallet-service.cjs');
+const { writeFileAtomic } = require('../key-lock/atomic-file.cjs');
 const { createLedgerService } = require('./ledger-service.cjs');
 const { osKeySeal } = require('./os-keyseal.cjs');
 const { createRpcStore, maskRpcUrl } = require('./rpc-store.cjs');
@@ -137,14 +138,25 @@ const registerWalletIpc = ({ getWindow, userDataPath, getOrigin }) => {
     'wallet:status': () => service.status(),
     'wallet:list': () => service.list(),
     'wallet:assessPassword': (_e, pw) => service.assessPassword(pw),
-    'wallet:create': (_e, password) => service.create(password),
     'wallet:importMnemonic': (_e, phrase, password) => service.importMnemonic(phrase, password),
     'wallet:importPrivateKey': (_e, pk, password) => service.importPrivateKey(pk, password),
+    'wallet:importKeystore': (_e, keystoreJson, password) => service.importKeystore(keystoreJson, password),
+    'wallet:exportKeystore': async (_e, id, walletPassword, filePassword) => {
+      const json = await service.exportKeystore(id, walletPassword, filePassword);
+      const stamp = new Date().toISOString().slice(0, 10);
+      const { canceled, filePath } = await dialog.showSaveDialog(resolveWindow(), {
+        title: 'Save encrypted wallet backup',
+        defaultPath: `deus-neuma-wallet-backup-${stamp}-${Date.now()}.json`,
+        filters: [{ name: 'Wallet Backup (JSON)', extensions: ['json'] }],
+      });
+      if (canceled || !filePath) return { ok: false, cancelled: true };
+      writeFileAtomic(filePath, json, { mode: 0o600 });
+      return { ok: true, saved: true };
+    },
     'wallet:select': (_e, id) => service.select(id),
     'wallet:unlock': (_e, id, password, remember) => service.unlock(id, password, remember),
     'wallet:tryRemembered': () => service.tryRememberedUnlock(),
     'wallet:canKeepMadeKey': () => service.canKeepMadeKey(),
-    'wallet:createForMe': () => service.createForMe(),
     // Creation with the phrase shown in the trusted window and never returned (reveal-doors.cjs, P6-10).
     'wallet:createShown': (_e, password) => reveals.create(password),
     'wallet:createForMeShown': () => reveals.createForMe(),
@@ -162,6 +174,7 @@ const registerWalletIpc = ({ getWindow, userDataPath, getOrigin }) => {
           'This removes the encrypted vault from this machine. If you have not saved your recovery phrase, the wallet and any funds in it are gone forever.',
         confirmLabel: 'Delete',
         tone: 'alert',
+        armMs: 1500,
       });
       if (!ok) throw new Error('Deletion cancelled.');
       return service.remove(id, password);
@@ -181,6 +194,7 @@ const registerWalletIpc = ({ getWindow, userDataPath, getOrigin }) => {
         message: 'Route this wallet through a custom RPC?',
         detail: `All balance reads and your transaction broadcasts will go through:\n\n${maskRpcUrl(v.url)}\n\nThis endpoint can see and order your transactions, and must serve ${net.label} (chain ${net.chainId}). Only set it if you trust it.`,
         confirmLabel: 'Set RPC',
+        armMs: 1500,
       });
       if (!ok) return { ok: false, error: 'Cancelled.' };
       return rpcStore.set(v.url); // re-validated inside set() — deliberate defense-in-depth on the secret-writing path
@@ -205,6 +219,7 @@ const registerWalletIpc = ({ getWindow, userDataPath, getOrigin }) => {
           : `Reads, broadcasts, and signatures will target ${target.label} (chain ${target.chainId}) — the REAL network. Transactions here move real value.`,
         confirmLabel: `Use ${target.label}`,
         tone: target.testnet ? undefined : 'alert',
+        armMs: 1500,
       });
       if (!ok) return { ok: false, error: 'Cancelled.' };
       return networkStore.set(key);
@@ -214,6 +229,7 @@ const registerWalletIpc = ({ getWindow, userDataPath, getOrigin }) => {
         message: 'Switch back to the public RPC?',
         detail: 'This removes your custom RPC. Reads and broadcasts will use the public endpoint — without your MEV protection.',
         confirmLabel: 'Use Public RPC',
+        armMs: 1500,
       });
       if (!ok) return { ok: false, error: 'Cancelled.' };
       return rpcStore.clear();

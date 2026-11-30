@@ -224,16 +224,19 @@ const registerIpcHandlers = ({ deskWindows, getOrigin }) => {
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
+        webviewTag: false,
         partition: 'persist:comfyui-workbench',
       },
     });
     workbenchWin.on('closed', () => { workbenchWin = null; });
     workbenchWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    workbenchWin.webContents.on('will-navigate', (event, target) => {
+    const blockOffOrigin = (event, target) => {
       try {
         if (new URL(target).origin !== u.origin) event.preventDefault();
       } catch { event.preventDefault(); }
-    });
+    };
+    workbenchWin.webContents.on('will-navigate', blockOffOrigin);
+    workbenchWin.webContents.on('will-redirect', blockOffOrigin);
     workbenchWin.loadURL(u.toString());
     return { opened: true };
   });

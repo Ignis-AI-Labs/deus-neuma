@@ -13,12 +13,13 @@ import { cancelIntentSweeps } from '../services/intents/intent-context.js';
 import { expirePendingAsks } from '../services/operator-ask.js';
 import { expirePendingSealRequests } from '../services/seal-request.js';
 import { expirePendingPlans } from '../services/team-plan.js';
+import { expirePendingPresents } from '../services/plan-mode.js';
 import { neumaWorkspace, isValidTimeZone } from '../../core/index.js';
 import { turnPointCount } from '../../core/workspace/branch-view.js';
 import { resolveFocusPath } from '../services/user-files.js';
 import { refreshPortalScopeStanding } from '../services/portal-install-standing.js';
 import { clearSessionRuntime } from './portal-connections.js';
-import { markTurnAsked } from '../services/turn-timing-probe.js';
+import { markTurnAdmitted, markTurnAsked } from '../services/turn-timing-probe.js';
 import { lineTurn } from '../services/turn-line.js';
 import { takePlatformFollowUp } from '../services/platform-follow-up.js';
 import { cutTakenTurn } from '../services/turn-keep.js';
@@ -29,6 +30,7 @@ const expirePendingTurnGates = (connection) => {
   expirePendingApprovals(connection);
   expirePendingAsks(connection);
   expirePendingPlans(connection);
+  expirePendingPresents(connection);
   expirePendingSealRequests(connection);
 };
 
@@ -77,7 +79,7 @@ export const runTurnAndDrain = async (connection, first) => {
     const thought = next;
     const turnPromise = connection.companion?.participantKind === 'witness'
       ? streamWitnessTurn(connection, thought)
-      : lineTurn(connection, () => streamConsciousness(connection, thought));
+      : lineTurn(connection, () => { markTurnAdmitted(connection.ws); return streamConsciousness(connection, thought); });
     connection.turnPromise = turnPromise;
     try {
       await turnPromise;

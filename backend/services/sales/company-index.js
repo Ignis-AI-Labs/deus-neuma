@@ -118,36 +118,57 @@ export const companyRow = (r) => {
 export const wordTokens = (words) => [...new Set(String(words ?? '').toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [])].slice(0, 12);
 
 /**
- * pure — search words as a full-text query over a company's NAME and INDUSTRY: any of the words, each as a whole
- * word (and its plural or singular); '' when there are none. Whole words, because a prefix made "defi" find
- * "deficit", "definite" and the town of Defiance (found by a seated sales member, 2026-11-16); name and industry
- * only, because a city is what a company is in, never what it is.
+ * pure — search words/phrases as an FTS5 query over a company's NAME and INDUSTRY.
+ * Supports OR (default), AND (match: 'all'), exact phrases in `keywords`, and `exclude` NOT terms.
+ * Whole words prevent prefix false positives ("defi" -> "deficit"), and name+industry avoids matching cities.
  */
-export const wordsQuery = (words) => {
-  const forms = wordTokens(words).flatMap((w) => [w, w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : `${w}s`]);
-  return forms.length ? `{name industry} : (${[...new Set(forms)].map((w) => `"${w}"`).join(' OR ')})` : '';
+export const wordsQuery = (words, { match = 'any', keywords = [], exclude = [] } = {}) => {
+  const expand = (w) => {
+    const plural = w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : `${w}s`;
+    return [...new Set([w, plural])].map((t) => `"${t}"`).join(' OR ');
+  };
+  const phraseExpr = (phrase) => {
+    const toks = wordTokens(phrase);
+    if (!toks.length) return null;
+    return toks.length === 1 ? `(${expand(toks[0])})` : `"${toks.join(' ')}"`;
+  };
+  const kwList = (Array.isArray(keywords) ? keywords : keywords ? [keywords] : []).map(phraseExpr).filter(Boolean);
+  const wordList = wordTokens(words).map((w) => `(${expand(w)})`);
+  const parts = [...kwList, ...wordList];
+  if (!parts.length) return '';
+  const joiner = match === 'all' ? ' AND ' : ' OR ';
+  const pos = parts.length === 1 ? parts[0] : `(${parts.join(joiner)})`;
+  const negs = (Array.isArray(exclude) ? exclude : exclude ? [exclude] : []).map(phraseExpr).filter(Boolean);
+  const expr = negs.length ? `${pos} NOT (${negs.join(' OR ')})` : pos;
+  return `{name industry} : ${expr}`;
 };
 
 const list = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((x) => String(x).trim()).filter(Boolean);
 
 /**
  * pure — the search as SQL and its values.
- * @param {{words?: string, industries?: string[], countries?: string[], sizes?: string[], foundedFrom?: number, live?: boolean}} q
- *   countries: two-letter codes · live: only companies whose site is among the million most visited
+ * @param {{words?: string, keywords?: string[], exclude?: string[], match?: 'any'|'all', industries?: string[], countries?: string[], sizes?: string[], tlds?: string[], foundedFrom?: number, live?: boolean, hasLinkedin?: boolean}} q
+ *   countries: two-letter codes · tlds: domain suffixes without dot (e.g. ['vc', 'capital', 'ai']) · live: Tranco top-1M only
  */
 export const searchSql = (q = {}) => {
   const where = [];
   const values = [];
-  const match = wordsQuery(q.words);
+  const match = wordsQuery(q.words, { match: q.match, keywords: q.keywords, exclude: q.exclude });
   if (match) { where.push('c.rowid IN (SELECT rowid FROM company_words WHERE company_words MATCH ?)'); values.push(match); }
   for (const [column, given, shape] of [['c.industry', list(q.industries), (v) => v.toLowerCase()], ['c.iso', list(q.countries), (v) => v.toUpperCase()], ['c.size', list(q.sizes), (v) => v]]) {
     if (!given.length) continue;
     where.push(`${column} IN (${given.map(() => '?').join(', ')})`);
     values.push(...given.map(shape));
   }
+  const tlds = list(q.tlds).map((t) => t.replace(/^\.+/, '').toLowerCase()).filter((t) => /^[a-z0-9.-]{2,24}$/.test(t));
+  if (tlds.length) {
+    where.push(`(${tlds.map(() => 'c.domain LIKE ?').join(' OR ')})`);
+    values.push(...tlds.map((t) => `%.${t}`));
+  }
   const from = parseInt(q.foundedFrom, 10);
   if (from) { where.push('c.founded >= ?'); values.push(from); }
   if (q.live) where.push('t.rank IS NOT NULL');
+  if (q.hasLinkedin) where.push("c.linkedin != ''");
   return {
     sql: `SELECT c.domain, c.name, c.industry, c.size, c.founded, c.locality, c.region, c.country, c.iso, c.linkedin, t.rank FROM companies c LEFT JOIN traffic t ON t.domain = c.domain${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY (t.rank IS NULL), t.rank, c.rowid LIMIT ? OFFSET ?`,
     values,
@@ -261,6 +282,8 @@ export const loadCompanies = async (file, { db = openIndex({ create: true }), on
   db.pragma('synchronous = NORMAL');
   setMeta(db, 'companiesLoadedAt', new Date().toISOString());
   setMeta(db, 'companiesSource', INDEX_ATTRIBUTION);
+  setMeta(db, 'companiesCount', db.prepare('SELECT count(*) AS n FROM companies').get().n);
+  setMeta(db, 'companiesWithTraffic', db.prepare('SELECT count(*) AS n FROM companies c JOIN traffic t ON t.domain = c.domain').get().n);
   return { read, kept, skipped: read - kept };
 };
 
@@ -286,6 +309,8 @@ export const loadTraffic = async (file, { db = openIndex({ create: true }), onPr
   if (batch.length) flush(batch);
   if (!ranked) throw new Error('no line of this file reads as "rank,domain"');
   setMeta(db, 'trafficLoadedAt', new Date().toISOString());
+  setMeta(db, 'rankedCount', db.prepare('SELECT count(*) AS n FROM traffic').get().n);
+  setMeta(db, 'companiesWithTraffic', db.prepare('SELECT count(*) AS n FROM companies c JOIN traffic t ON t.domain = c.domain').get().n);
   return { ranked };
 };
 
@@ -326,15 +351,31 @@ export const trafficOf = (domains, { db = openIndex() } = {}) => {
 /** impure — whether a traffic ranking is loaded at all (so "no rank" can be said to mean "no traffic"). */
 export const trafficLoaded = ({ db = openIndex() } = {}) => Boolean(db && db.prepare('SELECT 1 AS ok FROM traffic LIMIT 1').get());
 
+/** impure — whether any company is loaded in the index (<1 ms, avoids 24M-row scans on every gather). */
+export const indexLoaded = ({ db = openIndex() } = {}) => Boolean(db && db.prepare('SELECT 1 AS ok FROM companies LIMIT 1').get());
+
 /** impure — what the index holds: how many companies, how many with a traffic rank, when each was loaded. */
 export const indexStats = ({ db = openIndex() } = {}) => {
   if (!db) return { loaded: false, companies: 0, ranked: 0, companiesWithTraffic: 0 };
   const meta = Object.fromEntries(db.prepare('SELECT key, value FROM meta').all().map((r) => [r.key, r.value]));
-  const companies = db.prepare('SELECT count(*) AS n FROM companies').get().n;
+  const numMeta = (k) => (meta[k] !== undefined && Number.isFinite(Number(meta[k])) ? Number(meta[k]) : null);
+  let companies = numMeta('companiesCount');
+  let ranked = numMeta('rankedCount');
+  let companiesWithTraffic = numMeta('companiesWithTraffic');
+  if (companies === null) {
+    companies = db.prepare('SELECT count(*) AS n FROM companies').get().n;
+    try { setMeta(db, 'companiesCount', companies); } catch { /* read-only db */ }
+  }
+  if (ranked === null) {
+    ranked = db.prepare('SELECT count(*) AS n FROM traffic').get().n;
+    try { setMeta(db, 'rankedCount', ranked); } catch { /* read-only db */ }
+  }
+  if (companiesWithTraffic === null) {
+    companiesWithTraffic = db.prepare('SELECT count(*) AS n FROM companies c JOIN traffic t ON t.domain = c.domain').get().n;
+    try { setMeta(db, 'companiesWithTraffic', companiesWithTraffic); } catch { /* read-only db */ }
+  }
   return {
-    loaded: companies > 0, companies,
-    ranked: db.prepare('SELECT count(*) AS n FROM traffic').get().n,
-    companiesWithTraffic: db.prepare('SELECT count(*) AS n FROM companies c JOIN traffic t ON t.domain = c.domain').get().n,
+    loaded: companies > 0, companies, ranked, companiesWithTraffic,
     companiesLoadedAt: meta.companiesLoadedAt ?? null, trafficLoadedAt: meta.trafficLoadedAt ?? null, source: meta.companiesSource ?? null,
   };
 };

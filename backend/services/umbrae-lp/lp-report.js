@@ -19,6 +19,8 @@ import { notifyOperator } from '../notification-bus.js';
 import { laneName } from '../house-titles.js';
 import { createLogger } from '../logger.js';
 import { readLpView } from './lp-view.js';
+import { UMBRAE_LP_CONNECTION } from './umbrae-lp-client.js';
+import { isConnectionOn } from '../connections/connection-switches.js';
 import { positionAmounts } from '../../../core/wallet/lp-book-math.js';
 import { dayOf as localDay } from './lp-book.js';
 
@@ -125,8 +127,9 @@ const reportOne = async (neumaId, nowMs) => {
   if (!view) return false;
   const audit = await fs.readFile(path.join(neumaWorkspace._path(neumaId), 'audit', 'audit.jsonl'), 'utf8').catch(() => '');
   const acts = actsSince(audit, Date.parse(last?.at ?? 0) || 0);
-  await neumaWorkspace._writeJSON(reportFile(neumaId), { day: localDay(nowMs), at: new Date(nowMs).toISOString() });
-  return Boolean(await tellLpOwner(neumaId, (name) => composeLpReport(name, view, acts)));
+  const sent = Boolean(await tellLpOwner(neumaId, (name) => composeLpReport(name, view, acts)));
+  if (sent) await neumaWorkspace._writeJSON(reportFile(neumaId), { day: localDay(nowMs), at: new Date(nowMs).toISOString() });
+  return sent;
 };
 
 /**
@@ -137,6 +140,7 @@ const reportOne = async (neumaId, nowMs) => {
  * @returns {Promise<string[]>} the house members a card was sent for
  */
 export const reportLpDay = async (nowMs = Date.now()) => {
+  if (!isConnectionOn(UMBRAE_LP_CONNECTION)) return [];
   if (new Date(nowMs).getHours() < REPORT_HOUR) return [];
   const sent = [];
   for (const neumaId of await neumaWorkspace.listNeuma().catch(() => [])) {
@@ -155,7 +159,7 @@ export const reportLpDay = async (nowMs = Date.now()) => {
  * @returns {() => void} stop
  */
 export const startLpReports = () => {
-  const timer = setInterval(() => { reportLpDay().catch(() => {}); }, CHECK_EVERY_MS);
+  const timer = setInterval(() => { reportLpDay().catch((err) => log.warn('LP daily report tick failed', { error: err.message })); }, CHECK_EVERY_MS);
   timer.unref?.();
   return () => clearInterval(timer);
 };

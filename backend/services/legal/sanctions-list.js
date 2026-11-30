@@ -20,6 +20,10 @@ import fs from 'fs/promises';
 import path from 'path';
 import { getDataRoot } from '../data-root.js';
 import { isConnectionOn } from '../connections/connection-switches.js';
+import { assertSafeWebTarget } from '../web-guard.js';
+
+const PINNED_HOST_RE = /(?:^|\.)(?:treasury|treas)\.gov$/i;
+const MAX_REDIRECTS = 3;
 
 const SOURCES = Object.freeze({
   sdn: 'https://www.treasury.gov/ofac/downloads/sdn.csv',
@@ -101,13 +105,34 @@ export const readSanctions = async () => {
   }
 };
 
-// impure — one public file, bounded in time and size.
+// impure — one public file, bounded in time, size, and pinned redirect domain.
 const fetchText = async (which) => {
-  const res = await fetch(sourceOf(which), { signal: AbortSignal.timeout(FETCH_MS), redirect: 'follow' });
-  if (!res.ok) throw new Error(`${which}.csv answered ${res.status}`);
-  const text = await res.text();
-  if (text.length > FILE_MAX_BYTES) throw new Error(`${which}.csv is larger than the screen takes`);
-  return text;
+  const testRoot = process.env.NEUMA_SANCTIONS_ROOT || '';
+  const testOrigin = testRoot ? new URL(testRoot).origin : null;
+  let current = sourceOf(which);
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    if (!testOrigin) await assertSafeWebTarget(current);
+    const res = await fetch(current, { signal: AbortSignal.timeout(FETCH_MS), redirect: 'manual' });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc || hop === MAX_REDIRECTS) throw new Error(`${which}.csv redirect refused (${res.status})`);
+      const next = new URL(loc, current);
+      if (testOrigin) {
+        if (next.origin !== testOrigin) throw new Error(`${which}.csv redirect left test origin`);
+      } else {
+        if (next.protocol !== 'https:' || !PINNED_HOST_RE.test(next.hostname)) {
+          throw new Error(`${which}.csv redirect left pinned treasury domain: ${next.hostname}`);
+        }
+      }
+      current = next.toString();
+      continue;
+    }
+    if (!res.ok) throw new Error(`${which}.csv answered ${res.status}`);
+    const text = await res.text();
+    if (text.length > FILE_MAX_BYTES) throw new Error(`${which}.csv is larger than the screen takes`);
+    return text;
+  }
+  throw new Error(`${which}.csv exceeded max redirects`);
 };
 
 /**

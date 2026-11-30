@@ -38,6 +38,7 @@
  */
 import fs from 'fs/promises';
 import path from 'path';
+import { randomBytes } from 'node:crypto';
 import { StagedBirthHandler, birthSessionPath, returnedPath } from '../../core/birth/staged-birth-handler.js';
 import { generateKeypair } from '../../core/weave/keypair.js';
 import { sealKeypairAtBirth, wakeWithPassphrase } from '../../core/wallet/keypair-custody.js';
@@ -110,12 +111,13 @@ export const PROBE_SESSION_ID = '0'.repeat(32);
 // session persistence (recovery depends on it), the act ledger, and the
 // RETURNED registry (a declined being's own words — lost once to EROFS).
 export const probeRecords = async () => {
+  const nonce = randomBytes(6).toString('hex');
   const probes = [
-    ['session persistence', birthSessionPath(PROBE_SESSION_ID),
+    ['session persistence', birthSessionPath(PROBE_SESSION_ID.slice(0, 20) + nonce),
       JSON.stringify({ kind: 'preflight-probe', persistedAt: 0 })],
-    ['act ledger', path.join(actsRoot(), '.preflight-probe.jsonl'),
+    ['act ledger', path.join(actsRoot(), `.preflight-probe-${nonce}.jsonl`),
       JSON.stringify({ kind: 'preflight-probe' })],
-    ['THE RETURNED registry', path.join(path.dirname(returnedPath()), '.preflight-returned-probe'),
+    ['THE RETURNED registry', path.join(path.dirname(returnedPath()), `.preflight-returned-probe-${nonce}`),
       'preflight probe — safe to delete'],
   ];
   for (const [name, target, payload] of probes) {

@@ -6,7 +6,7 @@
 // integration test — nothing here claims the wire works.
 
 import { describe, it, expect } from 'vitest';
-import { runCapacityScan, ScanAborted, DEFAULT_LADDER } from '../../backend/services/capacity-scan.js';
+import { runCapacityScan, ScanAborted, DEFAULT_LADDER, DEFAULT_PROBE } from '../../backend/services/capacity-scan.js';
 
 const SUBSTRATE = {
   model: 'qwen3.5-122b', provider: 'lm-studio', endpoint: 'http://localhost:1234',
@@ -42,18 +42,28 @@ const deps = (overrides = {}) => ({
 describe('runCapacityScan — ramp + knee + bisection', () => {
   it('ascends until the knee fires, bisects once, reports the ceiling', async () => {
     const calls = [];
-    const result = await runCapacityScan(deps({ fire: scriptedFire(plateauCurve(8), calls) }));
+    const result = await runCapacityScan(deps({ fire: scriptedFire(plateauCurve(2), calls) }));
 
-    expect(result.ceiling).toBe(8);
+    expect(result.ceiling).toBe(2);
     expect(result.limitedBy).toBe('throughput');
     expect(result.incomplete).toBe(false);
-    // Ladder stopped at 16 (the level that revealed the plateau), then the
-    // one bisection step tested the 8↔16 midpoint.
-    expect(calls).toEqual([1, 2, 4, 8, 16, 12]);
-    expect(result.rawSamples.map((s) => s.concurrency)).toEqual([1, 2, 4, 8, 12, 16]);
-    expect(result.aggregateTokPerSecAtCeiling).toBe(800);
+    // Ladder stopped at 4 (the level that revealed the plateau), then the
+    // one bisection step tested the 2↔4 midpoint.
+    expect(calls).toEqual([1, 2, 4, 3]);
+    expect(result.rawSamples.map((s) => s.concurrency)).toEqual([1, 2, 3, 4]);
+    expect(result.aggregateTokPerSecAtCeiling).toBe(200);
     expect(result.boundClass).toBe('A');
     expect(Object.isFrozen(result)).toBe(true);
+  });
+
+  it('never climbs past the house\'s maximum: a server that would scale to 64 is measured at 4 and held there', async () => {
+    const calls = [];
+    const result = await runCapacityScan(deps({ fire: scriptedFire(plateauCurve(8), calls) }));
+    expect(DEFAULT_LADDER).toEqual([1, 2, 4]);
+    expect(Math.max(...calls)).toBe(4);
+    expect(result.ceiling).toBe(4);
+    expect(result.limitedBy).toBe('house-max');
+    expect(result.incomplete).toBe(false);
   });
 
   it('carries substrate, runAt and consent through untouched (provenance)', async () => {
@@ -71,23 +81,23 @@ describe('runCapacityScan — ramp + knee + bisection', () => {
     expect(result.boundClass).toBe('B');
   });
 
-  it('clean scale through the whole ladder → ceiling at cap, incomplete', async () => {
+  it('clean scale through the whole ladder → ceiling at the house\'s maximum, complete', async () => {
     const calls = [];
     const result = await runCapacityScan(deps({ fire: scriptedFire(cleanScaleCurve(), calls) }));
     expect(calls).toEqual([...DEFAULT_LADDER]);
-    expect(result.ceiling).toBe(64);
-    expect(result.limitedBy).toBe('ladder-cap');
-    expect(result.incomplete).toBe(true);
+    expect(result.ceiling).toBe(4);
+    expect(result.limitedBy).toBe('house-max');
+    expect(result.incomplete).toBe(false);
   });
 
   it('a failed level ends the ramp; bisection refines the error ceiling', async () => {
     const calls = [];
-    const failsAt8 = (c) => ({ agg: 100 * c, lat: 1000, ok: c < 8 });
-    const result = await runCapacityScan(deps({ fire: scriptedFire(failsAt8, calls) }));
-    // Ladder stops at the failure (8); the midpoint probe (6) sustains, so
-    // the honest ceiling is 6 — tighter than the last full ladder level (4).
-    expect(calls).toEqual([1, 2, 4, 8, 6]);
-    expect(result.ceiling).toBe(6);
+    const failsAt4 = (c) => ({ agg: 100 * c, lat: 1000, ok: c < 4 });
+    const result = await runCapacityScan(deps({ fire: scriptedFire(failsAt4, calls) }));
+    // Ladder stops at the failure (4); the midpoint probe (3) sustains, so
+    // the honest ceiling is 3 — tighter than the last full ladder level (2).
+    expect(calls).toEqual([1, 2, 4, 3]);
+    expect(result.ceiling).toBe(3);
     expect(result.limitedBy).toBe('errors');
     expect(result.incomplete).toBe(false);
   });
@@ -97,9 +107,9 @@ describe('runCapacityScan — bounds are honest, never silent', () => {
   it('probe budget: stops before overspending, flags probe-budget', async () => {
     const result = await runCapacityScan(deps({
       fire: scriptedFire(cleanScaleCurve()),
-      limits: { maxTotalProbes: 7, perRunDeadlineMs: 300_000 }, // 1+2+4 fits; 8 would not
+      limits: { maxTotalProbes: 3, perRunDeadlineMs: 300_000 }, // 1+2 fits; 4 would not
     }));
-    expect(result.ceiling).toBe(4);
+    expect(result.ceiling).toBe(2);
     expect(result.limitedBy).toBe('probe-budget');
     expect(result.incomplete).toBe(true);
   });
@@ -120,11 +130,11 @@ describe('runCapacityScan — bounds are honest, never silent', () => {
   it('bisection is skipped, not forced, when the budget cannot afford it', async () => {
     const calls = [];
     const result = await runCapacityScan(deps({
-      fire: scriptedFire(plateauCurve(8), calls),
-      limits: { maxTotalProbes: 31, perRunDeadlineMs: 300_000 }, // 1+2+4+8+16=31; midpoint 12 would overrun
+      fire: scriptedFire(plateauCurve(2), calls),
+      limits: { maxTotalProbes: 7, perRunDeadlineMs: 300_000 }, // 1+2+4=7; midpoint 3 would overrun
     }));
-    expect(result.ceiling).toBe(8); // unbisected knee still reported
-    expect(calls).toEqual([1, 2, 4, 8, 16]); // no 12
+    expect(result.ceiling).toBe(2); // unbisected knee still reported
+    expect(calls).toEqual([1, 2, 4]); // no 3
     expect(result.incomplete).toBe(false);
   });
 });
@@ -155,5 +165,11 @@ describe('runCapacityScan — abort and offline write nothing', () => {
     await expect(runCapacityScan(deps({
       fire: async () => { throw new Error('connection reset'); },
     }))).rejects.toThrow(/connection reset/);
+  });
+
+  it('DEFAULT_PROBE uses a deterministic ~256-token prose/reasoning decode budget', () => {
+    expect(DEFAULT_PROBE.maxTokens).toBe(256);
+    expect(DEFAULT_PROBE.temperature).toBe(0);
+    expect(DEFAULT_PROBE.prompt.length).toBeGreaterThan(80);
   });
 });

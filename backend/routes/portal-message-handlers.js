@@ -19,7 +19,7 @@ import { resolvePlanVerdict } from '../services/plan-mode.js';
 import { normalizeToolMode, normalizeChatMode, toolModeForChatMode } from '../services/tool-policy.js';
 import { declareSandboxMode } from '../services/sandbox-mode.js';
 import { normalizePurpose } from '../../core/voice/purpose.js';
-import { handleVoiceFrame } from '../services/portal-voice-handlers.js';
+import { handleVoiceFrame, closeVoiceSitting } from '../services/portal-voice-handlers.js';
 import { abortAudition } from '../services/voice/voice-audition.js';
 import { checkWsRateLimit } from '../services/rate-limiter.js';
 import { markNotificationsRead, markNotificationsThrough } from '../services/notification-store.js';
@@ -322,6 +322,7 @@ export async function handlePortalMessage(connectionId, message, { birthHandler 
       // Unknown values fail closed to 'work'; the ack carries the server truth
       // back so the desk never shows a purpose the portal isn't holding.
       connection.purpose = normalizePurpose(message.purpose);
+      if (connection.purpose !== 'conversation') closeVoiceSitting(connection);
       ws.send(JSON.stringify({ type: 'session:purpose', purpose: connection.purpose }));
       break;
 

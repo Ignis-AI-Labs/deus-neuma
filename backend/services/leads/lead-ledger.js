@@ -67,7 +67,8 @@ export const kindOf = (lead) => (LEAD_KINDS.includes(lead?.kind) ? lead.kind : S
 /** pure — the touches since the lead's current person: a contact change starts them anew. */
 export const personTouches = (lead) => {
   const touches = lead?.touches || [];
-  const moved = touches.findLastIndex((t) => t.contactFrom);
+  // A merge touch carries mergedFrom (two records for the SAME person); only a true person-move resets touches.
+  const moved = touches.findLastIndex((t) => t.contactFrom && !t.mergedFrom);
   return moved < 0 ? touches : touches.slice(moved + 1);
 };
 /** pure — every address the lead pointed at before its current one. */
@@ -278,6 +279,7 @@ export const createLeadLedger = ({ path }) => {
           accountId: trimmed(merged.accountId) || null,
           updatedAt: now,
         });
+        if (merged.kind === UNSORTED) delete lead.kind;
         // An ownership handoff is relationship movement — who works the lead
         // is part of its history, never silently rewritten.
         const ownerBefore = lead.ownerNeumaId ?? null;
@@ -299,6 +301,7 @@ export const createLeadLedger = ({ path }) => {
           // What they wrote, kept with the touch that says they wrote (mail-upkeep.js): its subject and their own words.
           ...(change.direction === 'in' && trimmed(change.subject) ? { subject: trimmed(change.subject).slice(0, FIELD_MAX) } : {}),
           ...(change.direction === 'in' && trimmed(change.text) ? { text: trimmed(change.text).slice(0, TEXT_MAX) } : {}),
+          ...(change.direction === 'in' && change.closeProven === true ? { closeProven: true } : {}),
           // What their reply SAYS (sales/reply-reading.js): read by the mail watch, or said by the operator or a member.
           ...(cleanSaid(change.said, change.by) ? { said: cleanSaid(change.said, change.by) } : {}),
           // A call booked with them (sales/booked-calls.js): when, and what it is called — or that it was called off.

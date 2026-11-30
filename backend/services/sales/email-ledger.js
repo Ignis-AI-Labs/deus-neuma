@@ -12,7 +12,7 @@
 import { firstEmailScreen } from './lead-screen.js';
 import { closes, saidWords } from './reply-said.js';
 import { readSuppressions, markSender, readSalesFacts, readProspects, readSegments } from './sales-store.js';
-import { checkSalesEmail, factsFor } from './sales-facts.js';
+import { checkSalesEmail, factsFor, theirNames } from './sales-facts.js';
 import { readNeverList } from '../legal/never-list.js';
 import { claimsRead } from './claims-reader.js';
 import { checkFirstEmail, writtenBefore, cleanPromise } from './first-email.js';
@@ -77,7 +77,8 @@ export const leadEmailRefusal = async (wallet, { to, subject, text, promise, lan
     const companies = companiesOf(leads, prospects, segments);
     if (companies.length > 1) return `this email goes to leads of ${companies.join(' and ')} — one email speaks for one company`;
     approved = factsFor(sheet.approved, companies[0] ?? null);
-    const verdict = checkSalesEmail({ subject, text, approved });
+    const names = theirNames(...leads.flatMap((l) => { const p = prospects.find((x) => x.leadId === l.id); return [l.name, p?.name, p?.domain]; }));
+    const verdict = checkSalesEmail({ subject, text, approved, names });
     if (!verdict.ok) return `this email goes to a lead, and it does not pass the facts check: ${verdict.problems.join('; ')}`;
     // The first email to a lead: short, one ask, and the promise it makes named (first-email.js).
     // Written before means to THIS person: a lead moved to the next person at its company owes them a first email.
@@ -163,6 +164,7 @@ export const recordReceived = (wallet, { from, ref, subject = null, text = null,
   ...(messageId ? { messageId } : {}), // their message's own id: the next email to them names it and stays in their thread
   ...(closes(said) && closeProven && lead.status !== 'won' ? { status: 'lost' } : said?.says === 'auto' ? {} : IN_MOVES.has(lead.status) ? { status: 'replied' } : {}),
   direction: 'in',
+  ...(closeProven ? { closeProven: true } : {}),
   ...(said ? { said } : {}),
   note: `wrote to the house (${ref})${said && said.says !== 'open' ? ` — ${saidWords(said)}` : ''}`,
   ...(subject ? { subject } : {}),

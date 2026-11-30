@@ -37,7 +37,7 @@ if (phase === 'crash') {
   const response = await authed(request(app).post(`/api/v1/neuma/${neumaId}/recovery/rotate`)).send({ oldPassword, newPassword });
   process.send({ type: 'responded', status: response.status, body: response.body });
 } else {
-  const delivered = await authed(request(app).get(`/api/v1/neuma/${neumaId}/recovery/rotation/codes`));
+  const delivered = await authed(request(app).post(`/api/v1/neuma/${neumaId}/recovery/rotate`)).send({ newPassword });
   const body = delivered.body;
   const acknowledged = await authed(request(app).post(`/api/v1/neuma/${neumaId}/recovery/rotation/ack`)).send({ address: body.newAddress });
   process.send({ type: 'resumed', delivered: delivered.status, codes: body.recoveryCodes, address: body.newAddress, acknowledged: acknowledged.status });

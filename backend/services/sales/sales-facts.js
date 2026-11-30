@@ -132,16 +132,26 @@ export const judgeSheetReview = (state, { sheetId, verdict, note, only, now }) =
 };
 
 /**
+ * pure — the pieces of a recipient's own names that hold a digit ([…] → "500 Global", "500.co"): a number inside THEIR name is no claim of ours. Live, 2026-11-27: every
+ * email to 500 Global was refused because […] — from its own greeting.
+ * @param {...?string} names
+ * @returns {string[]} longest first
+ */
+export const theirNames = (...names) => [...new Set(names.flatMap((n) => String(n ?? '').split(/[(),]|\s+at\s+|\s+team\b/i)).map((x) => x.trim()).filter((x) => x.length >= 2 && /\d/.test(x)))].sort((a, b) => b.length - a.length);
+/** pure — a text with those names taken out, before its figures are read. */
+export const withoutNames = (text, names = []) => names.reduce((t, n) => t.split(new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')).join(' '), String(text ?? ''));
+
+/**
  * Judge one email to a lead. pure.
- * @param {{subject: string, text: string, approved: ?object}} args
+ * @param {{subject: string, text: string, approved: ?object, names?: string[]}} args - names: theirNames() of the people written to
  * @returns {{ok: true} | {ok: false, problems: string[]}}
  */
-export const checkSalesEmail = ({ subject, text, approved }) => {
+export const checkSalesEmail = ({ subject, text, approved, names = [] }) => {
   if (approved && !approved.facts.length) return { ok: false, problems: ['no approved fact is filed for this lead\'s company — file its facts with sales/facts and have the operator approve them'] };
   if (!approved) return { ok: false, problems: ['the operator has not approved a facts sheet — file one with sales/facts; no lead is written to before it is approved'] };
   const all = `${subject}\n${text}`;
   const allowed = new Set(approved.facts.filter((f) => f.figure).map((f) => f.figure.value));
-  const strays = [...new Set(figuresIn(all).filter((v) => !allowed.has(v)))];
+  const strays = [...new Set(figuresIn(withoutNames(all, names)).filter((v) => !allowed.has(v)))];
   const problems = [
     ...strays.map((v) => `${v} is not on the approved facts sheet — a buyer reads no figure the sheet does not hold (write dates as 2026-11-14)`),
     ...(URGENCY.test(all) ? ['no false urgency (MAKOTO) — a buyer decides in their own time'] : []),

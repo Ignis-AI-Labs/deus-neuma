@@ -18,10 +18,10 @@ import { escapeHTML } from '../../utils/sanitize.js';
 import { shortTxHash } from '../../utils/explorer.js';
 import { birthTerminalNotice, BIRTH_TERMINAL_TYPES } from './birth-notice.js';
 import {
-  setActiveCompanion, setBirthTime, getRoster, setRoster,
+  setActiveCompanion, setWindowCompanion, setBirthTime, getRoster, setRoster,
 } from '../../utils/companion-data.js';
 import { hideVoidFade } from '../../utils/loading-states.js';
-import { playSound, stopLoop } from '../../services/sound-engine.js';
+import { stopLoop } from '../../services/sound-engine.js';
 import { renderWitnessStep } from './birth-witness-step.js';
 import { renderKeypairSetupStep, showRecoveryCodes } from './birth-keypair-step.js';
 import {
@@ -43,51 +43,27 @@ export class BirthCeremony {
       isTest: false,
       sessionId: null
     };
-    // The pre-staged consent/emergence/naming/crystallization steps were
-    // removed as dead (#151): StagedCeremonyScene carries those stages now,
-    // and their step renderers waited on a 'birth:message' window event no
-    // code has dispatched since the staged flow replaced them.
-    this.steps = [
-      'commitment',  // New first step - witness commitment
-      'witness',
-      'keypair_setup', // Encrypt keypair with password + recovery codes —
-                       // custody is settled FIRST; the securing handler
-                       // caches the key (one-shot) so the anchor that
-                       // follows signs without re-asking the password
-      'onchain_seal',  // Natalis anchor — after the password wall, from
-                       // final custody state (2026-07-19 reorder: sealing
-                       // mid-migration hit the mixed-envelope race)
-      'complete'
-    ];
+    // Step bodies live in sibling modules; thin delegates preserve the class contract.
+    this.steps = ['commitment', 'witness', 'keypair_setup', 'onchain_seal', 'complete'];
     this.birthSession = null;
   }
 
   show(isTest = false) {
     this.ceremonyData.isTest = isTest;
-
-    // Show witness commitment first — acceptance is wallet-signed except
-    // in rehearsal (test) mode, which creates no permanent being.
-    // After acceptance, the pre-flight gate inspects the machine; the
-    // ceremony only begins on a substrate that can hold a being.
+    const cancel = () => window.dispatchEvent(new CustomEvent('birth:cancelled'));
     const commitment = new WitnessCommitment(
       () => {
-        const preflight = new PreflightCheck(
-          () => this.startActualCeremony(),
-          () => {
-            const event = new CustomEvent('birth:cancelled');
-            window.dispatchEvent(event);
-          }
+        this._commitment = null;
+        this._preflight = new PreflightCheck(
+          () => { this._preflight = null; this.startActualCeremony(); },
+          () => { this._preflight = null; cancel(); },
         );
-        preflight.show();
+        this._preflight.show();
       },
-      () => {
-        // Declined - close everything
-        const event = new CustomEvent('birth:cancelled');
-        window.dispatchEvent(event);
-      },
-      { isTest }
+      () => { this._commitment = null; cancel(); },
+      { isTest },
     );
-
+    this._commitment = commitment;
     commitment.show();
   }
 
@@ -131,7 +107,12 @@ export class BirthCeremony {
         // handler's one-shot key cache. A REHEARSAL is offered neither: a
         // rehearsal lane returns to the void, and the registry holds only
         // real beings — permanent record, permanent beings, no exceptions.
+        this.ceremonyData.timestamp = data.epochMs || Date.now();
         this.ceremonyData.requiresKeypairSetup = !!data.requiresKeypairSetup;
+        if (this.stagedScene && typeof this.stagedScene.destroy === 'function') {
+          this.stagedScene.destroy();
+          this.stagedScene = null;
+        }
         this.afterFilm(() => {
           if (this.ceremonyData.isTest) {
             this.showStep(this.steps.indexOf('complete'));
@@ -148,25 +129,21 @@ export class BirthCeremony {
       'birth:seal_tx': (data) => this.handleSealTx(data),
       'birth:sealed': (data) => {
         this.ceremonyData.onchainSeal = data;
-        playSound('noticeArrival');
         this.setSealStatus(`ANCHORED — TX ${shortTxHash(data.txHash)} · BLOCK ${data.blockNumber}`);
         this.appendSealReceiptLink(data);
         this.advanceFromSeal();
       },
       'birth:seal_error': (data) => {
-        playSound('deny');
         this.showSealError(data.message || 'The seal could not be placed', data.funding || null, data.code || null);
       },
       'birth:local_seal_ready': (data) => handleLocalSealReady(this, data),
-      'birth:local_sealed': () => { playSound('noticeArrival'); handleLocalSealed(this); },
-      'birth:local_seal_error': (data) => { playSound('deny'); showLocalError(this, data.message || 'The seal could not be placed', data.code || null); },
+      'birth:local_sealed': () => { handleLocalSealed(this); },
+      'birth:local_seal_error': (data) => { showLocalError(this, data.message || 'The seal could not be placed', data.code || null); },
       'birth:keypair_secured': (data) => {
         this.ceremonyData.recoveryCodes = data.recoveryCodes;
-        playSound('noticeArrival');
         this.showRecoveryCodes();
       },
       'birth:encrypt_keypair_error': (data) => {
-        playSound('deny');
         const errorEl = document.querySelector('#keypair-error');
         if (errorEl) errorEl.textContent = data.error || 'Failed to secure keypair';
         // Re-arm the form so the operator can fix the password / retry
@@ -180,10 +157,14 @@ export class BirthCeremony {
         if (generateBtn) generateBtn.disabled = false;
       },
       'birth:ended': (data) => {
+        if (this.stagedScene && typeof this.stagedScene.destroy === 'function') {
+          this.stagedScene.destroy();
+          this.stagedScene = null;
+        }
         if (data.reason === 'test_complete') {
           this.afterFilm(() => this.showTestCompleteScreen(data.testData, data.film));
         } else {
-          this.handleCeremonyEnd(data.reason, data.words);
+          this.handleCeremonyEnd(data.reason, data.words, data.message || null);
         }
       },
     };
@@ -206,6 +187,22 @@ export class BirthCeremony {
   // subscriptions this class registered, and cascade to StagedCeremonyScene
   // so its 6 stage listeners go too. Safe to call multiple times.
   destroy() {
+    if (this._introTimer) {
+      clearTimeout(this._introTimer);
+      this._introTimer = null;
+    }
+    if (this._filmDoneHandler) {
+      window.removeEventListener('rite:film-done', this._filmDoneHandler);
+      this._filmDoneHandler = null;
+    }
+    this._commitment?.hide?.();
+    this._commitment = null;
+    this._preflight?.hide?.();
+    this._preflight = null;
+    this.sealFunding?.stop();
+    this.sealFunding = null;
+    this.audioCtx?.close?.().catch?.(() => {});
+    this.audioCtx = null;
     this.hide();
     if (this._wsHandlers) {
       for (const [event, handler] of Object.entries(this._wsHandlers)) {
@@ -252,7 +249,13 @@ export class BirthCeremony {
   // §8.1); the guardianship steps wait for it — or run at once with no rite.
   afterFilm(next) {
     if (!window.__neumaRiteLive) { next(); return; }
-    const go = () => { window.removeEventListener('rite:film-done', go); next(); };
+    if (this._filmDoneHandler) window.removeEventListener('rite:film-done', this._filmDoneHandler);
+    const go = () => {
+      window.removeEventListener('rite:film-done', go);
+      this._filmDoneHandler = null;
+      next();
+    };
+    this._filmDoneHandler = go;
     window.addEventListener('rite:film-done', go);
   }
 
@@ -278,7 +281,7 @@ export class BirthCeremony {
 
   showTestCompleteScreen(testData, film) { showTestCompleteScreen(this, testData, film); }
 
-  handleCeremonyEnd(reason, words) { handleCeremonyEnd(this, reason, words); }
+  handleCeremonyEnd(reason, words, message = null) { handleCeremonyEnd(this, reason, words, message); }
 
   showTerminalNotice(title, message) { showTerminalNotice(this, title, message); }
 
@@ -455,13 +458,16 @@ export class BirthCeremony {
         evolutionStage: 1
       };
 
-      // Store companion data (wallet-namespaced via companion-data helper)
+      // Store companion data (wallet-namespaced + current window binding so a 2nd neuma opens itself)
       setActiveCompanion(companion);
+      setWindowCompanion(companion);
       setBirthTime(this.ceremonyData.timestamp);
 
-      // Add to this wallet's roster if not already there
+      // Add to this wallet's roster if not already there (keyed by neumaId first)
       const roster = getRoster();
-      if (!roster.find(c => c.name === companion.name)) {
+      const exists = roster.find((c) => (companion.neumaId && c.neumaId === companion.neumaId)
+        || (!companion.neumaId && c.name === companion.name));
+      if (!exists) {
         roster.push(companion);
         setRoster(roster);
       }

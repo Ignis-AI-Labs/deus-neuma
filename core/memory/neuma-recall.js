@@ -80,8 +80,12 @@ class NeumaRecall {
   // own turns) and writers that never touch this cache (the REST route, an
   // import) change the store too, so a hot index is only as fresh as the stamp
   // it was built under. An unreadable store answers null, never a throw.
-  _storeStamp(neumaId) {
-    return neumaWorkspace.memoryStoreStamp(neumaId, 'observations').catch(() => null);
+  async _storeStamp(neumaId) {
+    const isCont = process.env.NEUMA_RECALL_SOURCE === 'continuity';
+    const raw = isCont
+      ? await neumaWorkspace.continuityStoreStamp(neumaId, 'episodic').catch(() => null)
+      : await neumaWorkspace.memoryStoreStamp(neumaId, 'observations').catch(() => null);
+    return `${isCont ? 'c' : 'o'}:${raw ?? 'none'}`;
   }
 
   // impure — build (or rebuild) one neuma's index from its encrypted workspace
@@ -292,9 +296,11 @@ class NeumaRecall {
     this._compareShadow(index, lexicalLists, fused, { space, asOf, fallbackToGeneral, limit });
     const byId = new Map(docs.map((d) => [d.id, d]));
     const activeId = normalizeSpace(space).id;
-    // anchor/noteRef ride so a surfaced memory can be offered as a mem_ link
-    // (memory links, mind-gate-settings.js) — additive; the text render ignores them.
-    const shape = (d, score) => ({ score, memory: d.memory, timestamp: d.timestamp, occurredAt: d.occurredAt, emotion: d.emotion, anchor: d.anchor || null, noteRef: d.noteRef || null });
+    // anchor/noteRef/epistemic ride so surfaced memories keep refs and epistemic standing.
+    const shape = (d, score) => ({
+      score, memory: d.memory, timestamp: d.timestamp, occurredAt: d.occurredAt, emotion: d.emotion,
+      anchor: d.anchor || null, noteRef: d.noteRef || null, ...(d.epistemic ? { epistemic: d.epistemic } : {}),
+    });
 
     // Pass 1 — the active space (validity-gated), in fusion order.
     const results = [];
@@ -432,7 +438,7 @@ class NeumaRecall {
   async compact(neumaId, opts = {}) {
     if (!neumaId) return [];
     const observations = await neumaWorkspace.listObservations(neumaId);
-    const docs = buildDocs(observations);
+    const docs = buildDocs(observations).filter((d) => isValidAt(d));
     const docToObs = new Map(docs.map((d) => [d.id, d.obsId]));
     const communities = buildCommunities(docs, opts).map((c) => ({
       ...c,
@@ -454,7 +460,7 @@ class NeumaRecall {
   async compactIfDrifted(neumaId) {
     if (!neumaId) return false;
     const observations = await neumaWorkspace.listObservations(neumaId);
-    const currentIds = buildDocs(observations).map((d) => d.obsId).filter((x) => x != null).sort();
+    const currentIds = buildDocs(observations).filter((d) => isValidAt(d)).map((d) => d.obsId).filter((x) => x != null).sort();
     const cached = await neumaWorkspace.readCommunities(neumaId);
     const cachedIds = cached.flatMap((c) => (Array.isArray(c.memberIds) ? c.memberIds : [])).sort();
     if (currentIds.length === cachedIds.length && currentIds.every((id, i) => id === cachedIds[i])) {

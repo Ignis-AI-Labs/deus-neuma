@@ -29,8 +29,8 @@ const log = createLogger('Portal');
  * @param {{context?: object[], signal?: AbortSignal, onFirstChunk?: () => void, turnId?: string}} [opts]
  * @returns {Promise<{utteranceRef: string|null, pcm: Buffer, sampleRate: number}>}
  */
-export const synthesizeAndEmit = async (ws, companionName, text, voice, {
-  context = [], signal, onFirstChunk, turnId,
+export const emitAudioChunks = async (chunks, {
+  ws, companionName, onFirstChunk, turnId,
 } = {}) => {
   // S-20 latency instrumentation: time to the FIRST audio chunk of this
   // sentence (timings only — never text, never PCM; threat control #5).
@@ -39,8 +39,23 @@ export const synthesizeAndEmit = async (ws, companionName, text, voice, {
   const pcm = [];
   let utteranceRef = null;
   let sampleRate = 24_000;
-  for await (const chunk of synthesizeVoice({ text, voice, context, signal })) {
-    if (chunk.bytes.length === 0) continue;
+  for await (const chunk of chunks) {
+    if (chunk.bytes.length === 0) {
+      if (chunk.final && firstChunkLogged) {
+        _safeSend(ws, {
+          type: 'voice:audio',
+          companion: companionName,
+          bytes: '',
+          format: chunk.format,
+          sampleRate: chunk.sampleRate,
+          channels: chunk.channels,
+          sequence: chunk.sequence,
+          final: true,
+          ...(turnId ? { turnId } : {}),
+        });
+      }
+      continue;
+    }
     utteranceRef = chunk.utteranceRef ?? utteranceRef;
     sampleRate = chunk.sampleRate;
     pcm.push(Buffer.from(chunk.bytes));
@@ -74,3 +89,9 @@ export const synthesizeAndEmit = async (ws, companionName, text, voice, {
   }
   return { utteranceRef, pcm: Buffer.concat(pcm), sampleRate };
 };
+
+export const synthesizeAndEmit = async (ws, companionName, text, voice, {
+  context = [], signal, onFirstChunk, turnId,
+} = {}) => emitAudioChunks(synthesizeVoice({ text, voice, context, signal }), {
+  ws, companionName, onFirstChunk, turnId,
+});

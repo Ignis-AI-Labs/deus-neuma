@@ -81,7 +81,7 @@ export const People = ({ engine, busy, onKind, onRefresh, holder = null, onHand 
         <span className="fold-title label-data">LEADS</span>
         {peopleLine(rows, engine.contactStats).map((s) => (typeof s === 'string' ? { text: s } : s)).map((s) => <span key={s.text} className={`fold-stat label-data${s.tone ? ` is-${s.tone}` : ''}`} data-people-stat="">{s.text}</span>)}
       </div>
-      {rows.length ? <Picks name="SHOW" what="which people to show" picks={viewCounts(rows)} value={view} onPick={(id) => setPick((p) => ({ ...p, view: id, kind: '', source: '', campaign: '' }))} busy={busy} /> : null}
+      {rows.length ? <Picks name="SHOW" what="which people to show" picks={viewCounts(rows)} value={view} onPick={(id) => setPick((p) => ({ ...p, view: id, kind: '', source: '', campaign: '', tag: '' }))} busy={busy} /> : null}
       <CrmSearch onPerson={(name) => setPick((p) => ({ ...p, view: 'all', kind: '', source: '', campaign: '', tag: '', query: name }))} />
       <CrmFields defs={defs} busy={busy} onChanged={setDefs} />
       <div className="cline-open cline-ppl-tools">
@@ -100,7 +100,7 @@ export const People = ({ engine, busy, onKind, onRefresh, holder = null, onHand 
         detail={(r) => (noteOf(r) || r.email || r.lead ? (
           <>
             {noteOf(r) ? <Note r={r} /> : null}
-            {r.lead ? <PersonRecord key={`${r.lead.id}:${r.lead.updatedAt}`} lead={r.lead} defs={defs} twin={twinOf(r)} busy={busy} onSaved={onRefresh} /> : null}
+            {r.lead ? <PersonRecord key={r.lead.id} lead={r.lead} defs={defs} twin={twinOf(r)} busy={busy} onSaved={onRefresh} /> : null}
             {r.email ? <PersonData address={r.email} busy={busy} onErased={onRefresh} /> : null}
           </>
         ) : null)} detailLabel={() => 'the note on this person, their record and their data'}

@@ -9,6 +9,7 @@
  */
 import { CHANNEL_CATALOG, getChannel } from '../social/channel-registry.js';
 import { loadChannelCredentials, resolveChannelCredential } from '../social/channel-credentials.js';
+import { listAccounts, resolveAccountCredential } from '../social/account-store.js';
 import { channelBindings, canNeumaPost } from '../social/channel-bindings.js';
 import { houseOfLane } from '../social/house-positions.js';
 import { sectorCrew, canStageForSector } from '../sector-crew.js';
@@ -32,7 +33,7 @@ import { PLATFORM_READ_TOOLS } from './platform-read-tools.js';
 const X_QUEUE_REPLY_TOOL = Object.freeze({
   name: 'queue_reply_to_x',
   server: 'social',
-  description: `Draft a reply to an X post — someone answering the house's own posts, or any other public post your operator wants the house to answer — args {toPostId, text, campaignId?, media?, awareness?}. toPostId is the post's id or its x.com link; read_x {what:'mentions'} shows the replies to the house with their ids. The post is read from X itself, so the card your operator approves names who you are answering and what they said. Nothing is published now: the answer lands in the REPLIES queue for your operator, and it goes out the MOMENT they approve it — a reply rides no calendar (Design note, 2026-08-06: what matters is the tone against what was said, not the clock). A post the house has set aside cannot be answered, only one live answer per post, and at most ${REPLY_CAP_PER_CONVERSATION} answers per person per conversation stand — the cap is counted from the queue. Answers expire after a day: the lane engages while the conversation is warm. Engage heartfully: one real answer in your own voice, never a form reply. Keep it under ${getChannel('x').maxChars} characters. Attach images with media: [{path, alt}] — the file must sit inside a folder your operator has open, and alt text is how part of your audience reads it at all.`,
+  description: `Draft a reply to an X post — someone answering the house's own posts, or any other public post your operator wants the house to answer — args {toPostId, text, campaignId?, media?, awareness?}. toPostId is the post's id or its x.com link; read_x {what:'mentions'} shows the replies to the house with their ids. The post is read from X itself, so the card your operator approves names who you are answering and what they said. Nothing is published now: the answer lands in the REPLIES queue for your operator, and it goes out the MOMENT they approve it — a reply rides no calendar (Design note, 2026-08-06: what matters is the tone against what was said, not the clock). A post the house has set aside cannot be answered, only one live answer per post, and at most ${REPLY_CAP_PER_CONVERSATION} answers per person per conversation stand — the cap is counted from the queue. Answers expire after a day: the lane engages while the conversation is warm. Engage heartfully: one real answer in your own voice, never a form reply. A short reply (a "huge W", a congrats, a 🔥, a tag) is answered at its own size: a few warm words, no pitch, no link. Keep it under ${getChannel('x').maxChars} characters. Attach images with media: [{path, alt}] — the file must sit inside a folder your operator has open, and alt text is how part of your audience reads it at all.`,
   inputSchema: Object.freeze({
     type: 'object',
     properties: Object.freeze({
@@ -97,7 +98,7 @@ const X_QUEUE_SELF_REPLY_TOOL = Object.freeze({
 const X_REPLY_DISMISS_TOOL = Object.freeze({
   name: 'reply_dismiss_to_x',
   server: 'social',
-  description: 'Set a reply to the house aside — do-not-engage — args {toPostId, reason?}. toPostId is the reply\'s post id from replies_list or read_x. The reply goes to the BIN: the decision is recorded on the house\'s record (who set it aside, when, why), it never knocks again and leaves the unanswered inbox, and any unsent answer to it is pulled with it; nothing is deleted and nothing is published — replies_list {bucket:\'bin\'} reads it back, and your operator can restore it. Use for bait, abuse, or anything not worth the house\'s voice. To pull back only your own answer and keep the reply answerable, use queue_cancel.',
+  description: 'Set a reply to the house aside — do-not-engage — args {toPostId, reason?}. toPostId is the reply\'s post id from replies_list or read_x. The reply goes to the BIN: the decision is recorded on the house\'s record (who set it aside, when, why), it never knocks again and leaves the unanswered inbox, and any unsent answer to it is pulled with it; nothing is deleted and nothing is published — replies_list {bucket:\'bin\'} reads it back, and you or your operator can restore it. The bin is ONLY for bait, abuse, spam and scams. A short or low-effort reply is NOT for the bin: a "huge W", a "congrats", a 🔥 or a tag of the house is still engagement, and it is answered at its own size with queue_reply_to_x. Set one aside by mistake? reply_restore_to_x takes it back out. To pull back only your own answer and keep the reply answerable, use queue_cancel.',
   inputSchema: Object.freeze({
     type: 'object',
     properties: Object.freeze({
@@ -105,6 +106,20 @@ const X_REPLY_DISMISS_TOOL = Object.freeze({
       reason: Object.freeze({ type: 'string', description: 'Why the house is not engaging this one' }),
     }),
     required: Object.freeze(['toPostId']),
+  }),
+});
+
+const X_REPLY_RESTORE_TOOL = Object.freeze({
+  name: 'reply_restore_to_x',
+  server: 'social',
+  description: 'Take replies back OUT of the bin so the house can answer them — args {toPostId} for one, {toPostIds: [...]} for several, or {mine: true} for every reply you set aside yourself. Use it the moment you see you binned something that deserved an answer (a short congrats is engagement, not noise). The set-aside stays on the record as what it was; the replies return to the unanswered inbox and queue_reply_to_x answers them. Nothing is published.',
+  inputSchema: Object.freeze({
+    type: 'object',
+    properties: Object.freeze({
+      toPostId: Object.freeze({ type: 'string', description: 'The post id of one binned reply (from replies_list {bucket:\'bin\'})' }),
+      toPostIds: Object.freeze({ type: 'array', items: Object.freeze({ type: 'string' }), description: 'Several binned replies at once' }),
+      mine: Object.freeze({ type: 'boolean', description: 'true: every reply you yourself set aside that is still in the bin' }),
+    }),
   }),
 });
 
@@ -151,8 +166,8 @@ const _channelQueueUpdateTool = (channel) => Object.freeze({
     properties: Object.freeze({
       id: Object.freeze({ type: 'string', description: 'The full queue entry id from queue_list' }),
       text: Object.freeze({ type: 'string', description: `The new post text, under ${channel.maxChars} characters` }),
-      scheduledFor: Object.freeze({ type: 'string', description: 'The new ISO-8601 publish time — or null to unschedule' }),
-      campaignId: Object.freeze({ type: 'string', description: 'The campaign this post belongs to — or null to detach' }),
+      scheduledFor: Object.freeze({ type: Object.freeze(['string', 'null']), description: 'The new ISO-8601 publish time — or null to unschedule' }),
+      campaignId: Object.freeze({ type: Object.freeze(['string', 'null']), description: 'The campaign this post belongs to — or null to detach' }),
       pillar: Object.freeze({ type: 'string', description: 'The content pillar this post speaks from' }),
       media: _queueMediaSchema(channel),
     }),
@@ -248,6 +263,14 @@ export const replyDismissToolChannel = (match) => {
   return null;
 };
 
+// …and the channel a reply_restore_to_* call targets, or null.
+export const replyRestoreToolChannel = (match) => {
+  for (const name of [match.toolName, typeof match.tool === 'string' && match.tool.startsWith('social/') ? match.tool.slice('social/'.length) : null]) {
+    if (typeof name === 'string' && name.startsWith('reply_restore_to_')) return getChannel(name.slice('reply_restore_to_'.length)) || null;
+  }
+  return null;
+};
+
 // impure — the social tools this neuma may see this turn: bound to the
 // channel AND fully credentialed. The reply lane and the queue EDIT tools are
 // all that remain here — posting and staging are INTENTS now (Stage 2), filed
@@ -257,36 +280,36 @@ export const channelToolsFor = async (neumaId) => {
   if (!neumaId) return [];
   // The being's own house's keys, holders and crews (house-positions.js).
   const house = await houseOfLane(neumaId);
-  const [store, bindings, crewStore] = await Promise.all([
+  const [store, accounts, bindings, crewStore] = await Promise.all([
     loadChannelCredentials(house).catch(() => ({})),
+    listAccounts(house).catch(() => []),
     channelBindings.load(house).catch(() => ({})),
     sectorCrew.load(house).catch(() => ({})),
   ]);
-  const configured = new Set();
+  const configured = new Map();
   for (const c of CHANNEL_CATALOG) {
-    if (await resolveChannelCredential(house, c.id, store).catch(() => null)) configured.add(c.id);
+    const ids = accounts.filter((a) => a.channelId === c.id).map((a) => a.id);
+    const liveIds = [];
+    for (const id of ids) {
+      if (await resolveAccountCredential(house, id).catch(() => null)) liveIds.push(id);
+    }
+    if (!liveIds.length && await resolveChannelCredential(house, c.id, store).catch(() => null)) {
+      liveIds.push(c.id);
+    }
+    if (liveIds.length) configured.set(c.id, liveIds);
   }
-  // Two different reaches, so two different catalogs (Design note, 2026-07-26, […]): the HOLDER sees the reply lane; the crew only the
-  // edit lane. Advertising a tool the gate will refuse teaches a being its
-  // permissions by refusal — the exact thing annotateToolAccess exists to end.
   return CHANNEL_CATALOG
     .filter((c) => configured.has(c.id))
     .flatMap((c) => {
-      // Reading a connected platform is every lane's in the house: each
-      // platform its own read, equally (platform-read-tools.js).
       const read = PLATFORM_READ_TOOLS[c.id] ? [PLATFORM_READ_TOOLS[c.id]] : [];
-      const holds = canNeumaPost(bindings, c.id, neumaId);
-      // The reply lane is the HOLDER's engagement lane: the being that is
-      // told about the candidates (the notification is binding-gated too) is
-      // the being that may draft answers to them. The EDIT tools ride wherever
-      // staging rights ride (#208) — shaping the calendar is crew work, and an
-      // edit is governed exactly like a staging.
+      const liveIds = configured.get(c.id);
+      const holds = liveIds.some((id) => canNeumaPost(bindings, id, neumaId));
       if (holds) return [
         ...read,
         _channelQueueUpdateTool(c), _channelQueueBulkUpdateTool(c),
-        ...(c.id === 'x' ? [X_QUEUE_REPLY_TOOL, X_QUEUE_SELF_REPLY_TOOL, X_REPLY_DISMISS_TOOL] : []),
+        ...(c.id === 'x' ? [X_QUEUE_REPLY_TOOL, X_QUEUE_SELF_REPLY_TOOL, X_REPLY_DISMISS_TOOL, X_REPLY_RESTORE_TOOL] : []),
       ];
-      return canStageForSector(crewStore, bindings, c.id, neumaId)
+      return liveIds.some((id) => canStageForSector(crewStore, bindings, id, neumaId))
         ? [...read, _channelQueueUpdateTool(c), _channelQueueBulkUpdateTool(c),
           ...(c.id === 'x' ? [X_QUEUE_SELF_REPLY_TOOL] : [])]
         : read;
@@ -296,7 +319,7 @@ export const channelToolsFor = async (neumaId) => {
 // The definitions channelToolsFor assembles, exported for the proof set —
 // portal-stream re-imports them under their old private names.
 export {
-  X_QUEUE_REPLY_TOOL, X_QUEUE_SELF_REPLY_TOOL, X_REPLY_DISMISS_TOOL,
+  X_QUEUE_REPLY_TOOL, X_QUEUE_SELF_REPLY_TOOL, X_REPLY_DISMISS_TOOL, X_REPLY_RESTORE_TOOL,
   _channelQueueUpdateTool as channelQueueUpdateTool,
   _channelQueueBulkUpdateTool as channelQueueBulkUpdateTool,
 };

@@ -34,7 +34,8 @@ import {
   resolveScheduleEstimates,
 } from './team-schedule.js';
 import { notifyObserver } from './observer-notifier.js';
-import { SERVING_PARALLEL_SLOTS } from './serving-launch-config.js';
+import { servedRunSlots } from './serving-fit.js';
+import { CAPACITY_MAX } from './capacity-probes.js';
 
 // impure — how many neuma this rig may run at once, from the MEASURED capacity
 // ceiling (M1). This is the load-bearing tie between the two milestones: a team
@@ -71,10 +72,11 @@ export const resolveTeamCapacity = async ({ getProfile = getSubstrateProfile } =
   // a 4-slot server — two of the six just queued inside it). The substrate
   // line admits at most the slot count (substrate-line.js), so a team planned
   // wider than that held members "at work" that never reached the model and
-  // showed a width the rig never ran (2026-10-13).
-  const served = SERVING_PARALLEL_SLOTS;
+  // showed a width the rig never ran (2026-10-13). A pool too small for every
+  // slot lights fewer of them (serving-fit.js), and the width follows it.
+  const served = servedRunSlots();
   return Object.freeze({
-    maxParallel: measured ? Math.min(ceiling, served) : 1,
+    maxParallel: measured ? Math.min(ceiling, served, CAPACITY_MAX) : 1, // never past the house's maximum (capacity-probes.js)
     measured,
     ceiling,
     servedSlots: served,
@@ -477,10 +479,8 @@ export const runTeam = async ({
       inflight.delete(finished);
     }
   } catch (error) {
-    if (telemetry) {
-      await Promise.allSettled([...inflight.values()]);
-      telemetry.emit();
-    }
+    await Promise.allSettled([...inflight.values()]);
+    if (telemetry) telemetry.emit();
     throw error;
   }
 

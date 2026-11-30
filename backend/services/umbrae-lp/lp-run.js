@@ -20,7 +20,6 @@ import { checkLpIntent, classifyDeposit, classifyLpTransaction, UMBRAE_BASE } fr
 import { lpBase } from './lp-base.js';
 import { callUmbrae } from './umbrae-lp-client.js';
 import { umbraeKeyFor } from './lp-enroll.js';
-import { signLpTransaction } from './lp-signer.js';
 import { lpSigner } from './lp-wallet.js';
 import { readLpBudget, addPendingDeposit, takePendingDeposit } from './lp-budget.js';
 import { tellDepositWaiting } from './lp-report.js';
@@ -28,14 +27,12 @@ import { bookAct } from './lp-book.js';
 import { signalWake } from '../house-clock/wake-signal.js';
 import { poolBaseFactorOnChain, poolTokensOnChain, positionOnChain, quoteDepositOnChain, quoteExitOnChain, tokenDecimalsOnChain, tokenSymbolOnChain } from './lp-quotes.js';
 import { independentBudgetFigures, depositWithinSnapshot } from './lp-budget-independent.js';
-import { guardLpExecution, recordLpBroadcast, settleLpExecution } from './lp-executions.js';
-import { proveLpReceipt } from './lp-receipt-proof.js';
 import { assertLpNotPaused, reserveCapitalAssets } from './lp-capital-controls.js';
-import { broadcastLpTransaction, prepareLpBroadcast } from './lp-broadcast.js';
 import { readAgentVault } from '../agent-vault/vault-store.js';
-import { createLogger } from '../logger.js';
+import { tokenLabel } from './lp-tokens.js';
+import { signSendWait } from './lp-tx-executor.js';
 
-const log = createLogger('LpRun');
+export { signSendWait };
 
 /** What a house member may ask, and Umbrae's name for each. */
 export const LP_ACTIONS = Object.freeze({ open: 'create', add: 'add_liquidity', claim: 'claim_fees', withdraw: 'decrease_by_percent', close: 'close' });
@@ -47,7 +44,6 @@ const AMOUNT = /^\d{1,30}(\.\d{1,18})?$/;
 const TOKEN_ID = /^\d{1,78}$/;
 
 const refuse = (reason, extra = {}) => Object.freeze({ ok: false, reason, ...extra });
-const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 // pure — the asked action checked and normalised, or the reason it is not one.
 const readAction = (action) => {
@@ -108,69 +104,6 @@ export const keyedCaller = (neumaId, firstKey) => {
   };
 };
 
-// impure — sign one Umbrae-built transaction, hand the bytes to Umbrae, and
-// wait until both Umbrae and our own Base node have it confirmed. (Shared with lp-pool.js.)
-export const signSendWait = async ({ signer, provider, keyed, pollMs, neumaId, receiptProvider, receiptConfirmations, vault }, tx, asked, maxApprove) => {
-  const evidence = { secondary: receiptProvider, minConfirmations: receiptConfirmations, timeoutMs: 120000 };
-  const ready = await prepareLpBroadcast({ neumaId });
-  if (!ready.ok) return refuse(ready.reason);
-  const guard = await guardLpExecution({ neumaId, tx, asked, provider, ...evidence });
-  if (!guard.ok) return guard;
-  const signed = await signLpTransaction({ signer, provider, tx, asked, maxApprove, vault });
-  if (!signed.ok) return signed;
-  const recorded = await recordLpBroadcast({ neumaId, actionHash: guard.actionHash, signed });
-  if (!recorded.ok) return recorded;
-  const mark = (state) => settleLpExecution({ neumaId, actionHash: guard.actionHash, state }).catch((error) => {
-    log.error('LP execution settlement was not written', { neumaId, state, error: error.message });
-  });
-  const sent = await broadcastLpTransaction({
-    neumaId, signed, provider,
-    keyedSend: () => keyed('send', { signedTransaction: signed.signedTransaction, walletAddress: signer.address }),
-  });
-  if (!sent.ok) {
-    const uncertain = sent.sent !== false;
-    await mark(uncertain ? 'unknown' : 'aborted');
-    return refuse(sent.reason, { txHash: signed.hash, ...(uncertain ? { uncertain: true } : {}) });
-  }
-  for (let attempt = 0; attempt < 60; attempt += 1) {
-    const status = await keyed('status', { txHash: signed.hash });
-    if (!status.ok) {
-      await mark('unknown');
-      return refuse(status.error, { txHash: signed.hash, uncertain: true });
-    }
-    if (status.payload?.confirmationStatus === 'failed') {
-      const receipt = await provider.send('eth_getTransactionReceipt', [signed.hash]).catch(() => null);
-      if (receipt && Number(receipt.status) === 0) {
-        await mark('reverted');
-        return refuse('Base ran the transaction and it failed. Nothing moved.', { txHash: signed.hash });
-      }
-      await mark('unknown');
-      return refuse('The transaction failure is not yet confirmed by our Base node.', { txHash: signed.hash, uncertain: true });
-    }
-    if (status.payload?.confirmationStatus === 'confirmed') {
-      const receipt = await provider.waitForTransaction(signed.hash, 1, 60000).catch(() => null);
-      if (!receipt) {
-        await mark('unknown');
-        return refuse('Umbrae confirmed the transaction but our Base node has not shown it yet.', { txHash: signed.hash, uncertain: true });
-      }
-      if (Number(receipt.status) !== 1) {
-        await mark('reverted');
-        return refuse('Base included the transaction but it reverted. No intended action completed.', { txHash: signed.hash });
-      }
-      const proof = await proveLpReceipt({ primary: provider, hash: signed.hash, ...evidence });
-      if (!proof.ok) {
-        await mark('unknown');
-        return refuse('The transaction has not been independently confirmed yet. Reconcile its hash before trying again.', { txHash: signed.hash, uncertain: true });
-      }
-      await mark('confirmed');
-      return Object.freeze({ ok: true, txHash: signed.hash });
-    }
-    await wait(pollMs);
-  }
-  await mark('unknown');
-  return refuse('The transaction was sent and is still not confirmed.', { txHash: signed.hash, uncertain: true });
-};
-
 const APPROVAL_CALLS = new ethers.Interface([
   'function approve(address spender, uint256 amount)',
   'function setApprovalForAll(address spender, bool approved)',
@@ -203,7 +136,7 @@ const revokeGrantedApprovals = async (ctx, steps, pool) => {
 const budgetGate = async (neumaId, keyed, action, fields, raw, provider) => {
   const budgetUsd = await readLpBudget(neumaId);
   if (budgetUsd === null) return null;
-  const held = await keyed('positions', {});
+  const held = await keyed('positions', { walletAddress: fields.walletAddress });
   const figures = held.ok
     ? await independentBudgetFigures({ provider, fields, raw, wallet: action.walletAddress ?? fields.walletAddress, positionsPayload: held.payload })
     : null;
@@ -216,7 +149,9 @@ const budgetGate = async (neumaId, keyed, action, fields, raw, provider) => {
   if (deposit === null || deployed === null) return refuse(reason);
   const depositUsd = ethers.formatUnits(deposit, 6);
   const { type, pool, tokenId, amountX, amountY, strategy, binRange } = action;
-  const [tokenXSymbol, tokenYSymbol] = await Promise.all([tokenSymbolOnChain(provider, fields.tokenX), tokenSymbolOnChain(provider, fields.tokenY)]);
+  const [rawSymX, rawSymY] = await Promise.all([tokenSymbolOnChain(provider, fields.tokenX), tokenSymbolOnChain(provider, fields.tokenY)]);
+  const tokenXSymbol = tokenLabel(ethers.getAddress(fields.tokenX), rawSymX);
+  const tokenYSymbol = tokenLabel(ethers.getAddress(fields.tokenY), rawSymY);
   const request = await addPendingDeposit(neumaId, { action: { type, pool, tokenId, amountX, amountY, strategy, binRange, tokenXSymbol, tokenYSymbol }, depositUsd, reason });
   await tellDepositWaiting(neumaId, request);
   return refuse(`${reason} It is waiting for the operator's answer.`, { pending: true, requestId: request.id });
@@ -307,7 +242,7 @@ const actOnce = async (neumaId, action, { operatorApproved = false, expectedDepo
     }
   }
   if (isDeposit && expectedDepositUsd !== null) {
-    const held = await keyed('positions', {});
+    const held = await keyed('positions', { walletAddress: fields.walletAddress });
     const figures = held.ok
       ? await independentBudgetFigures({ provider: base, fields, raw, wallet: action.walletAddress ?? fields.walletAddress, positionsPayload: held.payload })
       : null;
@@ -331,7 +266,7 @@ const actOnce = async (neumaId, action, { operatorApproved = false, expectedDepo
   try {
     plan = isDeposit
       ? await quoteDepositOnChain(base, fields, asked, raw)
-      : await quoteExitOnChain(base, { ...asked, walletAddress: signer.address });
+      : await quoteExitOnChain(base, { ...asked, walletAddress: fields.walletAddress });
   } catch (error) {
     return refuse(`Base could not establish this action's economic terms: ${error.message}`);
   }

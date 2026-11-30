@@ -61,6 +61,7 @@ export const approveThreadIn = (entries, id, { decidedBy, textsSeen = {}, mediaS
   if (drafts.length === 0) return { error: 'nothing in this thread awaits approval' };
   for (const [n, e] of members.entries()) {
     if (e.status !== 'draft') continue;
+    if (e.placeholder) return { error: `post ${n + 1} of the thread is still a placeholder — edit real copy in before approving` };
     if (textsSeen[e.id] !== e.text) return { error: `post ${n + 1} of the thread changed since you read it — nothing was approved; read it again` };
     const moved = seenRefusal(e, { textSeen: textsSeen[e.id], mediaSeen: mediaSeen?.[e.id] });
     if (moved) return { error: `post ${n + 1} of the thread: ${moved} — nothing was approved` };
@@ -71,6 +72,7 @@ export const approveThreadIn = (entries, id, { decidedBy, textsSeen = {}, mediaS
     e.status = 'approved';
     e.decidedBy = String(decidedBy || '');
     e.decidedAt = now.toISOString();
+    delete e.decidedUnder;
   }
   return { approved: drafts };
 };

@@ -36,7 +36,7 @@ export const BANNED = Object.freeze([
 const text = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
 /** The longest each field may be, in characters. A plan's offer is the whole of what we offer, so it has room. */
 export const FIELD_MAX = Object.freeze({ need: 600, offer: 1500, ask: 300, delivers: 300, signature: 600, subject: 200, hook: 600, why: 400, emailOffer: 800 });
-const CARD_MAX = Object.freeze({ email: 200, name: 80, role: 160, company: 160, what: 600, now: 700, when: 60, where: 160, need: 600 });
+const CARD_MAX = Object.freeze({ email: 200, name: 80, role: 160, company: 160, what: 600, now: 700, when: 60, where: 160, need: 600, formed: 300 });
 const tooLong = (name, value, max) => (value.length > max ? [`${name}: ${value.length} characters, and the most it may be is ${max} — shorten it; nothing is cut for you`] : []);
 const words = (s) => String(s ?? '').trim().split(/\s+/).filter(Boolean);
 const https = (u) => /^https:\/\/[^\s/]+\.[^\s]+$/i.test(String(u ?? ''));
@@ -81,15 +81,19 @@ export const makeResearch = (f) => {
     email: text(f?.email).toLowerCase(), name: text(f?.name), role: text(f?.role), company: text(f?.company),
     what: text(f?.what), now: text(f?.now), when: text(f?.when), where: text(f?.where), need: text(f?.need),
     sources: [...new Set((Array.isArray(f?.sources) ? f.sources : []).map((s) => text(s)))],
+    ...(text(f?.formed) ? { formed: text(f.formed) } : {}),
   };
   const nameWords = words(card.name).length;
   const problems = [
     // Kept whole or refused, never cut (FIELD_MAX above says why).
-    ...Object.entries(CARD_MAX).flatMap(([field, max]) => tooLong(field, card[field], max)),
+    ...Object.entries(CARD_MAX).flatMap(([field, max]) => tooLong(field, card[field] ?? '', max)),
     ...(card.sources.length > 6 ? [`sources: ${card.sources.length} pages, and a card holds at most 6 — keep the ones each part was read on`] : []),
     ...card.sources.flatMap((src, i) => tooLong(`sources[${i}]`, src, 500)),
     ...(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(card.email) ? ['email: the address this card is about'] : []),
-    ...(nameWords < 2 || nameWords > 5 ? ['name: WHO — the person\'s full name, as their own pages write it'] : []),
+    // A FOUNDER WHO GOES BY A HANDLE IS FINE (Design note, 2026-11-26: […]). A one-word name is taken as they write it; then what the company IS
+    // matters more, so where it is formed is owed.
+    ...(nameWords < 1 || nameWords > 5 ? ['name: WHO — the person\'s name as their own pages write it (a handle or pseudonym stands, as they sign it)'] : []),
+    ...(nameWords === 1 && (card.formed ?? '').length < 10 ? ['formed: this person goes by one name, so say WHERE THE COMPANY IS FORMED and how it is structured — the legal entity and its jurisdiction as its terms, privacy or legal page states it ("Stonk Labs Ltd, British Virgin Islands"), or "no entity stated" with the pages you checked. Its country is put to the never-list before anything is sent'] : []),
     ...(card.role.length < 2 ? ['role: WHO — what they are at the company'] : []),
     ...(card.company.length < 2 ? ['company: the company\'s name'] : []),
     ...(card.what.length < 15 ? ['what: WHAT the company does, in one sentence'] : []),
@@ -129,9 +133,35 @@ export const titleCase = (s) => {
 /** pure — the reason a subject gives, without the company's name if the seat put it in front itself. */
 export const subjectReason = (company, subject) => {
   const name = String(company ?? '').trim();
-  const s = text(subject);
-  return name && s.toLowerCase().startsWith(name.toLowerCase()) ? s.slice(name.length).replace(/^\s*[:|—–-]?\s*/, '') : s;
+  const lead = (s) => (name && s.toLowerCase().startsWith(name.toLowerCase()) ? s.slice(name.length) : null);
+  let s = text(subject);
+  // OUR NAME ONCE, THEIRS NEVER (Design note, 2026-11-26, reading […]: […]). A label in front of the reason
+  // ([…]) is dropped, and our own name said again inside it becomes […] or […].
+  if (lead(s) !== null && /^\s*[:|—–-]/.test(lead(s))) s = lead(s).replace(/^\s*[:|—–-]\s*/, '');
+  if (/[:|—–]\s/.test(s)) s = s.split(/[:|—–]\s+/).at(-1).trim();
+  // …and our name hung on the end ("Raising for Umbrae") says nothing the front did not.
+  if (name) { const cut = s.replace(new RegExp(`\\s+(?:for|at|by|with|from)\\s+${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'i'), ''); if (cut !== s) s = /^raising$/i.test(cut.trim()) ? 'We Are Raising' : cut.trim(); }
+  const rest = lead(s);
+  if (rest === null) return s;
+  if (/^\s+is\s/i.test(rest)) return `We Are ${rest.replace(/^\s+is\s+/i, '')}`;
+  if (/^['’]s\s/i.test(rest)) return `Our ${rest.replace(/^['’]s\s+/i, '')}`;
+  return rest.replace(/^\s*[:|—–-]?\s*/, '');
 };
+/** pure — a staged subject put right: […] → […]. One that is right stands as it is. */
+export const tidySubject = (subject) => {
+  const s = text(subject);
+  const cut = s.indexOf(': ');
+  if (cut < 1) return s;
+  const ours = s.slice(0, cut);
+  const said = s.slice(cut + 2).trim();
+  const reason = subjectReason(ours, s);
+  return reason && reason !== said ? subjectLine(ours, reason) : s;
+};
+// pure — their company's name, said in the subject: the words that are its own (not "Capital", "Ventures", "Labs" …).
+const KIND_WORDS = new Set(['capital', 'ventures', 'venture', 'partners', 'labs', 'lab', 'fund', 'funds', 'vc', 'group', 'the', 'team', 'inc', 'llc', 'ltd', 'co', 'company', 'management', 'holdings', 'global', 'digital', 'crypto', 'ai']);
+// Matched as the company writes it, capitals and all: a company called "Pier" is not named by "your pier".
+const theirName = (company) => words(String(company ?? '')).filter((w) => !KIND_WORDS.has(w.toLowerCase()) && w.length > 2).slice(0, 2).join(' ');
+const namesThem = (reason, company) => { const own = theirName(company); return Boolean(own) && /[A-Z]/.test(own) && words(String(reason)).join(' ').includes(own); };
 /** pure — the subject as it leaves: […]. */
 export const subjectLine = (company, subject) => `${String(company).trim()}: ${titleCase(subjectReason(company, subject))}`;
 
@@ -167,10 +197,13 @@ export const checkFormula = (fields, { card, plan, company = 'the company', othe
   return [
     ...tooLong('subject', f.subject, FIELD_MAX.subject), ...tooLong('hook', f.hook, FIELD_MAX.hook), ...tooLong('why', f.why, FIELD_MAX.why),
     ...tooLong('offer', f.offer, FIELD_MAX.emailOffer), ...tooLong('ask', f.ask, FIELD_MAX.ask),
-    ...(subjectWords < SUBJECT_WORDS[0] || subjectWords > SUBJECT_WORDS[1] ? [`subject: why we are writing, in ${SUBJECT_WORDS[0]} to ${SUBJECT_WORDS[1]} words — "${company}:" goes in front of it for you, with a capital on each major word ("${company}: ${funding ? 'Raising Our Seed Round' : 'Local AI for Your Team'}")`] : []),
-    ...(funding && reason && !RAISE.test(reason) ? [`subject: a funding campaign's subject says we are raising, so they see it at once ("${company}: Raising Our Seed Round") — "${reason}" does not`] : []),
+    ...(subjectWords < SUBJECT_WORDS[0] || subjectWords > SUBJECT_WORDS[1] ? [`subject: why we are writing, in ${SUBJECT_WORDS[0]} to ${SUBJECT_WORDS[1]} words — "${company}:" goes in front of it for you, with a capital on each major word (state THIS campaign's offer only, never another product)`] : []),
+    ...(namesThem(reason, card?.company) ? [`subject: never their company's name — they know who they are. "${company}:" opens it, then ${SUBJECT_WORDS[0]} to ${SUBJECT_WORDS[1]} words saying why we are writing for THIS campaign`] : []),
+    ...(funding && reason && !RAISE.test(reason) ? [`subject: a funding campaign's subject says we are raising, so they see it at once (naming the raise only as the approved facts state) — "${reason}" does not`] : []),
     ...(words(f.hook).length < 8 ? ['hook: one sentence on what they are doing now — it shows we know who they are'] : []),
     ...(f.hook && !shares(f.hook, `${card.now} ${card.what} ${card.company}`) ? ['hook: say what THEY are doing, from your research card (its "now" or "what") — it shares no word with it'] : []),
+    // THE HOOK IS ABOUT THEM, IN OUR VOICE (the sales bench, 2026-11-27: […] — their page's own […], copied, reads as if WE had bought it).
+    ...(/\b(we|our|ours|us)\b/i.test(text(f.hook)) ? ['hook: it is about THEM, said by us: no "we", "our" or "us" in it — their page\'s own "we" becomes their name or "you"'] : []),
     ...(words(f.why).length < 6 ? ['why: one sentence on why this concerns them, now — the reason they fit this campaign'] : []),
     ...(words(f.offer).length < 8 ? ['offer: what we have for their need, in their terms, with one proof from the approved facts'] : []),
     ...(!chosen ? [`askIndex: which of the campaign's asks this is (0 to ${plan.asks.length - 1})`] : []),

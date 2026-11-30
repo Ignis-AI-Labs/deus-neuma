@@ -17,8 +17,9 @@ const LONE_NUMBER = Object.freeze([/\b\d{8,}\b/, 'a long number that reads like 
 // An invoice honestly carries long numbers (an order, a purchase order, a licence): there a long
 // number is an account only when a banking word stands within a few words of it, on either side.
 const BANK_WORD = '(?:bank|account|acct|routing|sort[\\s-]?code|iban|swift|bic|aba)';
+const GROUPED_DIGITS = '\\d(?:[\\s-]?\\d){7,}';
 const NUMBER_BY_BANK_WORD = Object.freeze([
-  new RegExp(`\\b${BANK_WORD}\\b[^\\n]{0,40}?\\b\\d{8,}\\b|\\b\\d{8,}\\b[^\\n]{0,40}?\\b${BANK_WORD}\\b`, 'i'),
+  new RegExp(`\\b${BANK_WORD}\\b[^\\n]{0,40}?\\b${GROUPED_DIGITS}\\b|\\b${GROUPED_DIGITS}\\b[^\\n]{0,40}?\\b${BANK_WORD}\\b`, 'i'),
   'a long number beside banking words',
 ]);
 
@@ -47,13 +48,15 @@ const kindOf = (found) => {
  */
 const normalized = (text) => String(text ?? '').normalize('NFKC')
   .replace(/[。．｡]/g, '.')
-  .replace(/[\u00ad\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, '');
+  .replace(/[\p{Cf}\u034f\u180e\u2800]/gu, '');
 
 export const paymentShapesIn = (text, { loneNumbers = true } = {}) => {
   const whole = normalized(text).toUpperCase();
   const compact = whole.replace(/[\s-]+/g, '');
+  const compactAddr = whole.replace(/[\s._:/-]+/g, '');
   return [...ACCOUNT_SHAPES, loneNumbers ? LONE_NUMBER : NUMBER_BY_BANK_WORD]
-    .filter(([shape]) => shape.test(whole) || shape.test(compact)).map(([, words]) => words);
+    .filter(([shape], idx) => shape.test(whole) || shape.test(compact) || (idx === 0 && shape.test(compactAddr)))
+    .map(([, words]) => words);
 };
 
 /**

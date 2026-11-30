@@ -173,12 +173,13 @@ export const createChannelBridge = ({
     try {
       await streamConsciousness(entry.connection, {
         thought: event.text,
-        // The platform user is a visitor speaking through a channel — never
-        // the witness. sanitizeSpeaker guards this shape server-side.
-        speaker: {
-          name: event.user.name || `user ${event.user.id}`,
-          descriptor: `speaking from ${event.channelId}`,
-        },
+        // Only non-operator channel users carry a visitor speaker; the operator's own marked chat speaks as the operator.
+        ...(!operator ? {
+          speaker: {
+            name: event.user.name || `user ${event.user.id}`,
+            descriptor: `speaking from ${event.channelId}`,
+          },
+        } : {}),
       });
       // The complete frame follows the stream's resolution; a short grace
       // covers a lost frame without re-wedging the session.

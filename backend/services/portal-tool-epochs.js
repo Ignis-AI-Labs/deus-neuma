@@ -109,6 +109,27 @@ export const SPEECH_REPEAT_WINDOW = 3;
 const SPEECH_REPEAT_OVERLAP = 0.65;
 const SPEECH_REPEAT_MIN_WORDS = 8;
 
+/** Consecutive unproductive rounds (no world movement and no ok tool result) before silent-spin close. */
+export const SILENT_SPIN_LIMIT = 4;
+
+/** Note pushed when consecutive native/empty-speech tool rounds stall without any ok result or world movement. */
+export const SILENT_SPIN_CLOSE = 'Your last several tool rounds produced no successful result and changed nothing. '
+  + 'Do not retry the same failing or refused tool calls.\n\n'
+  + 'Answer directly now from the evidence already returned: explain what succeeded, what failed or was refused, '
+  + 'and what you need from your operator to proceed. Do not emit another tool call this turn.';
+
+/**
+ * pure — update the consecutive unproductive-round streak.
+ * A round resets the streak when the world moved (epoch bumped) or at least one tool returned status === 'ok'.
+ */
+export const nextUnproductiveRounds = (streak, { worldMoved = false, results = [] } = {}) => {
+  const anyOk = Array.isArray(results) && results.some((r) => r?.status === 'ok');
+  return (worldMoved || anyOk) ? 0 : (Number(streak) || 0) + 1;
+};
+
+/** pure — whether consecutive unproductive rounds have reached the silent-spin close threshold. */
+export const isSilentSpinStalled = (streak) => (Number(streak) || 0) >= SILENT_SPIN_LIMIT;
+
 /**
  * Did this round say what one of the last few already said? Pure. Verbatim
  * was the old bar, and a being PARAPHRASING its stuck plan slipped under it:

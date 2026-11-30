@@ -28,11 +28,11 @@ const position = (p) => Object.freeze({
 export const POSITIONS = Object.freeze([
   position({
     office: 'cos', plain: 'MANAGEMENT',
-    covers: 'Runs the house day to day: hands each seat its work and tracks it to done.',
+    covers: 'Sole organizer & communicating bridge of the house: directs every seat, orchestrates teams, bridges external models/terminals, and keeps the operator in command.',
     functions: [
       fn('model', 'COMPANY', 'What is true of each company, in one place: its business model (what it sells, who pays, what it costs, what objectively changes for the buyer) and the facts a buyer may be told. Everything said for a company starts here.', ['company/model']),
-      fn('staff', 'THE BOARD', 'Every task handed out, who holds it and where it stands.', ['staff/dispatch', 'staff/dispatch-update', 'staff/ack', 'board/add', 'board/update']),
-      // house/charter: a member sets the charter itself; house/wake: a member sets what wakes it (house-clock/wake-rules.js)
+      fn('staff', 'THE BOARD & ORCHESTRATION', 'Every task handed out, live team runs, external terminal bridge, and house review packets — CoS exclusive.', ['staff/dispatch', 'staff/dispatch-update', 'staff/ack', 'staff/bridge_terminal', 'board/add', 'board/update', 'team/run', 'team/tune', 'team/steer', 'team/stop', 'programme/open', 'programme/close', 'house/review-packet', 'house/seating', 'house/post', 'chat/send']),
+      // house/charter: CoS governs house-wide charter; house/wake: a member sets what wakes it (house-clock/wake-rules.js)
       fn('clock', 'HOUSE CLOCK', 'The house waking itself for its own work, under the charter.', ['house/charter', 'house/wake']),
     ],
     waiting: ['house-ask', 'charter', 'plan'],
@@ -48,7 +48,7 @@ export const POSITIONS = Object.freeze([
       fn('mailbox', 'MAILBOX', 'The house email account: who holds it, what was sent and what came back, kept in order under labels.', ['email/send'], ['check_email_inbox', 'read_email', 'list_email_labels', 'label_email']),
     ],
     connections: ['mail-watch', 'lead-sources'],
-    waiting: ['sales-facts', 'sales-audience', 'sales-list', 'business-model'],
+    waiting: ['sales-facts', 'sales-audience', 'sales-email', 'email-plan', 'business-model'],
   }),
   position({
     office: 'cmo', plain: 'MARKETING',
@@ -65,12 +65,13 @@ export const POSITIONS = Object.freeze([
     office: 'clo', plain: 'LAW',
     covers: 'Watches the law that touches the house; it flags and cites, a lawyer decides.',
     functions: [fn('legal', 'LEGAL', 'The legal posture, every matter, the watch and the second reader.', ['legal/scan', 'legal/assess', 'legal/file', 'registry/lookup'])],
+    waiting: ['legal-matter', 'legal-never-list'],
   }),
   position({
     office: 'cso', plain: 'SECURITY',
     covers: 'Guards the digital walls: what could be stolen, faked or broken, and who holds which key.',
     functions: [fn('security', 'SECURITY', 'The watch, every finding and the circuit breaker.', ['security/scan', 'security/assess', 'security/escalate', 'security/circuit-breaker', 'security/file-fix'])],
-    waiting: ['security'],
+    waiting: ['security', 'security-threat', 'security-tripwire'],
   }),
   position({
     office: 'cfo', plain: 'TREASURY',
@@ -79,7 +80,7 @@ export const POSITIONS = Object.freeze([
       fn('treasury', 'TREASURY', 'Spend requests, flags and invoices.', ['treasury/review', 'treasury/flag', 'treasury/invoice', 'treasury/invoice-paid']),
       fn('wallet', 'WALLET', 'What the house holds and every movement of it.'),
     ],
-    waiting: ['spend', 'treasury-flag'],
+    waiting: ['spend', 'treasury-flag', 'lp-deposit', 'lp-reward'],
   }),
   position({
     office: 'cao', plain: 'BOOKS',

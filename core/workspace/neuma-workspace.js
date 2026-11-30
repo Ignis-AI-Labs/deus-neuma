@@ -328,8 +328,8 @@ class NeumaWorkspace {
       try {
         const marker = JSON.parse(await fs.readFile(path.join(rootDir, name, 'lane.json'), 'utf8'));
         return marker && typeof marker.kind === 'string' && marker.kind !== 'neuma' ? null : name;
-      } catch {
-        return name; // no marker — a being's lane
+      } catch (err) {
+        return err?.code === 'ENOENT' ? name : null; // missing marker = legacy neuma; corrupt fails closed
       }
     }));
     return kept.filter(Boolean);

@@ -12,18 +12,20 @@ import { lpFundsAddress, readAgentVault } from '../agent-vault/vault-store.js';
 import { readLpBudget, listPendingDeposits } from './lp-budget.js';
 import { readLpCapitalControls } from './lp-capital-controls.js';
 import { houseRecipients } from './lp-house.js';
+import { tokenLabel } from './lp-tokens.js';
 import { positionStrings } from '../../../core/wallet/lp-book-math.js';
 
 // pure — one line per position, from Umbrae's positions answer.
 // (amounts in whole tokens: Umbrae gives raw units with each token's decimals, lp-book-math.js positionStrings)
 const brief = (v) => String(Number(Number(v).toPrecision(8)));
+const safeSym = (addr, raw, fallback) => (ethers.isAddress(addr) ? tokenLabel(ethers.getAddress(addr), raw ?? fallback) : (raw ?? fallback));
 const positionLines = (pools) => pools.flatMap((pool) => (pool?.positions?.userPositions ?? []).map((p) => {
   const d = p.positionData ?? {};
   const s = positionStrings(pool, d);
-  const name = pool.poolInfo?.name ?? pool.lbPairAddress;
   const [nameX, nameY] = String(pool.poolInfo?.name ?? '').split('-');
-  const x = pool.poolInfo?.tokenX?.symbol ?? (nameX || 'X');
-  const y = pool.poolInfo?.tokenY?.symbol ?? (nameY || 'Y');
+  const x = safeSym(pool.poolInfo?.tokenX?.address, pool.poolInfo?.tokenX?.symbol, nameX || 'X');
+  const y = safeSym(pool.poolInfo?.tokenY?.address, pool.poolInfo?.tokenY?.symbol, nameY || 'Y');
+  const name = `${x}-${y}`;
   return `#${p.publicKey} in ${name} (${pool.lbPairAddress}): ${brief(s.x)} ${x} + ${brief(s.y)} ${y}, fees waiting ${brief(s.feeX)} ${x} + ${brief(s.feeY)} ${y}, bins ${d.lowerBinId}..${d.upperBinId}, pool now at bin ${pool.positions?.activeBin?.binId ?? '?'}`;
 }));
 

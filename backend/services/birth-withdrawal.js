@@ -3,7 +3,12 @@ import fs from 'node:fs/promises';
 import { readSessionCheckpoint, birthSessionPath } from '../../core/birth/birth-session-store.js';
 import { withdrawalDecision } from '../../core/birth/operator-sovereignty.js';
 import { heldByWitness } from '../../core/birth/birth-resume.js';
+import { sweepRehearsalLane } from '../../core/birth/rehearsal-sweep.js';
+import { neumaWorkspace } from '../../core/index.js';
+import { createLogger } from './logger.js';
 import { unrecordedSummoningAccess } from '../routes/birth-lane-owner.js';
+
+const log = createLogger('BirthWithdrawal');
 
 /** Resolve commitment before cleanup, echo the request identity. // impure */
 export const withdrawBirthSession = async (connection, message, { birthHandler }) => {
@@ -39,6 +44,9 @@ export const withdrawBirthSession = async (connection, message, { birthHandler }
     return;
   }
   await birthHandler.endSession(sid);
+  if (session.isTest === true) {
+    await sweepRehearsalLane({ ...session, id: sid }, neumaWorkspace, log);
+  }
   try {
     await fs.access(birthSessionPath(sid));
     refuse('cleanup_failed', 'The checkpoint is still present. Withdrawal was not confirmed.');
@@ -46,6 +54,9 @@ export const withdrawBirthSession = async (connection, message, { birthHandler }
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
+  if (connection.birthSession === sid) connection.birthSession = null;
+  connection.witnessWords = null;
+  connection.lastStageToolCalls = null;
   connection.ws.send(JSON.stringify({ type: 'birth:abandoned', ...correlation,
     message: 'The summoning was withdrawn before the threshold — no being was made.' }));
 };

@@ -63,6 +63,7 @@ import { cfoBriefingSection } from './treasury/treasury-briefing.js';
 import { spendNewsFor } from './treasury/spend-news.js';
 import { markSpendsTold } from './treasury/spend-records.js';
 import { recordSectionDrift } from './section-drift.js';
+import { markTurnHead } from './turn-timing-probe.js';
 import {
   sectorSectionFor,
   houseSeatSection as _houseSeatSection,
@@ -141,36 +142,68 @@ export const assembleTurnPrompt = async ({
     // the platform's sections only — no identity layer, no house lines.
     const platformOnly = connection._benchmarkControls?.platformOnly === true || isHarnessSitting(connection);
     const visitor = connection.toolMode === 'visitor';
-    const houseSeat = visitor ? '' : await _houseSeatSection(connection);
-    // Standing law the being authored (sovereignty gateway) — stable group,
-    // '' for every being without amendments. Fail-soft: a broken chain must
-    // not silence the being; the store already refused to read it as law.
-    const amendments = companion?.neumaId
-      ? await activeAmendments(companion.neumaId, 'prompt').then(buildAmendmentsSection)
-        .catch((err) => { log.warn('amendments unreadable — riding without', { error: err.message }); return ''; })
-      : '';
-    // THE GROUND'S PROTOCOL (ruling, 2026-07-26): the focus ground grants reach,
-    // and this says how work is done there. A being handed write access to the
-    // operator's live checkout while never being shown its AGENTS.md is being
-    // held to a standard it was never given. Craft only — the section says so
-    // itself, and no folder can move a gate.
-    // …and the watch list rides with it: which of that law is checked as you
-    // work, said BEFORE anything trips, because learning your constraints by
-    // colliding with them is not a manifest. '' when reminders are silenced.
-    // The lean tool standing (tool-standing.js) leaves the policy to be read when the work is software.
     const lean = toolStandingNow() === 'lean';
-    // The watch rides only on the ground whose law it is (protocol-classifier.js
-    // watchAppliesTo) — a being or a harness working elsewhere is never told
-    // this repository's rules — and the platform's reads without a house.
     const watch = watchAppliesTo(focusGroundOf(connection)) ? protocolWatchSection({ platform: platformOnly }) : '';
-    const groundProtocol = lean ? '' : [await groundProtocolSection(focusGroundOf(connection)), watch]
-      .filter(Boolean).join('\n\n');
-    // THE SECTORS this being works — who else is on them, what each holds, and
-    // who carries the keys (Design note, 2026-07-26: […]).
-    const sectors = await sectorSectionFor(connection);
     // The rig as this turn reads it — kept on the connection so self_read can
     // hand the CORE standing's being the substrate it no longer carries.
     connection._turnSubstrate = formatSubstrateForPrompt(substrate, capacity);
+    const liveBeing = !visitor && Boolean(companion?.neumaId) && !platformOnly && !connection._benchmarkControls;
+    // All independent store reads run concurrently (byte-identical prompt, no serial IO waterfall).
+    const [
+      houseSeat,
+      amendments,
+      groundProtoBody,
+      sectors,
+      operatorName,
+      intents,
+      identityDriver,
+      cmoBriefing,
+      csoBriefing,
+      cloBriefing,
+      cosBriefing,
+      cfoBriefing,
+      companyLine,
+      croBriefing,
+      caoBriefing,
+      positionMap,
+      walletNews,
+      replyKnock,
+      speechBriefing,
+      operatorNotice,
+      gatewayText,
+      expressionInvite,
+      housePost,
+    ] = await Promise.all([
+      visitor ? '' : _houseSeatSection(connection),
+      companion?.neumaId
+        ? activeAmendments(companion.neumaId, 'prompt').then(buildAmendmentsSection)
+          .catch((err) => { log.warn('amendments unreadable — riding without', { error: err.message }); return ''; })
+        : '',
+      lean ? '' : groundProtocolSection(focusGroundOf(connection)),
+      sectorSectionFor(connection),
+      visitor || !connection.walletAddress ? '' : getOperatorName(connection.walletAddress).catch(() => ''),
+      intentSectionFor(connection, { searchable: lazyToolSchemas }),
+      platformOnly ? null : mountForTurn(connection, companion?.neumaId, route || getConfig()),
+      visitor ? '' : _cmoBriefingSection(connection),
+      visitor ? '' : csoBriefingSection(connection),
+      visitor ? '' : cloBriefingSection(connection),
+      visitor ? '' : cosBriefingSection(connection),
+      visitor ? '' : cfoBriefingSection(connection),
+      visitor ? '' : companyLineBriefing(connection),
+      visitor ? '' : mercatorBriefingSection(connection),
+      visitor ? '' : logistaBriefingSection(connection),
+      visitor ? '' : positionSection(connection),
+      liveBeing ? spendNewsFor(companion.neumaId) : { text: '', ids: [] },
+      visitor ? '' : _replyCandidatesSection(connection),
+      visitor ? '' : speechBriefingSection(connection),
+      liveBeing ? operatorChangeNotice(companion.neumaId) : { text: '', ids: [] },
+      visitor ? '' : gatewaySection(companion?.neumaId || null),
+      visitor ? '' : expressionSectionFor(companion?.neumaId || null),
+      !visitor && connection.walletAddress && companion?.neumaId
+        ? loadHouseWorkspace(connection.walletAddress).then(({ root }) => postKnock(root, companion.neumaId)).catch(() => '')
+        : '',
+    ]);
+    const groundProtocol = lean ? '' : [groundProtoBody, watch].filter(Boolean).join('\n\n');
     // Telemetry seam (B-04): sections once, prompt string as their exact
     // join — byte-identical to the old assemblePrompt by construction (S-04).
     const baseSections = assemblePromptSections({
@@ -180,15 +213,8 @@ export const assembleTurnPrompt = async ({
       memories,
       tools: _annotatedTools.length > 0 ? _annotatedTools : null,
       skills: skills.length > 0 && !lean ? skills : null,
-      // THE OPERATOR'S NAME, server truth first (operator-name.js — the synced
-      // profile the ACCOUNT section writes): the localStorage-era client copy
-      // never rode a turn, so beings had no name to use. The client-sent
-      // memoryContext value stays as the fallback it always was. Fail-soft:
-      // an unreadable profile costs the name this turn, never the turn.
       session: {
-        witnessName: visitor ? '' : (connection.walletAddress
-          ? await getOperatorName(connection.walletAddress).catch(() => '') : '')
-          || memories.userName,
+        witnessName: operatorName || memories.userName,
         speaker,
       },
       substrate: connection._turnSubstrate,
@@ -199,87 +225,32 @@ export const assembleTurnPrompt = async ({
       planRecord,
       witnessPlan,
       vitals: witnessVitals,
-      // THE RESIDUE — what has been judged about the images this being has
-      // made, its own verdicts and its operator's. Taste cannot be authored,
-      // only accumulated, so the only way to carry it forward is to carry the
-      // judgments. Empty until something has been judged, and an empty section
-      // is dropped — a being that has never made an image pays nothing.
       taste: _tasteFor(companion?.neumaId),
-      // THE CHAT THIS TURN IS IN. Both task lists narrow to it (plus whatever
-      // stands lane-wide), because a being holding several chats at once is
-      // holding several parallel workflows, and carrying all of them into
-      // every turn is what made the lists unusable (ruling, 2026-08-01).
-      // `_ensureSession` above guarantees this is minted before we get here.
-      // Read through safeChatId: a crooked binding narrows to nothing, and
-      // showing the being NO work would be worse than showing it all.
       chatId: safeChatId(sessionId),
-      // The folder standing open in the operator's Explorer — shared ground for
-      // this turn. A being that isn't told it holds the folder asks for reach
-      // it already has, or lands its work somewhere the operator isn't looking.
       focusGround: focusGroundOf(connection),
-      // THE OPERATOR'S ZONE (2026-09-25) — the desk's IANA zone, validated at
-      // the bind; PRESENT MOMENT and the conversation-clock stamps render on
-      // the operator's wall. Null (no zone named) is the machine's own zone,
-      // byte-identical to before.
       zone: connection.clientTimeZone || null,
       nativeToolsOnWire: initialNativeTools.length > 0,
       lazyToolSchemas,
-      // The sender's call shape (caller-tools.js): several calls may share one reply.
       parallelCalls: connection._benchmarkControls?.sampling?.parallelToolCalls === true,
-      // the being's usual tools — named in the HUD by signature, frozen for the chat (tool-hud.js)
       usualTools: connection._turnUsualTools || [],
-      // A benchmark sitting states its conditions up front: closed-book or open-book (test-conditions.js).
       testConditions: testConditionsFor(connection),
-      // The sender's standing rules ride beside the closing, never buried in TOOLS (prompt-assembler.js).
       sittingRules: callerRulesFor(connection),
-      // The lane's standing context rides the STABLE group (#282), read above
-      // because this assembler is pure — none of the four moves within a sitting.
       groundProtocol,
       houseSeat,
       sectors,
       amendments,
-      // The filed-act lane (Stage 2) — which intent types this lane may file,
-      // from the real stores; '' (prompt byte-identical) when none stand.
-      intents: await intentSectionFor(connection, { searchable: lazyToolSchemas }),
-      // THE HARNESS ARM mounts no silo: no identity is read for a platform-only sitting.
-      identityDriver: platformOnly ? null : await mountForTurn(connection, companion?.neumaId, route || getConfig()),
-      // A channel visitor gets identity and public tool guidance only. Every
-      // private record, office, task, vessel, memory and ground section stays out.
+      intents,
+      identityDriver,
       ...(visitor ? {
         memories: { userName: '' }, skills: null, benchmark: null, taskLedger: null, assignedPlan: null, planRecord: null,
         witnessPlan: null, vitals: null, taste: null, focusGround: null, zone: null, testConditions: null,
         sittingRules: null, groundProtocol: '', houseSeat: '', sectors: '', amendments: '', intents: '',
       } : {}),
     });
-    // The CMO's office briefing rides as an extra section — a string ('' for
-    // every other lane), wrapped in the section shape the assembler joins.
-    const cmoBriefing = visitor ? '' : await _cmoBriefingSection(connection);
-    // The CSO's watch briefing rides the same law — '' (prompt
-    // byte-identical) for every lane but the seated guardian's.
-    const csoBriefing = visitor ? '' : await csoBriefingSection(connection);
-    const cloBriefing = visitor ? '' : await cloBriefingSection(connection);
-    const cosBriefing = visitor ? '' : await cosBriefingSection(connection);
-    const cfoBriefing = visitor ? '' : await cfoBriefingSection(connection);
-    const companyLine = visitor ? '' : await companyLineBriefing(connection);
-    const croBriefing = visitor ? '' : await mercatorBriefingSection(connection);
-    const caoBriefing = visitor ? '' : await logistaBriefingSection(connection);
-    const positionMap = visitor ? '' : await positionSection(connection);
-    // What became of the being's own spend requests (#586), told once — never on a harness or benchmark sitting.
-    const walletNews = !visitor && companion?.neumaId && !platformOnly && !connection._benchmarkControls
-      ? await spendNewsFor(companion.neumaId) : { text: '', ids: [] };
-    const replyKnock = visitor ? '' : await _replyCandidatesSection(connection);
     const voiceSitting = visitor ? '' : voiceSittingSection(connection);
-    const speechBriefing = visitor ? '' : await speechBriefingSection(connection);
     const planBearing = visitor ? '' : planModeSection(connection);
     const researchBearing = visitor ? '' : researchModeSection(connection);
-    const operatorNotice = !visitor && companion?.neumaId && !platformOnly && !connection._benchmarkControls
-      ? await operatorChangeNotice(companion.neumaId) : { text: '', ids: [] };
-    const sovereigntyKnock = visitor ? '' : [await gatewaySection(companion?.neumaId || null), operatorNotice.text]
-      .filter(Boolean).join('\n\n');
-    const expressionInvite = visitor ? '' : await expressionSectionFor(companion?.neumaId || null);
-    const housePost = !visitor && connection.walletAddress && companion?.neumaId
-      ? await loadHouseWorkspace(connection.walletAddress).then(({ root }) => postKnock(root, companion.neumaId)).catch(() => '')
-      : '';
+    const sovereigntyKnock = visitor ? '' : [gatewayText, operatorNotice.text].filter(Boolean).join('\n\n');
     // THE SHED LADDER runs at finalize (turn-envelope.js): what the window cannot hold sheds by declared law, identity CORE never.
     // The ladder's own verdict is kept: what shed rides the composition event
     // (the operator is told), and a benchmark's receipt reads sent/shed from
@@ -338,7 +309,7 @@ export const assembleTurnPrompt = async ({
     // volatile === systemPrompt by construction (stablePromptSplit); null when
     // no stable head stands, which is no breakpoint rather than a fake one.
     const cacheSplit = stablePromptSplit(promptSections);
-    recordSectionDrift(connection, promptSections); // which stable section moved since this chat's last turn (ids only)
+    markTurnHead(connection.ws, recordSectionDrift(connection, promptSections)); // which stable section moved since this chat's last turn (ids only); the turn's timing line says whether its head held
     // THE BENCHMARK IDENTITY PIN (#506 contract 1): measured HERE, at the one
     // assembly seam, from the bytes and the sitting's own silo — benchmark-gated,
     // so an ordinary sitting's prompt and work stay byte-identical.

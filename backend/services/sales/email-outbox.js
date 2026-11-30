@@ -40,6 +40,8 @@ import { salesOptOut } from './opt-out.js';
 import { readSalesFacts } from './sales-store.js';
 import { leadLedgerFor, kindOf, UNSORTED, personTouches } from '../leads/lead-ledger.js';
 import { isOut, theyWroteLast } from './lead-upkeep.js';
+import { countryHold } from './country-hold.js';
+import { tidySubject } from './email-formula.js';
 
 const serialize = createWriteChain();
 const FILE = 'email-outbox.jsonl';
@@ -79,8 +81,17 @@ export const foldOutbox = (events) => {
     else if (e.type === 'sent') Object.assign(d, { state: 'sent', sentAt: e.at, from: e.from ?? null });
     else if (e.type === 'uncertain') Object.assign(d, { state: 'uncertain', sentAt: e.at, from: e.from ?? null });
   }
+  // NOTHING WAITS FOR THE OPERATOR WITHOUT AN ADDRESS TO GO TO (Design note, 2026-11-26: […]). One kept with no recipient (an old fault of the act) is
+  // the seat's to put right: it stands as RETURNED to the seat, with the one call that fixes it, never on the
+  // operator's list.
+  // A campaign email's subject says our name once and theirs never (email-formula.js tidySubject): one staged before
+  // that was held is put right where it stands, unless the operator wrote its words themselves.
+  for (const d of by.values()) if (OPEN_STATES.includes(d.state) && d.formula && !d.edited) d.subject = tidySubject(d.subject);
+  for (const d of by.values()) if (d.state === 'waiting' && !(d.to ?? []).length) Object.assign(d, { state: 'returned', note: NO_ADDRESS_NOTE });
   return { review, drafts: [...by.values()].reverse().map((draft) => ({ ...draft, digest: draftDigest(draft) })) };
 };
+/** What the seat is told of an email kept with nobody to go to. */
+export const NO_ADDRESS_NOTE = 'it was staged with no address to go to, so it never reached your operator — point it at its lead: sales/draft-email {id, to: <the lead\'s id or its confirmed address>} keeps its words';
 
 /** pure — the outbox in one line, as the operator's screen says it. */
 export const outboxLine = ({ drafts }) => {
@@ -135,7 +146,9 @@ const sizeRefusal = (subject, text) => (String(subject).trim().length > SUBJECT_
  *   replaced email was in (waiting or returned), null for a new one
  */
 export const stageDraft = (wallet, { to, subject, text, promise, by, id, followUp = false, formula = null }) => serialize(async () => {
-  const recipients = to.map(normalizeEmail).filter(Boolean);
+  const recipients = (Array.isArray(to) ? to : []).map(normalizeEmail).filter(Boolean);
+  // An email with nobody to go to is never staged (2026-11-26: fifteen were, and stood on the desk as blank rows).
+  if (!recipients.length) return { ok: false, reason: 'an email needs the address it goes to: none of what was given is an email address' };
   const tooBig = sizeRefusal(subject, text);
   if (tooBig) return { ok: false, reason: tooBig };
   const open = (await readOutbox(wallet)).drafts.filter((d) => OPEN_STATES.includes(d.state));
@@ -223,6 +236,7 @@ export const sendDraft = (wallet, id, { signal, acceptRisk = false, expectedDige
   const no = (reason) => ({ ok: false, id, reason });
   const draft = await waitingDraft(wallet, id);
   if (!draft) return no('no such email waits in the outbox');
+  if (!draft.to.length) return no('this email names nobody to go to — your sales member points it at its lead (sales/draft-email {id, to}), then it can be sent');
   if (expectedDigest && draft.digest !== expectedDigest) return no('this email changed after you read it — review the new recipient and words, then send that version');
   if (!draft.followUp) {
     const before = await writtenAlready(wallet, draft.to, id);
@@ -230,6 +244,9 @@ export const sendDraft = (wallet, id, { signal, acceptRisk = false, expectedDige
   }
   const blocked = await suppressedRecipients(wallet, draft.to);
   if (blocked.length) return no(`${blocked.join(', ')} ${blocked.length === 1 ? 'is' : 'are'} on the do-not-contact list — never written to again`);
+  // WHERE THE COMPANY IS, looked at last (country-hold.js): no country stated holds the email here; a never-list place refuses it.
+  const held = await countryHold(wallet, draft.to);
+  if (held) return no(held);
   const facts = await readSalesFacts(wallet).catch(() => null);
   // Every send checks its address again — staging's check may be hours old, and a first email goes only to an address
   // a database confirmed live (2026-11-19, a stored "verified" that hard-bounced). Its words are checked again only
@@ -254,7 +271,8 @@ export const sendDraft = (wallet, id, { signal, acceptRisk = false, expectedDige
     return { ok: false, id, uncertain: true, reason: `the email may have been sent: ${outcome.detail}. Reconcile delivery before writing again; this draft cannot be resent` };
   }
   if (!outcome.ok) return no(`the email was not sent: ${outcome.detail}`);
-  await recordSent(wallet, { to: outcome.to, subject: draft.subject, promise: draft.promise, by: draft.by, from: outcome.from, messageId: outcome.messageId });
+  // Mark sent in the outbox FIRST so a ledger write failure after SMTP delivery can never leave the draft waiting to double-send.
   await append(wallet, { type: 'sent', id, from: outcome.from, messageId: outcome.messageId ?? null });
+  await recordSent(wallet, { to: outcome.to, subject: draft.subject, promise: draft.promise, by: draft.by, from: outcome.from, messageId: outcome.messageId });
   return { ok: true, id, to: outcome.to, from: outcome.from };
 });

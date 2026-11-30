@@ -19,7 +19,9 @@ import { join } from 'path';
 import { createLogger } from './logger.js';
 import { getDataRoot } from './data-root.js';
 import { SERVING_PARALLEL_SLOTS } from './serving-launch-config.js';
+import { servedRunSlots } from './serving-fit.js';
 import { scanForModel } from '../../core/runtime/tab-budget.js';
+import { CAPACITY_MAX } from './capacity-probes.js'; // an older scan's wider ceiling is held to the house's maximum
 
 const CAPACITY_DIR = join(getDataRoot(), 'capacity');
 const log = createLogger('CapacityStore');
@@ -116,7 +118,7 @@ export const readLatestCapacity = async () => {
  */
 export const usableCapacity = (latest, served = SERVING_PARALLEL_SLOTS) => (
   latest && Number.isFinite(latest.ceiling)
-    ? { ...latest, ceiling: Math.min(latest.ceiling, served), measuredCeiling: latest.ceiling, servedSlots: served }
+    ? { ...latest, ceiling: Math.min(latest.ceiling, served, CAPACITY_MAX), measuredCeiling: latest.ceiling, servedSlots: served }
     : latest
 );
 
@@ -138,4 +140,4 @@ export const readCapacityFor = async (model) => {
  * @param {?string} [model] - the model served now; absent = the newest run
  * @returns {Promise<?Object>}
  */
-export const readUsableCapacity = async (model = null) => usableCapacity(await readCapacityFor(model));
+export const readUsableCapacity = async (model = null) => usableCapacity(await readCapacityFor(model), servedRunSlots());

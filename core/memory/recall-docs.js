@@ -54,7 +54,7 @@ export const observationToMemory = (obs) => {
     const reflected = (obs.response || '').trim();
     const speaker = SPEAKER_BY_ORIGIN[obs.origin] || 'The operator said';
     if (witness && reflected) return `${speaker}: "${witness}" — you reflected: "${reflected}"`;
-    return reflected || witness;
+    return reflected || witness || observationToText(obs);
   }
   return observationToText(obs);
 };
@@ -83,6 +83,7 @@ export const buildDocs = (observations) => {
       invalidatedAt: obs.invalidatedAt || null,
       supersededBy: obs.supersededBy || null,
       emotion: typeof obs.emotion === 'string' ? obs.emotion : null,
+      ...(obs.epistemic ? { epistemic: obs.epistemic } : {}),
       // Phase-1 anchor (content-time coordinates into the archive) — carried
       // so the sovereign search lane can mint mem_ refs; the prompt lane
       // never renders it.
@@ -123,5 +124,11 @@ export const recentInSpace = (docs, activeId, { asOf = null, exclude = [], limit
     .filter((d) => d.space.id === activeId && isValidAt(d, asOf) && d.memory && !seen.has(d.memory))
     .sort((a, b) => instant(b) - instant(a))
     .slice(0, limit)
-    .map((d) => ({ memory: d.memory, timestamp: d.timestamp, occurredAt: d.occurredAt, emotion: d.emotion }));
+    .map((d) => ({
+      memory: d.memory,
+      timestamp: d.timestamp,
+      occurredAt: d.occurredAt,
+      emotion: d.emotion,
+      ...(d.epistemic ? { epistemic: d.epistemic } : {}),
+    }));
 };

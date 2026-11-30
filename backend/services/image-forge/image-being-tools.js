@@ -29,6 +29,7 @@ import { catalogWithWorkflows, findModel, findPipeline } from './workflow-store.
 import { installsWaiting } from './model-install.js';
 import { loadScreenList } from './prompt-screen.js';
 import { resolveImage } from './image-store.js';
+import { seatOf } from '../flight-check.js';
 import {
   recordReview, toReviewRecord, normalizeVerdict, normalizeMatches, VERDICTS, MATCHES,
 } from './review-log.js';
@@ -110,8 +111,9 @@ export const imageToolsFor = async (connection, env = process.env) => {
   // tool that can only refuse is noise in the catalog. The engine's own two
   // (forge_status, forge_control) make nothing, so the law does not gate them:
   // an installed engine can always be read and steered.
-  if (loadScreenList(contentLawPath(env)).failClosed) return [...FORGE_ENGINE_TOOLS];
-  return [...IMAGE_TOOLS, ...FORGE_ENGINE_TOOLS];
+  const engineTools = seatOf(connection) === 'neuma' ? FORGE_ENGINE_TOOLS : FORGE_ENGINE_TOOLS.filter((t) => t.name !== 'forge_control');
+  if (loadScreenList(contentLawPath(env)).failClosed) return [...engineTools];
+  return [...IMAGE_TOOLS, ...engineTools];
 };
 
 // pure — every required review_image field that is missing or out of range,
@@ -219,8 +221,13 @@ export const handleImageTool = async (ws, connection, neumaPolicy, toolMode, mat
   });
   if (!gate.ok) return gate.result;
 
-  // The engine itself — read whole, or steered (forge-engine-tools.js).
+  // The engine itself — read whole, or steered (forge-engine-tools.js). Steering is local-GPU authority (sovereign neuma only).
   if (isForgeEngineToolName(toolName)) {
+    if (toolName === 'forge_control' && seatOf(connection) !== 'neuma') {
+      const error = 'forge_control steers the local GPU engine and is restricted to sovereign neuma seats.';
+      ports.sendToolEvent(ws, companion, { tool, status: 'denied', summary: 'sovereignty boundary', detail: error });
+      return { tool, status: 'denied', error };
+    }
     const done = await runForgeEngineTool(connection, toolName, args, resolveComfyConfig(process.env))
       .catch((err) => ({ ok: false, reason: `the image engine could not be reached: ${err.message}` }));
     ports.sendToolEvent(ws, companion, done.ok ? { tool, status: 'ok', summary: done.summary } : { tool, status: 'error', summary: `${toolName} — refused`, detail: done.reason });

@@ -196,6 +196,7 @@ export const judgeTermsCheck = (state, { investorId, verdict, note, by, now }) =
  * @param {{investorId: string, signedPapers: unknown, accreditedVerified: unknown, receipt: ?object, reference: unknown, now: string}} close
  */
 export const judgeCloseInvestor = (state, { investorId, signedPapers, accreditedVerified, receipt, reference, now }) => {
+  if (state.status !== 'active') return { ok: false, reason: `the mandate is ${state.status === 'none' ? 'not signed' : state.status} — no investor can be closed while it stands ${state.status}` };
   const i = state.investors.find((x) => x.id === investorId);
   if (!i || i.status !== 'sound') return { ok: false, reason: 'only an investor whose terms the Praetor found sound is closed' };
   if (signedPapers !== true) return { ok: false, reason: 'the papers are signed before a close' };
@@ -237,7 +238,8 @@ export const judgeClear = (state, { investorId, verdict, note, by, now }) => {
   if (!['cleared', 'refused'].includes(verdict)) return { ok: false, reason: 'the Praetor clears or refuses' };
   const n = clean(note, 400);
   if (verdict === 'refused' && n.length < 5) return { ok: false, reason: 'say why the route does not allow it' };
-  if (verdict === 'cleared' && state.mandate?.route.kind === '506b' && !i.relationship) {
+  const routeKind = state.mandate?.route?.kind ?? state.draft?.route?.kind ?? null;
+  if (verdict === 'cleared' && routeKind === '506b' && !i.relationship) {
     return { ok: false, reason: 'a 506(b) offering may only ask those the company already knows — the listing names no prior relationship' };
   }
   return { ok: true, event: { type: 'cleared', id: investorId, verdict, note: n || null, by, at: now } };
@@ -266,6 +268,9 @@ export const judgeReach = (state, { investorId, now }) => {
 export const judgeUpdate = (state, { investorId, status, note, by, now }) => {
   const i = state.investors.find((x) => x.id === investorId);
   if (!i) return { ok: false, reason: 'no such investor on this raise\'s list' };
+  if (!['cleared', 'contacted', 'interested'].includes(i.status)) {
+    return { ok: false, reason: `this investor is ${i.status} — only a cleared, contacted, or interested investor may be updated` };
+  }
   if (!['interested', 'declined'].includes(status)) return { ok: false, reason: 'an investor is interested or declined' };
   if (clean(note, 400).length < 5) return { ok: false, reason: 'note: what they said' };
   return { ok: true, event: { type: 'update', id: investorId, status, note: clean(note, 400), by, at: now } };

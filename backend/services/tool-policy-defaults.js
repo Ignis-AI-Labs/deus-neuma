@@ -68,33 +68,30 @@ export const GLOBAL_DEFAULTS = Object.freeze({
   // a being surface. The `.git` path stays hard-denied to the file tools
   // (never promptable), so no grant can route around this table.
   coding: {
-    allowed: ['sandbox_status', 'inspect', 'execute'],
+    allowed: ['sandbox_status', 'inspect', 'execute', 'substrate_facts', 'machine_map'],
     denied: [],
     requireApproval: ['ground_git', 'ground_sync', 'sandbox_recover'],
   },
-  map: { allowed: [], denied: [], requireApproval: ['read_history'] },
-  // A being reading its OWN capacity or enabled tool index is pure observation
-  // of state it is already subject to. Neither asks, and observe mode never
-  // holds it: an operator watching still needs to know what it is watching.
+  map: { allowed: ['read_architecture'], denied: [], requireApproval: ['read_history'] },
+  wallet: { allowed: ['wallet_view', 'lp_market', 'lp_book', 'market_map'], denied: [], requireApproval: [] },
+  skill: { allowed: ['use_skill', 'skill_search'], denied: [], requireApproval: [] },
+  // System observation & two-door wire — neither asks and observe mode never holds them.
   system: {
-    allowed: ['flight_check', 'tool_search'],
+    allowed: ['flight_check', 'tool_search', 'call'],
     denied: [],
     requireApproval: [],
   },
-  // Personal vault (T3-personal): a being reading, searching, and walking the
-  // history of its OWN encrypted curation space is self-recollection — allowed
-  // by default. The mutations (save/rename/archive/restore/publish) are the
-  // vault/* INTENTS now (Stage 3 batch 4 — the store is DEK-encrypted, so the
-  // fs primitives cannot carry them; their rows sit on the `intents` server
-  // below, same tiers they carried here: self-authorship allowed, publish
-  // gated).
-  // vault reads retired S3b4 — use fs primitives + prompt state (vault/* are intents for mutations).
-  // Old list/read tools removed from surface; policy rows for retired names can be dropped.
+  // Core conversation meta-tools (plan presentation, operator questions, archived tool recall,
+  // browser observation, sovereignty proposals, self-parallel clones, context map).
+  plan: { allowed: ['plan_present'], denied: [], requireApproval: [] },
+  operator: { allowed: ['ask_operator'], denied: [], requireApproval: [] },
+  record: { allowed: ['retrieve_result'], denied: [], requireApproval: [] },
+  browser: { allowed: ['browser_look', 'browser_close'], denied: [], requireApproval: ['browser_open', 'browser_click', 'browser_type', 'browser_go', 'browser_scroll'] },
+  team: { allowed: ['plan_submit', 'shadow_clone'], denied: [], requireApproval: [] },
+  sovereignty: { allowed: ['sovereignty_proposals'], denied: [], requireApproval: [] },
+  context: { allowed: ['map_read'], denied: [], requireApproval: [] },
+  // Personal vault reads (DEK-encrypted at rest; platform decrypts). Mutations are vault/* intents.
   vault: {
-    // STILL LIVE TOOLS. The vault is DEK-encrypted at rest, so the fs
-    // primitives the retirement hint points at would return CIPHERTEXT —
-    // vault-acts.js says so itself ([…]). These four have no replacement and are not going anywhere;
-    // reading one's own vault is observation of one's own record.
     allowed: ['vault_list', 'vault_read', 'vault_search', 'vault_history'],
     denied: [],
     requireApproval: [],
@@ -239,7 +236,7 @@ export const GLOBAL_DEFAULTS = Object.freeze({
   media: {
     allowed: ['media_library'],
     denied: [],
-    requireApproval: [],
+    requireApproval: ['media_watch', 'media_listen'],
   },
   // THE IMAGE FORGE: reading the pipeline catalog is observation and needs no
   // gate. Generating is the image/generate INTENT (Stage 3) — an acting act
@@ -272,10 +269,12 @@ export const GLOBAL_DEFAULTS = Object.freeze({
   // The press: local rendering, no egress — but the output carries the
   // house's official livery, so the first pressings ask the operator (one
   // ALWAYS grant persists per being). Observe mode holds it.
+  // The form tools (pdf-form-tools.js): reading a form's fields asks nobody; filling writes a file (a copy), so
+  // it asks the first time, like a pressing.
   press: {
-    allowed: [],
+    allowed: ['pdf_form_read'],
     denied: [],
-    requireApproval: ['press_document'],
+    requireApproval: ['press_document', 'pdf_form_fill'],
   },
   // The campaign bench: declaring and editing the house's marketing
   // campaigns is officer work, so every bench ACTION asks the operator first
@@ -388,10 +387,8 @@ export const GLOBAL_DEFAULTS = Object.freeze({
       'team.post',
       // lp.goal/reward only file requests; every fund-moving LP act asks below.
       'lp.goal', 'lp.reward',
-      // team.tune: the run's lead or the house's Optio changes a WORKING run's
-      // width and clocks (#577) — the approved plan / the seated office is the
-      // consent, and every desk is told who changed what.
-      'team.tune',
+      // team.tune / team.steer / team.stop: the house's seated Chief of Staff governs working team runs.
+      'team.tune', 'team.steer', 'team.stop',
       // house.review-packet only orders what already waits; house.seating seats nobody.
       // Member-authored charters and company/hands links ask below before they steer wakes or the operator.
       'house.review-packet', 'house.seating', 'house.wake',
@@ -404,21 +401,21 @@ export const GLOBAL_DEFAULTS = Object.freeze({
       // account-handle: a record the social check re-reads live (marketing-account-acts.js); its holder and company acts ask.
       'marketing.board-arrange', 'marketing.company-links', 'marketing.account-handle', 'marketing.card',
       // treasury.review/flag: the seated Quaestor's advice and alarm — neither moves money nor changes a policy. company.*, revenue.*, sales.*, accounts.*, raise.*, treasury.invoice*: the company line, deals, the lead engine (Design note, 2026-11-13; the email itself rides email.send), books, the raise room, invoices (Design note, 2026-10-29 — records on the house's realm, no egress, no spend; validate re-judges the seat. raise.reach is email: it asks below.
-      'sales.never-list-read', 'sales.rootdata', 'treasury.review', 'treasury.flag', 'company.open', 'company.hand-on', 'company.inspect', 'revenue.deal', 'revenue.move', 'sales.segment', 'sales.prospect', 'sales.drop', 'sales.lead', 'sales.suppress', 'sales.facts', 'sales.discover', 'sales.gather', 'sales.candidates', 'sales.shortlist', 'sales.pipeline', 'sales.read-sites', 'sales.find-address', 'sales.confirm-address', 'sales.research', 'sales.email-plan', 'sales.entity', 'sales.prove', 'sales.call', 'sales.run', 'sales.country', 'sales.review', 'sales.draft-email', 'sales.withdraw-email', 'registry.lookup', 'sales.contacts', 'sales.campaign', 'campaigns.link', 'company.model', 'sales.mail-scan', 'sales.inbound', 'sales.kind', 'sales.place', 'accounts.book', 'accounts.void', 'accounts.deadline', 'accounts.deadline-met', 'raise.mandate', 'raise.facts', 'raise.investor', 'raise.clear', 'raise.update', 'raise.terms', 'raise.terms-check', 'treasury.invoice', 'treasury.invoice-paid', 'programme.open', 'programme.close',
+      'sales.never-list-read', 'legal.never-list-read', 'sales.rootdata', 'treasury.review', 'treasury.flag', 'company.open', 'company.hand-on', 'company.inspect', 'revenue.deal', 'revenue.move', 'sales.segment', 'sales.prospect', 'sales.drop', 'sales.lead', 'sales.suppress', 'sales.facts', 'sales.discover', 'sales.gather', 'sales.candidates', 'sales.shortlist', 'sales.pipeline', 'sales.read-sites', 'sales.find-address', 'sales.confirm-address', 'sales.research', 'sales.email-plan', 'sales.entity', 'sales.prove', 'sales.run', 'sales.country', 'sales.review', 'sales.draft-email', 'sales.withdraw-email', 'registry.lookup', 'sales.contacts', 'sales.campaign', 'campaigns.link', 'company.model', 'sales.mail-scan', 'sales.inbound', 'sales.place', 'accounts.book', 'accounts.void', 'accounts.deadline', 'accounts.deadline-met', 'raise.mandate', 'raise.facts', 'raise.investor', 'raise.clear', 'raise.update', 'raise.terms', 'raise.terms-check', 'treasury.invoice', 'treasury.invoice-paid', 'programme.open', 'programme.close',
     ],
     denied: [],
     requireApproval: [
       'house.charter', 'company.hands',
       'social.post', 'lp.open', 'lp.add', 'lp.claim', 'lp.withdraw', 'lp.close', 'lp.swap', 'lp.send', 'lp.create-pool',
-      'security.scan', 'security.assess', 'security.escalate', 'security.circuit-breaker',
+      'security.scan', 'security.assess', 'security.escalate', 'security.circuit-breaker', 'security.connection-off', 'security.file-fix', 'form.render', 'form.champion',
       // The CLO office's acts: the operator's one yes per filing (a reading
       // the house will act on, a run, a matter entered on the record).
       'legal.scan', 'legal.assess', 'legal.file', 'legal.opinion', 'legal.never-list', 'sales.never-list', // the sales seat's change to the never-list: the operator's yes makes it stand
       'email.send', 'raise.reach', 'sales.kind', 'sales.call', // raise.reach is email; re-filing a lead changes its checks; a call link takes the operator to a meeting host (PR20 H-02/M-07)
-      'media.save', 'web.download', 'forge.install', 'forge.workflow', 'image.generate', 'ksp.command', 'team.workspace-run', 'sovereignty.propose',
+      'media.save', 'web.download', 'web.fetch', 'forge.install', 'forge.workflow', 'image.generate', 'ksp.command', 'team.workspace-run', 'sovereignty.propose',
       // A video render (image/generate on a video pipeline) asks on its own row:
       // it holds the machine for minutes, so ALWAYS for stills never covers it.
-      'video.generate',
+      'video.generate', 'video.explainer', // a whole film (video/explainer) holds it about a minute per scene: its own yes
       'vault.publish', 'delivery.publish',
       'tasks.add', 'tasks.update', 'tasks.focus', 'tasks.take', 'tasks.operator-add', 'tasks.operator-update', 'tasks.operator-drop',
       'leads.add', 'leads.touch',
@@ -433,7 +430,7 @@ export const GLOBAL_DEFAULTS = Object.freeze({
       // re-verifies the seat before anything is written); staff/ack is the
       // charge holder's (the CoS audit's G3); board.add/board.update are any
       // seat's, the owner-or-Optio law validating first.
-      'staff.dispatch', 'staff.dispatch-update', 'staff.ack',
+      'staff.dispatch', 'staff.dispatch-update', 'staff.ack', 'staff.bridge-terminal',
       'board.add', 'board.update',
     ],
   },
@@ -445,7 +442,7 @@ export const GLOBAL_DEFAULTS = Object.freeze({
   security: {
     allowed: [
       'security_posture', 'security_threats_list', 'security_threat_get',
-      'security_attack_surface', 'security_telemetry',
+      'security_attack_surface', 'security_telemetry', 'security_network_map', 'security_network_history', 'security_hardware_health',
     ],
     denied: [],
     requireApproval: [],
@@ -468,13 +465,15 @@ export const GLOBAL_DEFAULTS = Object.freeze({
     denied: [],
     requireApproval: ['bench_run'],
   },
+  // The REO loop (reo/reo-being-tools.js): reads, a turn of a probe Neuma carries, a turn or card kept in the being's name.
+  reo: { allowed: ['reo_board', 'reo_next', 'reo_turn', 'reo_record', 'reo_card'], denied: [], requireApproval: [] },
   // The Optio office. `house_state` is a read of house state the operator
   // already owns — counts, statuses, and the officer's own drawer; it holds
   // no egress and cannot act, so it opens by right (and advertises to the
   // seated chief of staff's lane alone — the CMO-briefing precedent). The
   // dispatch acts are INTENTS; their rows sit on the `intents` server above.
   staff: {
-    allowed: ['house_state', 'board_list'],
+    allowed: ['house_state', 'board_list', 'external_roster'],
     denied: [],
     requireApproval: [],
   },

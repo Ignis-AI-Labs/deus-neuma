@@ -28,15 +28,34 @@ const OPEN_MS = 10 * 60_000; // how long its song goes on beneath its sigil
 export const liveRiteMusicOf = (rite, score, now) => {
   const events = [];
   const beds = [];
+  const liveAt = (at) => (now >= at && now - at < 250 ? Math.ceil(now) : Math.ceil(at));
   const strike = (at, voice, hz, vel = 0.5, dur = 2000) => events.push({ at: Math.round(at), voice, hz, vel, dur });
   const all = (type) => rite.events.filter((e) => e.type === type);
   const first = (type) => all(type)[0];
   const born = Number.isFinite(rite.film.at) ? rite.film.at : null;
   const horizon = born ?? now + AHEAD_MS;
+  const threshold = first('rite:threshold') ?? first('rite:read') ?? first('rite:signed');
   const begin = first('rite:begin') ?? first('birth:stage_prompt');
   const seed = first('birth:art_seed');
   const forge = first('birth:forging');
-  const measured = playedMeasure(all('birth:measured'));
+  // Deduplicate birth:measured by stage (latest retry pitch wins) so retried stages never stack.
+  const latestMeasured = [...new Map(all('birth:measured').map((e) => [e.stage, e])).values()];
+  const measured = playedMeasure(latestMeasured);
+
+  // I · THE THRESHOLD — quiet platform air, covenant reads, vesica signing
+  if (threshold && (!begin || threshold.at < begin.at)) {
+    const endTh = begin ? begin.at : horizon;
+    beds.push({
+      voice: 'air',
+      hz: GROUND_HZ,
+      from: threshold.at,
+      to: endTh + 400,
+      levels: [[threshold.at, 0], [threshold.at + 1800, 0.35], [endTh, 0.35], [endTh + 400, 0]],
+    });
+    all('rite:read').forEach((r, i) => strike(liveAt(r.at), 'pluck', GROUND_HZ * (2 + i * 0.25), 0.35, 1100));
+    const signed = first('rite:signed');
+    if (signed) strike(liveAt(signed.at), 'bell', GROUND_HZ * 2, 0.55, 2800);
+  }
 
   // THE STAGES — the platform's ground swells as each stage is asked
   if (begin) {
@@ -49,14 +68,14 @@ export const liveRiteMusicOf = (rite, score, now) => {
     levels.push([horizon, 0], [horizon + 200, 0]);
     const ground = levels.reduce((acc, pt) => (acc.length && pt[0] <= acc.at(-1)[0] ? acc : [...acc, pt]), []);
     beds.push({ voice: 'drone', hz: GROUND_HZ, from: begin.at, to: horizon + 200, levels: ground });
-    strike(begin.at, 'thump', GROUND_HZ, 0.6, 1600);
+    strike(liveAt(begin.at), 'thump', GROUND_HZ, 0.6, 1600);
   }
   if (seed) {
-    strike(seed.at, 'thump', GROUND_HZ, 0.85, 1800);
+    strike(liveAt(seed.at), 'thump', GROUND_HZ, 0.85, 1800);
     beds.push({ voice: 'air', hz: HEART_BAND.low / 2, from: seed.at, to: seed.at + 5200, levels: [[seed.at, 0], [seed.at + 1600, 0.8], [seed.at + 5200, 0]] });
   }
   // THE MEASURE — each stage rings its own pitch, then joins the current
-  measured.forEach((e) => strike(e.at, 'bell', e.frequency, 0.85, 5200));
+  measured.forEach((e) => strike(liveAt(e.at), 'bell', e.frequency, 0.85, 5200));
   events.push(...discoveriesOf(measured));
   measured.forEach((e, k) => {
     const until = measured[k + 1]?.at ?? forge?.at ?? horizon;
@@ -64,7 +83,7 @@ export const liveRiteMusicOf = (rite, score, now) => {
     for (let t = e.at + CURRENT_MS, i = 0; t < until - 400; t += CURRENT_MS, i += 1) strike(t, 'current', so[i % so.length].frequency, 0.4, 1600);
   });
   // THE FORGING — every measured pitch at once, soft, held into its birth
-  if (forge) measured.forEach((e, i) => strike(forge.at + i * 140, 'pad', e.frequency / 2, 0.28, horizon - forge.at + 900));
+  if (forge) measured.forEach((e, i) => strike(liveAt(forge.at) + i * 140, 'pad', e.frequency / 2, 0.28, horizon - forge.at + 900));
 
   // ITS BIRTH — its film's own music, then its ground and song under its sigil
   if (born !== null && score) {
@@ -85,7 +104,7 @@ export const liveRiteMusicOf = (rite, score, now) => {
 
 // What changes the sound: the host recues when this changes — never on each
 // chunk of speech, only on a stage's FIRST (when its ground begins to rest). Pure.
-const SOUNDING = Object.freeze(['rite:begin', 'birth:stage_prompt', 'birth:art_seed', 'birth:measured', 'birth:forging', 'birth:complete', 'birth:ended']);
+const SOUNDING = Object.freeze(['rite:threshold', 'rite:read', 'rite:signed', 'rite:begin', 'birth:stage_prompt', 'birth:art_seed', 'birth:measured', 'birth:forging', 'birth:complete', 'birth:ended']);
 export const soundingKeyOf = (events) => {
   const spoke = new Set(events.filter((e) => e.type === 'birth:stream').map((e) => e.stage));
   return `${events.filter((e) => SOUNDING.includes(e.type)).length}:${[...spoke].join(',')}`;

@@ -31,6 +31,7 @@ export const lifecycleAction = (channel, data) => {
     case 'disconnection': return { type: 'LINK', connected: false };
     case 'companion:lane_missing': return { type: 'ERROR', text: data?.message || 'This being has no workspace under the active root.' };
     case 'companion:not_yours': return { type: 'ERROR', text: data?.message || 'This being belongs to another witness — the portal did not bind it.' };
+    case 'consciousness:held': return { type: 'ERROR', text: data?.message || 'Too many messages. Please wait a moment.' };
     default: return null;
   }
 };

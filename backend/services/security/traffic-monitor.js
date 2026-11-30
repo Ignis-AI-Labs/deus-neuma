@@ -2,6 +2,7 @@ import { performance } from 'perf_hooks';
 import { createLogger, getRecentIssues } from '../logger.js';
 import { issuesForHouse } from '../house-issue-feed.js';
 import { circuitBreaker, isLoopbackSource, normalizeSource } from './circuit-breaker.js';
+import { activeSecurityHouses, fileSecurityIncident, wakeCso } from './cso-wake.js';
 
 const log = createLogger('Security.Traffic');
 const RING_MAX = 5_000;
@@ -92,7 +93,27 @@ export const detectTrafficSignals = (events, nowMs = Date.now()) => {
 /** Process-lifetime request instrument with bounded memory and deterministic alerts. */
 export const createTrafficMonitor = ({
   now = Date.now,
-  onCritical = ({ source, signal }) => circuitBreaker.autoContain({ source, signal: signal.detail }),
+  onCritical = async ({ source, signal }) => {
+    await circuitBreaker.autoContain({ source, signal: signal.detail });
+    const finding = {
+      layer: 'house',
+      source: 'network',
+      externalId: `traffic:${signal.type}:${source}`,
+      title: `Auto-contained ${signal.type} from ${source}`,
+      severity: 'critical',
+      summary: `${signal.detail}. Circuit breaker auto-contained ${source} for 15 minutes.`,
+      remedy: 'Review active blocks in SECURITY › FIREWALL and inspect recent traffic telemetry.',
+    };
+    for (const wallet of await activeSecurityHouses()) {
+      await fileSecurityIncident(wallet, finding, { wake: false });
+      await wakeCso(wallet, {
+        ref: finding.externalId,
+        severity: 'critical',
+        title: finding.title,
+        detail: { source, signalType: signal.type, detail: signal.detail },
+      });
+    }
+  },
 } = {}) => {
   const ring = [];
   const bySource = new Map();

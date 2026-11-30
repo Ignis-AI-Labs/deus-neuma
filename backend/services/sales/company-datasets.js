@@ -20,9 +20,26 @@ import path from 'node:path';
 import process from 'node:process';
 import zlib from 'node:zlib';
 import { pipeline } from 'node:stream/promises';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { loadCompanies, loadTraffic, indexPath } from './company-index.js';
 import { loadRegister } from '../registry/registry-index.js';
+import { assertSafeWebTarget } from '../web-guard.js';
+
+export const MAX_UNPACK_BYTES = 12 * 1024 * 1024 * 1024; // 12 GiB decompression bomb ceiling
+
+const boundedStream = (limitBytes = MAX_UNPACK_BYTES) => {
+  let seen = 0;
+  return new Transform({
+    transform(chunk, _enc, cb) {
+      seen += chunk.length;
+      if (seen > limitBytes) {
+        cb(new Error(`decompressed dataset exceeded safety cap (${limitBytes} bytes) — aborted`));
+        return;
+      }
+      cb(null, chunk);
+    },
+  });
+};
 
 // Companies House names its monthly file by the first of the month it was made.
 const ukFile = (now = new Date()) => `https://download.companieshouse.gov.uk/BasicCompanyDataAsOneFile-${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-01.zip`;
@@ -62,22 +79,24 @@ export const zipFirstEntry = (head) => {
   return { method, dataStart: 30 + head.readUInt16LE(26) + head.readUInt16LE(28) };
 };
 
-/** impure — unpack a downloaded file to plain text on disk: gzip, a zip holding one file, or already plain. */
-export const unpack = async (from, to) => {
+/** impure — unpack a downloaded file to plain text on disk: gzip, a zip holding one file, or already plain, with a zip-bomb byte cap. */
+export const unpack = async (from, to, { maxBytes = MAX_UNPACK_BYTES } = {}) => {
   const fd = await fs.promises.open(from, 'r');
   const head = Buffer.alloc(512);
   const { bytesRead } = await fd.read(head, 0, 512, 0);
   await fd.close();
   const packing = packingOf(head.subarray(0, bytesRead));
-  if (packing === 'gzip') return pipeline(fs.createReadStream(from), zlib.createGunzip(), fs.createWriteStream(to));
+  if (packing === 'gzip') return pipeline(fs.createReadStream(from), zlib.createGunzip(), boundedStream(maxBytes), fs.createWriteStream(to));
   if (packing === 'zip') {
     const entry = zipFirstEntry(head.subarray(0, bytesRead));
     if (!entry || ![0, 8].includes(entry.method)) throw new Error('this zip is packed in a way the loader does not read');
     const body = fs.createReadStream(from, { start: entry.dataStart });
     // A deflated entry ends where its stream ends; what follows in the file (the zip's own index) is not read.
-    return entry.method === 8 ? pipeline(body, zlib.createInflateRaw(), fs.createWriteStream(to)) : pipeline(body, fs.createWriteStream(to));
+    return entry.method === 8
+      ? pipeline(body, zlib.createInflateRaw(), boundedStream(maxBytes), fs.createWriteStream(to))
+      : pipeline(body, boundedStream(maxBytes), fs.createWriteStream(to));
   }
-  return fs.promises.copyFile(from, to);
+  return pipeline(fs.createReadStream(from), boundedStream(maxBytes), fs.createWriteStream(to));
 };
 
 /**
@@ -89,12 +108,19 @@ export const unpack = async (from, to) => {
 export const fetchDataset = async (id, { onProgress = () => {}, say = () => {}, keep = false } = {}) => {
   const set = DATASETS[id];
   if (!set) throw new Error(`no such dataset: ${id} — the datasets are: ${Object.keys(DATASETS).join(', ')}`);
+  const targetUrl = urlOf(id);
+  const envOverride = Boolean(process.env[`NEUMA_DATASET_${id.toUpperCase().replaceAll('-', '_')}`]);
+  if (!envOverride) {
+    if (!String(targetUrl).startsWith('https://')) throw new Error(`dataset URL must use HTTPS: ${targetUrl}`);
+    const guard = await assertSafeWebTarget(targetUrl);
+    if (!guard.ok) throw new Error(`dataset URL refused by web guard (${guard.reason})`);
+  }
   const dir = path.join(path.dirname(indexPath()), 'downloads');
   await fs.promises.mkdir(dir, { recursive: true });
   const packed = path.join(dir, `${id}.download`);
   const plain = path.join(dir, set.file);
   say(`${set.name} — ${set.what}. ${set.size}. Licence: ${set.licence}; credit: ${set.credit}.${set.terms ? ` ${set.terms}` : ''}`);
-  const res = await fetch(urlOf(id), { headers: { 'user-agent': 'neuma-company-index' } });
+  const res = await fetch(targetUrl, { headers: { 'user-agent': 'neuma-company-index' } });
   if (!res.ok || !res.body) throw new Error(`the download answered ${res.status} — get the file by hand at ${set.page} and load it with its path`);
   const total = Number(res.headers.get('content-length')) || 0;
   let got = 0;

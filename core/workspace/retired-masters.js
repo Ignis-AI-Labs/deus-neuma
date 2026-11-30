@@ -94,15 +94,18 @@ export const retireMasters = (file, retiring, currentSecret, { now = new Date() 
     fs.fsyncSync(fd);
     fs.closeSync(fd);
     fd = null;
+    // Verify the staged keyring opens and contains every retiring master BEFORE replacing the live file.
+    const staged = new Set(readRetiredMasters(tmp, [currentSecret]));
+    if (!leaving.every((s) => staged.has(s))) {
+      throw new Error(`${file} did not keep every retiring master — the old master must stay where it is`);
+    }
     fs.renameSync(tmp, file);
+    return staged.size;
   } catch (err) {
     if (fd !== null) fs.closeSync(fd);
     fs.rmSync(tmp, { force: true });
     throw err;
   }
-  const landed = new Set(readRetiredMasters(file, [currentSecret]));
-  if (!leaving.every((s) => landed.has(s))) throw new Error(`${file} did not keep every retiring master — the old master must stay where it is`);
-  return landed.size;
 };
 
 /**

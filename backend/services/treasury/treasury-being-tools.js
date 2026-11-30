@@ -5,6 +5,7 @@
 // (intents/treasury-acts.js). Nothing here can move money.
 
 import { gateAct } from '../act-gate.js';
+import { seatOf } from '../flight-check.js';
 import { cfoDesignation } from './cfo-designation.js';
 import { readTreasuryBoard } from './treasury-board.js';
 import { statementWords } from '../cost-meter/cost-shape.js';
@@ -23,7 +24,7 @@ export const isTreasuryTool = (match) => match?.toolName === TREASURY_BOARD_TOOL
 /** The read rides with the seated Quaestor alone. impure. */
 export const treasuryToolsFor = async (connection) => {
   const laneId = connection.companion?.neumaId;
-  if (!laneId) return [];
+  if (!laneId || seatOf(connection) !== 'neuma') return [];
   return (await cfoDesignation.holds(connection.walletAddress, laneId).catch(() => false)) ? [TREASURY_BOARD_TOOL] : [];
 };
 
@@ -73,7 +74,7 @@ export const handleTreasuryTool = async (ws, connection, neumaPolicy, toolMode, 
   });
   if (!gate.ok) return gate.result;
   try {
-    if (!(await cfoDesignation.holds(connection.walletAddress, connection.companion?.neumaId).catch(() => false))) {
+    if (seatOf(connection) !== 'neuma' || !(await cfoDesignation.holds(connection.walletAddress, connection.companion?.neumaId).catch(() => false))) {
       throw new Error('treasury_board is the seated Quaestor\'s — another being reads its own wallet with wallet_view');
     }
     const board = await readTreasuryBoard(connection.walletAddress);

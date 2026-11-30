@@ -48,7 +48,11 @@ const sample = (prop) => {
   if (Array.isArray(prop?.enum)) return prop.enum[0];
   const type = typesOf(prop).find((t) => t !== 'null');
   if (type === 'string') return 'x';
-  if (type === 'number' || type === 'integer') return 1;
+  if (type === 'number' || type === 'integer') {
+    if (typeof prop.minimum === 'number') return prop.minimum;
+    if (typeof prop.maximum === 'number') return Math.min(1, prop.maximum);
+    return 1;
+  }
   if (type === 'boolean') return true;
   if (type === 'array') return prop.items ? [sample(prop.items)] : [];
   if (type === 'object') return minimal(prop);

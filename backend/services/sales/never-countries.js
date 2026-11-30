@@ -25,24 +25,27 @@ export const placeName = (code) => { const c = String(code ?? '').toUpperCase();
 
 // Domain endings that are not the code itself, and the ones the world uses as generic names (they place nobody).
 const ENDING_OF = Object.freeze({ uk: 'GB', su: 'RU' });
-const GENERIC = new Set(['io', 'ai', 'co', 'me', 'tv', 'cc', 'gg', 'ly', 'so', 'to', 'fm', 'sh', 'ws', 'is', 'it', 'gl', 'im', 'la', 'vc', 'fi', 'ag', 'st', 'ac', 'am', 'id']);
+const GENERIC = new Set(['io', 'ai', 'co', 'me', 'tv', 'cc', 'gg', 'ly', 'so', 'to', 'fm', 'sh', 'ws', 'is', 'it', 'gl', 'im', 'la', 'vc', 'fi', 'ag', 'st', 'ac', 'am', 'id', 'cx', 'eu', 'bz', 'nu', 'pw', 'tk', 'ms', 'gd', 'mu', 'sc']);
 // A city or a phone code: on a company's own pages these are where it sits (an office, a number to call).
+// A phone code counts as a whole number only (live, 2026-11-27: "+980", "+982" and "+98" in a page's figures took
+// three companies out as Iranian): the code, then eight to twelve more digits, as a number is written.
+const phone = (code) => `\\+${code}(?:[\\s().-]{0,2}\\d){8,12}(?!\\d)`;
 // Kept for the places houses most often list; a place with no entry here is still seen by its ending, its record and its name.
 const PLACES = Object.freeze({
-  IL: /\b(Tel[- ]Aviv|Herzliya|Haifa|Jerusalem|Ramat[- ]Gan|Petah[- ]Tikva|Ra['’]?anana|Netanya|Be['’]?er[- ]Sheva|Rehovot|Kfar[- ]Saba)\b|\+972[\s\d(-]/i,
-  IR: /\b(Tehran|Isfahan|Mashhad|Shiraz|Tabriz)\b|\+98[\s\d(-]/i,
-  KP: /\bPyongyang\b|\+850[\s\d(-]/i,
-  SY: /\b(Damascus|Aleppo|Latakia)\b|\+963[\s\d(-]/i,
-  CU: /\b(Havana|La Habana)\b|\+53[\s(-]\d/i,
+  IL: new RegExp(`\\b(Tel[- ]Aviv|Herzliya|Haifa|Jerusalem|Ramat[- ]Gan|Petah[- ]Tikva|Ra['’]?anana|Netanya|Be['’]?er[- ]Sheva|Rehovot|Kfar[- ]Saba)\\b|${phone('972')}`, 'i'),
+  IR: new RegExp(`\\b(Tehran|Isfahan|Mashhad|Shiraz|Tabriz)\\b|${phone('98')}`, 'i'),
+  KP: new RegExp(`\\bPyongyang\\b|${phone('850')}`, 'i'),
+  SY: new RegExp(`\\b(Damascus|Aleppo|Latakia)\\b|${phone('963')}`, 'i'),
+  CU: new RegExp(`\\b(Havana|La Habana)\\b|${phone('53')}`, 'i'),
   RU: /\b(Moscow|Novosibirsk|Yekaterinburg|Kazan|Skolkovo|Nizhny Novgorod)\b/i,
-  BY: /\bMinsk\b|\+375[\s\d(-]/i,
+  BY: new RegExp(`\\bMinsk\\b|${phone('375')}`, 'i'),
   XO: /\b(Crimea|Simferopol|Sevastopol|Donetsk|Luhansk|Lugansk)\b/i,
-  VE: /\bCaracas\b|\+58[\s\d(-]/i,
-  MM: /\b(Yangon|Naypyidaw|Mandalay)\b|\+95[\s\d(-]/i,
-  AF: /\bKabul\b|\+93[\s\d(-]/i,
-  SD: /\bKhartoum\b|\+249[\s\d(-]/i,
-  CN: /\b(Beijing|Shanghai|Shenzhen|Guangzhou|Hangzhou)\b|\+86[\s\d(-]/i,
-  GB: /\b(London|Manchester|Edinburgh|Birmingham)\b|\+44[\s\d(-]/i,
+  VE: new RegExp(`\\bCaracas\\b|${phone('58')}`, 'i'),
+  MM: new RegExp(`\\b(Yangon|Naypyidaw|Mandalay)\\b|${phone('95')}`, 'i'),
+  AF: new RegExp(`\\bKabul\\b|${phone('93')}`, 'i'),
+  SD: new RegExp(`\\bKhartoum\\b|${phone('249')}`, 'i'),
+  CN: new RegExp(`\\b(Beijing|Shanghai|Shenzhen|Guangzhou|Hangzhou)\\b|${phone('86')}`, 'i'),
+  GB: new RegExp(`\\b(London|Manchester|Edinburgh|Birmingham)\\b|${phone('44')}`, 'i'),
 });
 const PEOPLE = Object.freeze({ IL: 'Israeli', IR: 'Iranian', SY: 'Syrian', CU: 'Cuban', RU: 'Russian', BY: 'Belarusian', KP: 'North Korean', VE: 'Venezuelan', CN: 'Chinese', GB: 'British' });
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -50,8 +53,10 @@ const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // news line, a list of markets) says nothing about where it is.
 const bare = (code) => esc(placeName(code).replace(/\s*\(.*\)$/, ''));
 const placedIn = (code) => { const name = bare(code); return new RegExp(`\\b(?:based|headquartered|head office|located|registered|incorporated|founded|offices?|team)\\s+(?:is\\s+|are\\s+)?in\\s+[^.\\n]{0,40}\\b${name}\\b|\\b${name}[- ]based\\b${PEOPLE[code] ? `|\\b(?:we are|we're|is|as)\\s+an?\\s+${PEOPLE[code]}\\s+(?:venture|vc|fund|firm|company|startup|investment)\\b` : ''}`, 'i'); };
-// An address line: short, with a number or a comma in it, ending in the country's name ([…]).
-const addressLine = (code) => new RegExp(`^[^\\n]{0,90}[\\d,][^\\n]{0,60}\\b${bare(code)}\\b[^\\n]{0,12}$`, 'im');
+// An address line: short, with a number AND a comma in it, ending in the country's name ([…]).
+// With either alone it took a headline ([…]) and a country picker's
+// own entry ([…]) for an address (live, 2026-11-27).
+const addressLine = (code) => new RegExp(`^(?=[^\\n]*\\d)(?=[^\\n]*,)[^\\n]{0,110}\\b${bare(code)}\\b[^\\n]{0,12}$`, 'im');
 const endingOf = (host) => { const tld = String(host ?? '').trim().toLowerCase().split('.').pop(); return !/^[a-z]{2}$/.test(tld) || GENERIC.has(tld) ? null : ENDING_OF[tld] ?? tld.toUpperCase(); };
 const shown = (text, re) => { const m = re.exec(text); return m ? String(m[0]).replace(/\s+/g, ' ').trim().slice(0, 80) : null; };
 const listOf = (codes) => new Set((Array.isArray(codes) ? codes : []).map((c) => String(c).toUpperCase()));

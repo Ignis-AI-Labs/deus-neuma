@@ -99,6 +99,8 @@ export const runWalletBridge = async (browserCode) => {
       body: JSON.stringify({ browserCode, token }),
     });
     if (!res.ok) throw new Error(`associate ${res.status}`);
+    // Clear the ephemeral token from this handoff tab once delivered to Electron.
+    try { sessionStorage.removeItem('authToken'); } catch { /* ignore */ }
   } catch {
     screen({ title: 'Handoff failed', lines: ['Signed in, but could not return the session to NEUMA. The link may have expired — try again from the app.'] });
     return null;

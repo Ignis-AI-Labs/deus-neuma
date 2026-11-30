@@ -124,7 +124,7 @@ const probeNetwork = (url) => {
  * @param {Record<string, string|undefined>} [env]
  * @returns {Promise<ethers.JsonRpcProvider|null>}
  */
-export const providerFor = async (key, env = process.env) => {
+export const providerFor = async (key, env = process.env, { allowPublicFallback = false } = {}) => {
   const c = chainEntry(key);
   if (!c) {
     logOnce(`unknown:${key}`, 'warn', `chain-registry: unknown chain "${key}" — one of ${CHAINS.map((x) => x.key).join(', ')}`);
@@ -138,17 +138,23 @@ export const providerFor = async (key, env = process.env) => {
   const cacheKey = `${key}\n${url}`;
   const cached = providers.get(cacheKey);
   if (cached) return cached;
+  const fallbackAllowed = allowPublicFallback === true || env?.NEUMA_ALLOW_PUBLIC_RPC_FALLBACK === '1';
   if (!isSecureRpcUrl(url)) {
-    logOnce(`insecure:${cacheKey}`, 'error', `chain-registry: the ${key} node address is plain http to another computer — refusing it; save an https address (reads use the public node where the chain has one)`);
-    return floorProvider(key, { failedUrl: url, env });
+    logOnce(`insecure:${cacheKey}`, 'error', `chain-registry: the ${key} node address is plain http to another computer — refusing it; save an https address (no silent fallback to public node)`);
+    return fallbackAllowed ? floorProvider(key, { failedUrl: url, env }) : null;
   }
 
   let network;
   try {
     network = await probeNetwork(url);
   } catch (err) {
-    logOnce(`rpc:${cacheKey}`, 'warn', `chain-registry: ${key} RPC probe failed — reads use the public node where the chain has one, and refuse otherwise`, { error: redactRpcUrl(err.message) });
-    return floorProvider(key, { failedUrl: url, env });
+    logOnce(
+      `rpc:${cacheKey}`,
+      'warn',
+      `chain-registry: ${key} private RPC probe failed — refusing silent fallback to public node (set NEUMA_ALLOW_PUBLIC_RPC_FALLBACK=1 to opt in)`,
+      { error: redactRpcUrl(err.message) },
+    );
+    return fallbackAllowed ? floorProvider(key, { failedUrl: url, env }) : null;
   }
   if (Number(network.chainId) !== c.chainId) {
     // The wrong-chain refusal — loud, and the endpoint is never trusted.

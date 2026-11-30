@@ -17,7 +17,6 @@ import { createLogger } from '../logger.js';
 
 const log = createLogger('Sales.ClaimsReader');
 const ANSWER_TOKENS = 700;
-const THINK_ROOM = 1536;
 const TIMEOUT_MS = 120_000;
 
 const BRIEF = [
@@ -73,14 +72,14 @@ const houseRoute = async (laneId) => {
   }
 };
 
-// impure — the one call: no tools, thinking closed where the wire allows, a clock.
+// impure — the one call: no tools, thinking closed where the wire allows (llama-server supports enable_thinking:false directly), a clock.
 const ask = async (route, messages) => {
   const think = await getThinkBehavior(route);
   const clock = AbortSignal.timeout(TIMEOUT_MS);
   const stream = await createStreamRequest(messages, {
     temperature: 0,
-    maxTokens: ANSWER_TOKENS + (think.thinks ? THINK_ROOM : 0),
-    ...(think.serverBudget === true ? { thinkingBudget: THINK_ROOM } : { noThink: true }),
+    maxTokens: ANSWER_TOKENS,
+    noThink: true,
     ...(route ? { route } : {}),
     signal: clock,
   });

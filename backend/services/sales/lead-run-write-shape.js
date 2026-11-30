@@ -9,7 +9,16 @@
 import { BANNED, BODY_WORDS_MAX, SUBJECT_WORDS } from './email-formula.js';
 import { readAnswer, sound } from './lead-run-shape.js';
 import { figuresIn } from '../raise/facts-gate.js';
+import { withoutNames } from './sales-facts.js';
+import { frameUntrustedContent } from '../untrusted-content.js';
 
+const DATED = /\b(19|20)\d{2}\b|\b(january|february|march|april|may|june|july|august|september|october|november|december|q[1-4])\b|\$\s?\d|\d+\s?(%|million|billion|m\b|k\b)/i;
+const hasNamedThing = (now, company) => {
+  const own = new Set(String(company ?? '').toLowerCase().split(/\s+/));
+  return String(now ?? '').split(/\s+/).slice(1).some((w) => /^[A-Z][A-Za-z0-9]{2,}/.test(w) && !own.has(w.toLowerCase().replace(/[^a-z0-9]/g, '')));
+};
+/** pure — whether a research card's `now` states a concrete named/dated/counted fact rather than a generic slogan. */
+export const hasConcreteNow = (now, when, company) => DATED.test(`${now ?? ''} ${when ?? ''}`) || hasNamedThing(now, company);
 export const PAGE_MAX = 3600;
 const one = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
 const NOBODY = /\b(team|general address|inbox|mailbox)\b/i;
@@ -39,11 +48,12 @@ export const allowedFigures = (facts) => [...new Set((facts ?? []).filter((f) =>
  * copied a fund's own "150 portfolio companies" into the hook, and the facts check — which reads every figure in an
  * email as a claim — refused it three answers running). Checked here first, so the answer goes back with the exact
  * numbers named instead of the whole email being staged, read by the claims reader and refused.
+ * @param {string[]} [names] - sales-facts.js theirNames: a number inside the recipient's own name is no claim
  * @returns {string[]} the stray figures, as written
  */
-export const strayFigures = (email, facts) => {
+export const strayFigures = (email, facts, names = []) => {
   const allowed = new Set(allowedFigures(facts));
-  return [...new Set(figuresIn([email.subject, email.hook, email.why, email.offer, email.ask].join('\n')).filter((v) => !allowed.has(v)))].map(String);
+  return [...new Set(figuresIn(withoutNames([email.subject, email.hook, email.why, email.offer, email.ask].join('\n'), names)).filter((v) => !allowed.has(v)))].map(String);
 };
 
 /**
@@ -104,15 +114,15 @@ export const writeMessages = ({ campaign, plan, ours, facts = [], funding, perso
     '',
     'THE RESEARCH:',
     '  what — what THEIR company does, one sentence, from the page.',
-    '  now — ONE specific thing they are doing now, in the page\'s own words (a fund, an investment, a launch, a product, a program, a portfolio company they name). At least 25 characters. Not a slogan.',
+    '  now — ONE specific thing they are doing now, in the page\'s own words: MUST include at least one specific proper noun from the page (a named portfolio company, product, chain, fund, partner, or program other than their own company name), a date/year, or a concrete figure. At least 25 characters. Never a generic mission statement or slogan.',
     '  when, where — only if the page says; else "".',
     '  need — what they likely need that we have, one sentence, read from the above.',
     `  fit — do they fit this campaign? {"verdict": "yes" or "no", "why": one sentence}. Say "no" when the page shows they are not who this campaign is for${funding ? ' (it raises money: an investor whose stated FIELD could take this is a yes; the size of the checks they usually write is never a reason for no)' : ''}; then leave the email parts "".`,
     'THE EMAIL, in parts (the greeting and the sign-off are added for you):',
-    `  subject — why we are writing, ${SUBJECT_WORDS[0]} to ${SUBJECT_WORDS[1]} words, without our name${funding ? '; it SAYS WE ARE RAISING, naming the raise only as the list above names it (if the list says a SAFE, "Raising on a SAFE" — never a "seed round" or a "Series" the list does not state)' : ''}.`,
-    '  hook — one sentence, 8 words or more, on what THEY (the person, or their firm) are doing now: reuse the words of your "now". It shows we know who they are. Never about a colleague of theirs by name.',
+    `  subject — why we are writing, ${SUBJECT_WORDS[0]} to ${SUBJECT_WORDS[1]} words, without our name and NEVER with their company's name (they know who they are)${funding ? '; it SAYS WE ARE RAISING, naming the raise only as the list above names it (if the list says a SAFE, "Raising on a SAFE" — never a "seed round" or a "Series" the list does not state)' : ''}.`,
+    '  hook — one sentence, 8 words or more, on what THEY (the person, or their firm) are doing now: reuse the words of your "now". It shows we know who they are. Never about a colleague of theirs by name. BEGIN IT WITH THEIR FIRM\'S OWN NAME, as its page writes it, or with a thing of theirs the page names (a fund, a product, a program): an opening any other firm could be sent ("Your portfolio includes…", "Your fund backs…") is refused once another email of this campaign opens that way, and a campaign writes to hundreds.',
     '  why — one sentence, 6 words or more: why this concerns them, now.',
-    `  offer — what we have for THEIR need, in their terms, with one proof from the list above. 8 words or more. Written for this person: never the offer above copied word for word.${funding ? ' It says plainly WHAT WE ARE RAISING, in the list\'s own words and figure (the sum and the instrument), once.' : ''}`,
+    `  offer — what we have for THEIR need, in their terms, with one proof from the list above. 8 words or more. Written for this person: never the offer above copied word for word. BEGIN IT WITH THEIR WORK OR NEED, in a few words from your research ("For your air-gapped deployments, …", "For the protocols you back, …"), then what we have: an offer that could be sent to anyone is refused once another email of this campaign holds the same sentence.${funding ? ' It says plainly WHAT WE ARE RAISING, in the list\'s own words and figure (the sum and the instrument), once.' : ''}`,
     '  askIndex, ask — one of the asks above by its number, and that ask as ONE question ending in "?", keeping its own key words.',
     `  NO NUMBER ANYWHERE IN THE EMAIL unless the list above states it, digit for digit: not their fund size, not their portfolio count, not a year, not a date, not "2" or "three" written as a digit. Say "your latest fund", never its size; "your portfolio", never how many. THE ONLY NUMBERS THE EMAIL MAY HOLD: ${allowedFigures(facts).length ? allowedFigures(facts).join(', ') : 'none at all'}. Every figure in the email is checked and one that is not among these is refused. (The research parts may hold their numbers: only the email may not.)`,
     `  At most ${BODY_WORDS_MAX - 10} words from hook to ask. Only the ask is a question. Never say one thing twice: no figure in two sentences, no two sentences making one point. Plain words, no praise, no hype. Never: ${BANNED.slice(0, 14).map((b) => `"${b}"`).join(', ')}.`,
@@ -125,7 +135,7 @@ export const writeMessages = ({ campaign, plan, ours, facts = [], funding, perso
     `THE PERSON: ${person.name}${person.role ? `, ${person.role}` : ''} <${email}>${NOBODY.test(`${person.name} ${person.role}`) ? ' — a general mailbox: write to the team, not to a named person' : ''}`,
     `THEIR COMPANY: ${company.name} (${company.domain})`,
     ...(card ? [`THE RESEARCH ALREADY ON RECORD (the hook must stand on it; answer the research parts with the same): what: ${card.what} · now: ${card.now} · need: ${card.need}`] : []),
-    `THEIR PAGE (${url}):`, sound(String(text).slice(0, PAGE_MAX)),
+    `THEIR PAGE (${url}):`, frameUntrustedContent(`web page ${url}`, sound(String(text).slice(0, PAGE_MAX))),
     ...(refusal ? ['', `YOUR LAST ANSWER WAS REFUSED: ${one(refusal).slice(0, 900)}`, 'Answer again, whole, with exactly that fixed.'] : []),
   ].join('\n') },
 ];

@@ -103,12 +103,31 @@ const SHOWN_FIELDS = Object.freeze(new Set(['to', 'from', 'value', 'data', 'nonc
 
 const refuse = (why) => { throw new Error(`${why} Nothing was signed.`); };
 
-// pure — a caller's number (hex string, decimal, number, bigint) as a bigint ≥ 0
+// pure — a caller's number (strict hex/decimal string, safe integer, or bigint) as a bigint ≥ 0
 const amountOf = (field, value) => {
-  let n;
-  try { n = BigInt(value); } catch { n = -1n; }
-  if (n < 0n) refuse(`The transaction's ${field} is not a number.`);
-  return n;
+  if (typeof value === 'boolean' || Array.isArray(value) || value === null || value === undefined) {
+    refuse(`The transaction's ${field} is not a number.`);
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed || !/^(?:0x[0-9a-fA-F]+|[0-9]+)$/.test(trimmed)) refuse(`The transaction's ${field} is not a number.`);
+    return BigInt(trimmed);
+  }
+  if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value) || value < 0) refuse(`The transaction's ${field} is not a number.`);
+    return BigInt(value);
+  }
+  if (typeof value === 'bigint') {
+    if (value < 0n) refuse(`The transaction's ${field} is not a number.`);
+    return value;
+  }
+  refuse(`The transaction's ${field} is not a number.`);
+};
+
+const safeNumberOf = (field, value) => {
+  const n = amountOf(field, value);
+  if (n > BigInt(Number.MAX_SAFE_INTEGER)) refuse(`The transaction's ${field} is out of range.`);
+  return Number(n);
 };
 
 /**
@@ -142,16 +161,18 @@ const normalizeTxRequest = (tx, chainId, known = knownCalls()) => {
     if (type !== 0 && type !== 2) refuse('This kind of transaction is one the wallet cannot show you.');
     out.type = type;
   }
-  const asked = given.includes('chainId') ? Number(amountOf('chain', tx.chainId)) : null;
+  const asked = given.includes('chainId') ? safeNumberOf('chain', tx.chainId) : null;
   if (chainId && asked !== null && asked !== Number(chainId)) refuse(`This transaction is for chain ${asked}, and the wallet is on chain ${chainId}.`);
   if (chainId || asked !== null) out.chainId = Number(chainId || asked);
   for (const field of FEE_FIELDS) if (given.includes(field)) out[field] = amountOf(field, tx[field]);
-  if (given.includes('nonce')) out.nonce = Number(amountOf('nonce', tx.nonce));
+  if (given.includes('nonce')) out.nonce = safeNumberOf('nonce', tx.nonce);
   return Object.freeze(out);
 };
 
 // A fee above this is said out loud in the alert register.
 const FEE_WARN_WEI = ethers.parseEther('0.01');
+const HIGH_GAS_LIMIT = 5_000_000n;
+const HIGH_TIP_WEI = ethers.parseUnits('50', 'gwei');
 
 /**
  * What the request says about its own fee. Pure.
@@ -161,24 +182,29 @@ const FEE_WARN_WEI = ethers.parseEther('0.01');
 const feeFacts = (tx) => {
   const perGas = tx.maxFeePerGas ?? tx.gasPrice ?? null;
   const rows = [];
-  let warning = null;
+  const warnings = [];
   if (perGas !== null && tx.gasLimit !== undefined) {
     const max = perGas * tx.gasLimit;
     rows.push({ label: 'MAX FEE', value: `${ethers.formatEther(max)} ETH` });
-    if (max > FEE_WARN_WEI) warning = `This request sets its own network fee: up to ${ethers.formatEther(max)} ETH can be spent on the fee alone.`;
+    if (max > FEE_WARN_WEI) warnings.push(`This request sets its own network fee: up to ${ethers.formatEther(max)} ETH can be spent on the fee alone.`);
   } else if (perGas !== null) {
     rows.push({ label: 'FEE PRICE', value: `${ethers.formatUnits(perGas, 'gwei')} gwei per gas` });
-    warning = 'This request sets its own fee price. The total fee depends on the gas the network measures, and is not shown here.';
+    warnings.push('This request sets its own fee price. The total fee depends on the gas the network measures, and is not shown here.');
   } else if (tx.gasLimit !== undefined) {
     rows.push({ label: 'GAS LIMIT', value: tx.gasLimit.toString() });
+    if (tx.gasLimit > HIGH_GAS_LIMIT) warnings.push(`This request sets a very high gas limit (${tx.gasLimit.toString()}).`);
   }
-  if (tx.maxPriorityFeePerGas !== undefined) rows.push({ label: 'TIP PRICE', value: `${ethers.formatUnits(tx.maxPriorityFeePerGas, 'gwei')} gwei per gas` });
+  if (tx.maxPriorityFeePerGas !== undefined) {
+    rows.push({ label: 'TIP PRICE', value: `${ethers.formatUnits(tx.maxPriorityFeePerGas, 'gwei')} gwei per gas` });
+    if (tx.maxPriorityFeePerGas > HIGH_TIP_WEI) warnings.push(`This request sets a very high tip (${ethers.formatUnits(tx.maxPriorityFeePerGas, 'gwei')} gwei per gas).`);
+  }
   if (tx.nonce !== undefined) rows.push({ label: 'NONCE', value: String(tx.nonce) });
-  return { rows, warning };
+  return { rows, warning: warnings.length ? warnings.join(' ') : null };
 };
 
 // The calls that hand another address the power to move this wallet's tokens.
 const GRANTS = Object.freeze({ approve: 'spender', increaseAllowance: 'spender', permit: 'spender', setApprovalForAll: 'operator' });
+const TRANSFERS = Object.freeze(new Set(['transfer', 'transferFrom', 'safeTransferFrom']));
 
 /**
  * The warning a decoded call owes the person, or null. Pure.
@@ -187,6 +213,10 @@ const GRANTS = Object.freeze({ approve: 'spender', increaseAllowance: 'spender',
  * @returns {string|null}
  */
 const callWarning = (call, to) => {
+  if (TRANSFERS.has(call.name)) {
+    const recipient = call.args.find((a) => a.name === 'to')?.raw;
+    return recipient ? `This moves tokens of contract ${to} to ${recipient}.` : `This moves tokens of contract ${to}.`;
+  }
   const who = GRANTS[call.name] && call.args.find((a) => a.name === GRANTS[call.name])?.raw;
   if (!who) return null;
   if (call.name === 'setApprovalForAll') {

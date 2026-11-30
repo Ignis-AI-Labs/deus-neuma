@@ -214,6 +214,26 @@ export const setupPortalRoutes = (wss, { birthHandler }) => {
           } finally {
             if (connection.navigationPromise === navigation) connection.navigationPromise = null;
           }
+        } else if (typeof message.type === 'string' && message.type.startsWith('birth:')) {
+          const previous = connection.birthQueue || Promise.resolve();
+          const next = previous
+            .catch(() => {})
+            .then(async () => {
+              if (connection.navigationPromise && !NAVIGATION_BYPASS_FRAME_TYPES.has(message.type)) {
+                const navigationOk = await connection.navigationPromise.catch(() => false);
+                if (!navigationOk) {
+                  log.warn('Dropped birth frame after failed navigation', { type: message.type });
+                  return;
+                }
+              }
+              await handlePortalMessage(connectionId, message, { birthHandler });
+            });
+          connection.birthQueue = next;
+          try {
+            await next;
+          } finally {
+            if (connection.birthQueue === next) connection.birthQueue = null;
+          }
         } else {
           // Only frames capable of settling the old turn bypass navigation.
           // Everything else waits for the bind/reset; a failed navigation
@@ -234,6 +254,7 @@ export const setupPortalRoutes = (wss, { birthHandler }) => {
 
     ws.on('remote:revoked', () => {
       connection.activeTurn?.abort();
+      connection._birthAbort?.abort();
       connection.pendingThoughts = [];
       expirePendingApprovals(connection);
       expirePendingAsks(connection);

@@ -7,7 +7,7 @@
  * Each store therefore funnels its mutations through one in-process chain.
  *
  * The repo map flagged this exact body duplicated verbatim across a dozen stores
- * (`node tools/mapview/cli.mjs check` → hoist-candidate `serialize`), so it lives
+ * (mapview hoist-candidate `serialize`), so it lives
  * here once; the 16 hand-copied copies were consolidated into it under SIZE-001
  * (each store keeps its OWN chain — a shared chain would serialize unrelated
  * stores against each other).

@@ -65,11 +65,12 @@ const holderOf = (r) => r.lane ?? `${r.wallet}:${r.address}`;
 export const resolveRecipient = (recipients, to) => {
   const said = String(to ?? '').trim();
   if (ethers.isAddress(said)) return recipients.find((r) => r.address === ethers.getAddress(said)) ?? null;
-  const key = canonicalBorneName(said);
+  const cleaned = said.normalize('NFKC').replace(/[\p{Cf}\p{Cc}\p{Cs}\p{Co}\p{Cn}\u2800]/gu, '').trim();
+  const key = canonicalBorneName(cleaned);
   if (key === OPERATOR_ROLE) return recipients.find((r) => r.wallet === OPERATOR_ROLE) ?? null;
   const named = recipients.filter((r) => r.wallet !== OPERATOR_ROLE);
   const answersTo = (word) => named.filter((r) => canonicalBorneName(r.name) === word || canonicalBorneName(r.lane) === word);
-  const role = /^(.*?)\s+(main|liquidity)$/i.exec(said);
+  const role = /^(.*?)\s+(main|liquidity)$/i.exec(cleaned);
   const who = canonicalBorneName(role?.[1] ?? '');
   const which = role?.[2]?.toLowerCase() ?? null;
   const whole = answersTo(key);

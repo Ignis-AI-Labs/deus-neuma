@@ -18,6 +18,9 @@
  * Pure, except withFsRouting which is as impure as the callTool it wraps.
  */
 
+import fsp from 'node:fs/promises';
+import nodePath from 'node:path';
+
 const PATH_ALIASES = Object.freeze(['path', 'file', 'filepath', 'file_path', 'filename']);
 const DIR_ALIASES = Object.freeze(['path', 'directory', 'dir', 'folder', 'location']);
 const CONTENT_ALIASES = Object.freeze(['content', 'text', 'body', 'contents', 'data']);
@@ -45,6 +48,37 @@ const mediaExt = (p) => {
 
 const ok = (tool, args) => ({ ok: true, server: 'filesystem', tool, args });
 const fail = (error) => ({ ok: false, error });
+
+const FS_NAMES = new Set(['read', 'write', 'edit', 'list', 'search', 'copy', 'move']);
+/**
+ * impure (fs) — A SHORT PATH FINDS ITS FILE. A being told […] writes "forms/w9.pdf";
+ * that used to be refused, and the being went looking for its own workspace (Keir, 2026-11-25: five calls to open
+ * one PDF). A path that is not absolute is looked for in each root in order — the operator's open folder, then the
+ * being's own workspace — and stands in the first where it exists; a path that exists nowhere (a file about to be
+ * written) stands in the first root. Absolute paths and every other server's calls pass untouched; the gate and
+ * the sandbox judge the settled path exactly as they judge any other.
+ * @param {{server?: string, toolName?: string, args?: object}} match
+ * @param {Array<string|null|undefined>} roots
+ * @returns {Promise<object>} the call's arguments
+ */
+export const settleShortPaths = async (match, roots) => {
+  const { args } = match || {};
+  const name = String(match?.toolName || '').replace(/^fs(?:__|\/)/, '');
+  const bases = (roots || []).filter((r) => typeof r === 'string' && nodePath.isAbsolute(r));
+  if (!args || typeof args !== 'object' || (match.server ?? 'fs') !== 'fs' || !FS_NAMES.has(name) || !bases.length) return args;
+  const settle = async (value) => {
+    if (typeof value !== 'string' || !value.trim() || nodePath.isAbsolute(value) || value.startsWith('~')) return value;
+    const tries = bases.map((base) => nodePath.resolve(base, value));
+    for (const full of tries) { if (await fsp.access(full).then(() => true, () => false)) return full; }
+    return tries[0];
+  };
+  const out = { ...args };
+  for (const key of new Set([...PATH_ALIASES, ...DIR_ALIASES, 'source', 'from', 'src', 'destination', 'to', 'target'])) {
+    if (key in out) out[key] = await settle(out[key]);
+  }
+  if (Array.isArray(out.paths)) out.paths = await Promise.all(out.paths.map(settle));
+  return out;
+};
 
 const routeRead = (args) => {
   if (Array.isArray(args?.paths) && args.paths.length > 0) {
@@ -160,7 +194,7 @@ const ROUTERS = Object.freeze({
 export const routeFsCall = (serverName, toolName, args = {}) => {
   if (serverName !== 'fs') return { ok: true, server: serverName, tool: toolName, args };
   const router = ROUTERS[toolName];
-  if (!router) return fail(`fs/${toolName} is not a tool — the fs tools are: fs/read, fs/write, fs/edit, fs/list, fs/search`);
+  if (!router) return fail(`fs/${toolName} is not a tool — the fs tools are: fs/read, fs/write, fs/edit, fs/copy, fs/move, fs/list, fs/search`);
   return router(args && typeof args === 'object' ? args : {});
 };
 
@@ -225,11 +259,15 @@ export const FS_RETIRED_HINTS = Object.freeze({
 /** The hint for a retired spelling, or null for a name that never was an fs tool. Pure. */
 export const fsRetiredHint = (toolName) => FS_RETIRED_HINTS[toolName] || null;
 
-const fsTool = (name, description, properties) => Object.freeze({
+const fsTool = (name, description, properties, required = null) => Object.freeze({
   server: 'fs',
   name,
   description,
-  inputSchema: Object.freeze({ type: 'object', properties: Object.freeze(properties) }),
+  inputSchema: Object.freeze({
+    type: 'object',
+    properties: Object.freeze(properties),
+    ...(Array.isArray(required) && required.length ? { required: Object.freeze(required) } : {}),
+  }),
 });
 
 const STR = Object.freeze({ type: 'string' });
@@ -287,10 +325,12 @@ export const FS_PRIMITIVE_TOOLS = Object.freeze([
     }),
   fsTool('copy',
     'Copy a file or folder: {"path", "destination"}. The source stays where it is; an existing destination is refused, never overwritten.',
-    { path: STR, destination: STR }),
+    { path: STR, destination: STR },
+    ['path', 'destination']),
   fsTool('move',
     'Move a file or folder: {"path", "destination"}, cut and paste. The source leaves; works across disks; an existing destination is refused, never overwritten.',
-    { path: STR, destination: STR }),
+    { path: STR, destination: STR },
+    ['path', 'destination']),
   fsTool('list',
     'See inside a directory: {"path"} names its entries ([FILE]/[DIR]); "sizes": true adds sizes; "tree": true recurses. '
     + 'No path (or "roots") lists the folders you may reach.',
@@ -313,7 +353,8 @@ export const FS_PRIMITIVE_TOOLS = Object.freeze([
       ignoreCase: Object.freeze({ type: 'boolean', description: 'Case-insensitive (content mode)' }),
       filePattern: Object.freeze({ type: 'string', description: 'Only scan files matching this glob (content mode)' }),
       maxResults: Object.freeze({ type: 'number', description: 'Stop after this many matching lines (content mode)' }),
-    }),
+    },
+    ['pattern']),
 ]);
 
 /**

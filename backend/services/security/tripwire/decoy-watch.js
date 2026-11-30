@@ -33,7 +33,8 @@ export const findInotifywait = async () => {
 
 /**
  * pure — one `%e|%w%f` line from inotifywait → a hit kind and path, or null.
- * OPEN and ACCESS are a read; DELETE_SELF and MOVE_SELF are a removal.
+ * DELETE_SELF and MOVE_SELF are a removal; MODIFY and CLOSE_WRITE mean a real
+ * app wrote to the decoy path (retire it, never freeze); OPEN and ACCESS are a read.
  */
 export const parseInotifyLine = (line) => {
   const cut = line.indexOf('|');
@@ -42,6 +43,7 @@ export const parseInotifyLine = (line) => {
   const path = line.slice(cut + 1);
   if (!path) return null;
   if (events.includes('DELETE_SELF') || events.includes('MOVE_SELF')) return { kind: 'removed', path };
+  if (events.includes('MODIFY') || events.includes('CLOSE_WRITE')) return { kind: 'modified', path };
   if (events.includes('OPEN') || events.includes('ACCESS')) return { kind: 'read', path };
   return null;
 };
@@ -72,11 +74,15 @@ export const probeAtime = async (path) => {
 export const createDecoyWatch = ({ paths, onHit, onDown = () => {}, pollMs = 1000, inotifywait = null }) => {
   const lastRead = new Map();
   const gone = new Set();
+  const modified = new Set();
   const report = (kind, path) => {
     const at = Date.now();
     if (kind === 'removed') {
       if (gone.has(path)) return;
       gone.add(path);
+    } else if (kind === 'modified') {
+      if (modified.has(path)) return;
+      modified.add(path);
     } else {
       // An open and the read that follows it are one hit.
       if (at - (lastRead.get(path) || 0) < SAME_READ_MS) return;
@@ -87,24 +93,35 @@ export const createDecoyWatch = ({ paths, onHit, onDown = () => {}, pollMs = 100
 
   if (inotifywait) {
     const child = spawn(inotifywait, [
-      '-m', '-e', 'open', '-e', 'access', '-e', 'delete_self', '-e', 'move_self',
+      '-m', '-e', 'open', '-e', 'access', '-e', 'modify', '-e', 'close_write', '-e', 'delete_self', '-e', 'move_self',
       '--format', '%e|%w%f', '--', ...paths,
-    ], { stdio: ['ignore', 'pipe', 'pipe'] });
+    ], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, LC_ALL: 'C' } });
     let stopped = false;
+    const errRl = createInterface({ input: child.stderr });
+    const outRl = createInterface({ input: child.stdout });
     // inotifywait says so on stderr once the kernel holds every watch; until
     // then an open goes unseen, so the caller waits on this.
     const ready = new Promise((resolve) => {
-      createInterface({ input: child.stderr }).on('line', (line) => { if (line.includes('Watches established')) resolve(true); });
+      errRl.on('line', (line) => { if (line.includes('Watches established')) resolve(true); });
       child.on('exit', () => resolve(false));
       child.on('error', () => resolve(false));
     });
-    createInterface({ input: child.stdout }).on('line', (line) => {
+    outRl.on('line', (line) => {
       const hit = parseInotifyLine(line);
       if (hit) report(hit.kind, hit.path);
     });
     child.on('error', () => { if (!stopped) onDown('inotifywait could not start'); });
     child.on('exit', (code) => { if (!stopped) onDown(`inotifywait stopped (${code})`); });
-    return { mode: 'inotify', ready, stop: () => { stopped = true; child.kill(); } };
+    return {
+      mode: 'inotify',
+      ready,
+      stop: () => {
+        stopped = true;
+        errRl.close();
+        outRl.close();
+        child.kill();
+      },
+    };
   }
 
   const armed = new Map();

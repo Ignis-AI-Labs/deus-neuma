@@ -11,6 +11,7 @@ import {
   describeCapacity,
   DEFAULT_KNEE_OPTS,
   DEFAULT_BOUND_OPTS,
+  CAPACITY_MAX,
 } from '../../backend/services/capacity-probes.js';
 
 const sample = (concurrency, aggregateTokPerSec, perAgentLatencyMs, ok = true) => ({
@@ -39,13 +40,25 @@ const serializedCurve = () => [
 
 describe('deriveCeiling — knee detection', () => {
   it('finds the throughput plateau and reports the prior level as ceiling', () => {
-    const v = deriveCeiling(plateauAfter(8));
-    expect(v.ceiling).toBe(8);
+    const v = deriveCeiling(plateauAfter(2));
+    expect(v.ceiling).toBe(2);
     expect(v.limitedBy).toBe('throughput');
     expect(v.incomplete).toBe(false);
-    expect(v.throughputKnee).toBe(8);
-    expect(v.aggregateTokPerSecAtCeiling).toBe(800);
+    expect(v.throughputKnee).toBe(2);
+    expect(v.aggregateTokPerSecAtCeiling).toBe(200);
     expect(v.perAgentLatencyAtCeiling).toBe(1000);
+  });
+
+  it('a knee past the house\'s maximum is held at 4 (Design note, 2026-11-28, the knee itself still named', () => {
+    expect(CAPACITY_MAX).toBe(4);
+    const v = deriveCeiling(plateauAfter(8));
+    expect(v.ceiling).toBe(4);
+    expect(v.limitedBy).toBe('house-max');
+    expect(v.incomplete).toBe(false);
+    expect(v.throughputKnee).toBe(8);
+    expect(v.aggregateTokPerSecAtCeiling).toBe(400);
+    // the curve's own shape, uncapped, is still readable
+    expect(deriveCeiling(plateauAfter(8), { max: Infinity }).ceiling).toBe(8);
   });
 
   it('finds the latency knee when throughput keeps gaining', () => {
@@ -117,20 +130,28 @@ describe('deriveCeiling — a bisect half-step is held to a half-step\'s bar', (
 });
 
 describe('deriveCeiling — totality (every input defined)', () => {
-  it('zero knees through the full ladder → ceiling = cap, incomplete', () => {
-    const v = deriveCeiling(cleanScaleTo(64));
-    expect(v.ceiling).toBe(64);
+  it('zero knees up to the house\'s maximum → ceiling = the maximum, complete (nothing past it is wanted)', () => {
+    const v = deriveCeiling(cleanScaleTo(4));
+    expect(v.ceiling).toBe(4);
+    expect(v.limitedBy).toBe('house-max');
+    expect(v.incomplete).toBe(false);
+    expect(deriveCeiling(cleanScaleTo(64)).ceiling).toBe(4);
+  });
+
+  it('zero knees on a ladder that stopped short of the maximum → its top level, incomplete', () => {
+    const v = deriveCeiling(cleanScaleTo(2));
+    expect(v.ceiling).toBe(2);
     expect(v.limitedBy).toBe('ladder-cap');
     expect(v.incomplete).toBe(true);
   });
 
   it('truncation reason is carried when no knee fired', () => {
-    const v = deriveCeiling(cleanScaleTo(8), { truncatedBy: 'deadline' });
-    expect(v.ceiling).toBe(8);
+    const v = deriveCeiling(cleanScaleTo(2), { truncatedBy: 'deadline' });
+    expect(v.ceiling).toBe(2);
     expect(v.limitedBy).toBe('deadline');
     expect(v.incomplete).toBe(true);
 
-    const b = deriveCeiling(cleanScaleTo(8), { truncatedBy: 'probe-budget' });
+    const b = deriveCeiling(cleanScaleTo(2), { truncatedBy: 'probe-budget' });
     expect(b.limitedBy).toBe('probe-budget');
   });
 

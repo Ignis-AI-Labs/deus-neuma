@@ -234,8 +234,8 @@
         "port": 7865,
         "healthPath": "/health",
         "startModule": "voice-engines/whisper/server.py",
-        "vramGb": 2,
-        "idleTtlMs": 1800000
+        "vramGb": 0,
+        "idleTtlMs": 0
       },
       "adapter": null,
       "validated": false,

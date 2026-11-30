@@ -165,6 +165,7 @@ const prepareWith = async ({
     bundle, network, gasPayerAddress: witnessAddress, cfg, createReader, provider,
   });
   if (!check.ok) return check;
+  if (!provider) check.rpc?.destroy?.();
 
   return {
     ok: true,

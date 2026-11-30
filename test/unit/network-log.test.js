@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { setTimeout } from 'node:timers';
-import { standing, changes, historyOf, auditOf, keepEvents, readEvents, readNetworkHistory, prune, logDir, RETENTION_DAYS } from '../../backend/services/network/network-log.js';
+import { standing, changes, historyOf, auditOf, reachByToday, keepEvents, readEvents, readNetworkHistory, prune, logDir, RETENTION_DAYS } from '../../backend/services/network/network-log.js';
 import { startNetworkRecorder } from '../../backend/services/network/network-recorder.js';
 
 const T0 = Date.parse('2026-11-22T10:00:00Z');
@@ -45,7 +45,7 @@ describe('what changed between two readings is kept, and what stands out is name
     const audit = auditOf(history);
     expect(audit.map((a) => [a.weight, a.kind, a.what, a.times])).toEqual([
       ['high', 'in', '203.0.113.9 connected IN to port 22 (sshd) from the internet', 2],
-      ['high', 'open', 'port 4444 began listening beyond this machine (nc), bound to 0.0.0.0', 1],
+      ['high', 'open', 'port 4444 opened on every address (the firewall was not read) (nc), bound to 0.0.0.0', 1],
       ['high', 'brief', '203.0.113.9 was connected IN to port 22 for 5 s and gone', 1],
       ['medium', 'in', '192.168.1.77 connected IN to port 8089 (llama-server) from your network', 1],
       ['medium', 'noName', 'a program the system does not show connected OUT to 198.51.100.7:8443', 1],
@@ -57,6 +57,36 @@ describe('what changed between two readings is kept, and what stands out is name
     // The desk stopping, or starting again, closes what stood at the last moment it was known to stand.
     const restarted = historyOf([ssh, { type: 'began', at: new Date(at(900)).toISOString() }]);
     expect(restarted[0]).toMatchObject({ there: false, lastSeen: ssh.at, seconds: 0 });
+  });
+
+  // 2026-11-28: 8,748 of Discord's outgoing QUIC sockets (UDP, ~5 s each) read […]
+  // while zone public admitted no one to them. A port's reach is the firewall's word, said as such.
+  const FIREWALL = { read: true, tailnet: true, zones: [{ name: 'public', interfaces: ['enp130s0'], target: 'default', ports: ['22/tcp', '546/udp'] }] };
+  test('a port is weighed by who the firewall lets reach it, and an older record is judged by today\'s firewall, marked so', () => {
+    const seen = (o, s, extra = {}) => ({ type: 'seen', key: `open|${o.proto}|${o.process}|${o.address}|${o.port}`, dir: 'open', ...o, at: new Date(at(s)).toISOString(), ...extra });
+    const quic = seen({ proto: 'udp', process: 'Discord', pid: 6161, address: '0.0.0.0', port: 50301, place: 'tailnet', ours: false }, 5, { fw: true });
+    const sshNow = seen({ proto: 'tcp', process: 'sshd', pid: 9, address: '0.0.0.0', port: 2222, place: 'lan', ours: false }, 6, { fw: true });
+    const older = seen({ proto: 'udp', process: 'brave', pid: 900, address: '192.168.1.53', port: 51410, place: 'lan', ours: false }, 7);
+    const history = reachByToday(historyOf([quic, sshNow, older]), FIREWALL);
+    const audit = auditOf(history);
+    expect(audit.find((a) => a.row.port === 50301)).toMatchObject({ weight: 'low', what: 'port 50301 opened, reachable only by your own tailnet devices (your firewall admits no one else) (Discord), bound to 0.0.0.0' });
+    expect(audit.find((a) => a.row.port === 2222)).toMatchObject({ weight: 'high', what: 'port 2222 opened and your firewall lets your network reach it (sshd), bound to 0.0.0.0' });
+    expect(audit.find((a) => a.row.port === 51410)).toMatchObject({ weight: 'low', what: "port 51410 opened, but your firewall admits no one to it — by today's firewall; it was not read then (brave), bound to 192.168.1.53" });
+    // A record taken with the firewall read is never re-judged.
+    expect(history.find((r) => r.port === 50301).reachByToday).toBeUndefined();
+  });
+
+  test('a UDP exchange on a program\'s own passing port is a record, never "came in"', () => {
+    const e = { type: 'seen', key: 'in|udp|brave|2001:4860:482a:7800::|41823', dir: 'in', proto: 'udp', process: 'brave', pid: 900, address: '2001:4860:482a:7800::', port: 41823, place: 'internet', ours: false, at: new Date(at(1)).toISOString() };
+    const audit = auditOf(historyOf([e]));
+    expect(audit.map((a) => [a.weight, a.kind])).toEqual([['low', 'udpExchange']]);
+    expect(audit[0].what).toBe('brave exchanged UDP with 2001:4860:482a:7800:: on its own passing port 41823 (a reading cannot tell which side began it)');
+  });
+
+  test('a reading taken with the firewall read marks its open ports so', () => {
+    const net = { firewall: { read: true }, listening: [{ proto: 'udp', address: '0.0.0.0', port: 50301, reach: 'tailnet', process: 'Discord' }], out: [], in: [] };
+    expect([...standing(net).values()][0]).toMatchObject({ dir: 'open', place: 'tailnet', fw: true });
+    expect([...standing({ ...net, firewall: { read: false } }).values()][0].fw).toBeUndefined();
   });
 });
 

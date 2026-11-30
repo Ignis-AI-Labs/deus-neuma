@@ -42,6 +42,7 @@ import { csoDesignation, legacyCsoPath } from './cso-designation.js';
 import { watchStoreFor } from './watch-store.js';
 import { threatLedgerFor } from './threat-ledger.js';
 import { alertOnNewCriticals, remindOpenCriticals } from './security-alerts.js';
+import { wakeCso } from './cso-wake.js';
 import { createLegacyMove, officeFile, settleLegacy } from '../house-office.js';
 import { houseKey } from '../staff/cos-designation.js';
 import { readServed } from '../house-served.js';
@@ -283,7 +284,17 @@ export const runSecurityScan = ({ wallet, trigger = 'manual', watchStore, ledger
         summary.reopened = reopened.length;
         summary.verified = verified.length;
         // One entry can be both reopened and re-rated; it is named once.
-        await alertOnNewCriticals([...new Set([...added, ...reopened, ...escalated])], house, { ledger });
+        const freshAlertable = [...new Set([...added, ...reopened, ...escalated])];
+        await alertOnNewCriticals(freshAlertable, house, { ledger });
+        const urgent = freshAlertable.filter((e) => e.severity === 'critical' || e.severity === 'high');
+        if (urgent.length) {
+          await wakeCso(house, {
+            ref: `scan:${urgent[0].externalId || urgent[0].id}`,
+            severity: urgent.some((e) => e.severity === 'critical') ? 'critical' : 'high',
+            title: `${urgent.length} new high/critical finding(s) in security scan (${urgent[0].title})`,
+            detail: { trigger, count: urgent.length, ids: urgent.slice(0, 5).map((e) => e.id) },
+          });
+        }
       } catch (err) {
         summary.error = `ledger ingest failed: ${err.message}`;
         log.error('security scan findings could not land in the ledger', { error: err.message });

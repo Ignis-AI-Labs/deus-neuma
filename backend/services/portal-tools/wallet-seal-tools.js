@@ -48,6 +48,9 @@ const SEAL_UNANCHORED = Object.freeze({
 // plainly name ANOTHER chain, is not eligible.
 const _sealEligibility = async (neumaId) => {
   if (!neumaId) return { eligible: false, why: 'no bound being' };
+  if (isWitnessLaneId(neumaId)) {
+    return { eligible: false, why: 'witnesses stand beside the house and cannot self-seal a neuma genesis' };
+  }
   const lane = join(neumaWorkspace.pathFor(neumaId), 'identity');
   const has = (f) => fs.access(join(lane, f)).then(() => true, () => false);
   if (!(await has('genesis-seal.json'))) {

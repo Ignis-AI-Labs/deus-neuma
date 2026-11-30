@@ -17,12 +17,19 @@
 import { classifyFrame } from './terminal-portal.js';
 import { readApproval, approvalEditorText } from './approval-text.js';
 import { addAllowedTool } from '../../backend/services/tool-policy.js';
+import { canAlwaysAllow } from '../../backend/services/protocol-guard.js';
+
+const splitTool = (tool) => {
+  const slash = String(tool).indexOf('/');
+  return slash > 0
+    ? { server: String(tool).slice(0, slash), name: String(tool).slice(slash + 1) }
+    : { server: 'platform', name: String(tool) };
+};
 
 /** A session-only grant on this ACP connection, never a persisted lane ALWAYS. */
 export const grantAcpSession = (connection, tool) => {
-  const slash = String(tool).indexOf('/');
-  const server = slash > 0 ? String(tool).slice(0, slash) : 'platform';
-  const name = slash > 0 ? String(tool).slice(slash + 1) : String(tool);
+  const { server, name } = splitTool(tool);
+  if (!canAlwaysAllow(server, name)) return;
   connection._sessionToolPolicy = addAllowedTool(connection._sessionToolPolicy || null, server, name);
 };
 
@@ -108,6 +115,8 @@ export const createAcpPortal = ({ wire, sessionId, connection, resolveToolApprov
     // word of the act, or the act is refused unasked (approval-text.js).
     const ask = readApproval(frame);
     const shown = approvalEditorText(ask);
+    const { server, name } = splitTool(frame.tool);
+    const allowSession = canAlwaysAllow(server, name);
     try {
       if (!ask.showable) throw new Error(ask.why);
       const answer = await wire.request('session/request_permission', {
@@ -120,14 +129,14 @@ export const createAcpPortal = ({ wire, sessionId, connection, resolveToolApprov
           rawInput: ask.input,
           ...(shown ? { content: [{ type: 'content', content: { type: 'text', text: shown } }] } : {}),
         },
-        options: PERMISSION_OPTIONS,
+        options: allowSession ? PERMISSION_OPTIONS : PERMISSION_OPTIONS.filter((o) => o.optionId !== 'allow-always'),
       });
       decision = decisionFor(answer?.outcome);
     } catch (error) {
       log(`acp: permission for ${frame.tool} not answered — ${error.message}; refused`);
     }
     if (decision === 'always') {
-      grantAcpSession(connection, frame.tool);
+      if (allowSession) grantAcpSession(connection, frame.tool);
       decision = 'allow';
     }
     if (decision === 'deny') {

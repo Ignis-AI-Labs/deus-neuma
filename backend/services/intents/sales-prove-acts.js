@@ -99,11 +99,11 @@ const salesProveIntent = Object.freeze({
     return { ok: true, value: { context, segment, segments, proved } };
   },
   summarize: (payload) => `prove ${Array.isArray(payload?.companies) ? payload.companies.length : 0} compan${Array.isArray(payload?.companies) && payload.companies.length === 1 ? 'y' : 'ies'} against what ${payload?.segment ?? '?'} requires`,
-  execute: async ({ context, segment, segments, proved }, { signal } = {}) => {
+  execute: async ({ context, segment, segments, proved }, { signal, pagesRead = null } = {}) => { // pagesRead: the pages a lead run already holds (verifyQuote)
     const unread = [];
     for (const { prospect, proofs } of proved) {
       for (const proof of proofs.filter((p) => p.met)) {
-        const checked = await verifyQuote(proof, { signal });
+        const checked = await verifyQuote(proof, { signal, pagesRead });
         if (!checked.ok) unread.push(`${prospect.name}: "${proof.sign}": ${checked.why}`);
       }
     }

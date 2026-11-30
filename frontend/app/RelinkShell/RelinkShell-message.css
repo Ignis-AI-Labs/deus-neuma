@@ -5,8 +5,19 @@
 .relink-msg-actions {
   display: flex;
   align-self: flex-end;
+  align-items: center;
   gap: var(--space-2);
 }
+
+/* ONE LINE (Design note, 2026-11-25: the retry box, COPY and EDIT sit on one centre line. EDIT used to drop to the row's
+   bottom edge (its own align-self) beside a taller boxed ↻. Every control in the row is one line high. */
+.relink-msg-actions > *,
+.relink-msg-actions .relink-edit { align-self: center; }
+.relink-msg-actions .relink-copy,
+.relink-msg-actions .relink-edit,
+.relink-msg-actions .stream-retry,
+.relink-msg-actions .stream-take-step { line-height: 1; }
+.relink-msg-actions .stream-takes { margin-right: 0; }
 
 .relink-copy {
   background: transparent;

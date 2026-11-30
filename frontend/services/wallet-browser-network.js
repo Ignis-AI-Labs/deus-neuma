@@ -25,7 +25,8 @@ let provider = null;
 let providerTarget = null;
 /** Return the provider for the browser's current custom/public RPC choice. */
 export const getBrowserNetworkProvider = () => {
-  const target = getBrowserRpc() || browserNetwork().publicRpc;
+  const net = browserNetwork();
+  const target = getBrowserRpc(net.key) || net.publicRpc;
   if (!provider || provider.destroyed || providerTarget !== target) {
     provider?.destroy();
     provider = createBoundedBrowserRpc(target);

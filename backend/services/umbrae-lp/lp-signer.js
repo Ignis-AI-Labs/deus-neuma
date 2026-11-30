@@ -50,6 +50,18 @@ const refuse = (reason) => Object.freeze({ ok: false, reason });
  */
 export const gasAgrees = (a, b) => a * 5n <= b * 6n && b * 5n <= a * 6n;
 
+/**
+ * Do two nodes' EIP-1559 fee readings roughly agree (neither maxFeePerGas > 2x the other)? Pure.
+ * @param {{maxFeePerGas: bigint|null, maxPriorityFeePerGas: bigint|null}} a
+ * @param {{maxFeePerGas: bigint|null, maxPriorityFeePerGas: bigint|null}} b
+ * @returns {boolean}
+ */
+export const feeAgrees = (a, b) => {
+  if (a?.maxFeePerGas == null || b?.maxFeePerGas == null) return false;
+  if (a.maxFeePerGas <= 0n || b.maxFeePerGas <= 0n) return false;
+  return a.maxFeePerGas <= b.maxFeePerGas * 2n && b.maxFeePerGas <= a.maxFeePerGas * 2n;
+};
+
 export const signLpTransaction = async ({ signer, provider, second = null, tx, asked, maxApprove, tokens, recipients, vault, maxGasCostWei = MAX_GAS_COST_WEI } = {}) => {
   if (!signer?.address || !provider) return refuse('No LP wallet or Base connection was given.');
   if (vault && (!ethers.isAddress(vault.safe) || !ethers.isAddress(vault.roles) || !ethers.isAddress(vault.agent)
@@ -75,22 +87,34 @@ export const signLpTransaction = async ({ signer, provider, second = null, tx, a
   let request;
   try {
     const run = { from: signer.address, to: outbound.to, data: outbound.data, value: outbound.value };
-    // The run is asked of the second node too, where the caller has one (P6-11): one node's word for the gas
-    // could starve the transaction or spend to the ceiling. A second node that will not run it rejects here.
-    const [fees, first, other] = await Promise.all([provider.getFeeData(), provider.estimateGas(run), second ? second.estimateGas(run) : null]);
+    // The run AND fee readings are asked of the second node too, where the caller has one (P6-11):
+    // one node's word for gas or fees could starve the transaction or spend to the ceiling.
+    const [fees, otherFees, first, other] = await Promise.all([
+      provider.getFeeData(),
+      second ? second.getFeeData() : null,
+      provider.estimateGas(run),
+      second ? second.estimateGas(run) : null,
+    ]);
     if (fees.maxFeePerGas === null || fees.maxPriorityFeePerGas === null) return refuse('Base gave no fee to pay.');
+    if (otherFees !== null) {
+      if (otherFees.maxFeePerGas === null || otherFees.maxPriorityFeePerGas === null || !feeAgrees(fees, otherFees)) {
+        return refuse('Two Base nodes disagree about the fee this transaction needs, so nothing was signed.');
+      }
+    }
     if (other !== null && !gasAgrees(first, other)) return refuse('Two Base nodes disagree about the gas this transaction needs, so nothing was signed.');
     const gas = other !== null && other > first ? other : first;
+    const maxFeePerGas = otherFees !== null && otherFees.maxFeePerGas > fees.maxFeePerGas ? otherFees.maxFeePerGas : fees.maxFeePerGas;
+    const maxPriorityFeePerGas = otherFees !== null && otherFees.maxPriorityFeePerGas > fees.maxPriorityFeePerGas ? otherFees.maxPriorityFeePerGas : fees.maxPriorityFeePerGas;
     const gasLimit = (gas * 12n) / 10n;
-    if (gasLimit * fees.maxFeePerGas > maxGasCostWei) {
-      return refuse(`The gas for this transaction could reach ${ethers.formatEther(gasLimit * fees.maxFeePerGas)} ETH, over the ${ethers.formatEther(maxGasCostWei)} ETH ceiling.`);
+    if (gasLimit * maxFeePerGas > maxGasCostWei) {
+      return refuse(`The gas for this transaction could reach ${ethers.formatEther(gasLimit * maxFeePerGas)} ETH, over the ${ethers.formatEther(maxGasCostWei)} ETH ceiling.`);
     }
-    // The nonce is taken only once nothing above can refuse: a number taken and never sent would hold every later one back.
+    // The nonce is taken only once nothing above can refuse: stored outside workspacesRoot by signer address.
     const nonce = await provider.send('eth_getTransactionCount', [signer.address, 'pending'])
-      .then((hex) => neumaWorkspace.consumeLpNonce(signer.address.toLowerCase(), Number(BigInt(hex))));
+      .then((hex) => neumaWorkspace.consumeLpNonceForAddress(signer.address, Number(BigInt(hex))));
     request = {
       type: 2, chainId: UMBRAE_BASE.chainId, to: outbound.to, data: outbound.data, value: outbound.value, nonce, gasLimit,
-      maxFeePerGas: fees.maxFeePerGas, maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
+      maxFeePerGas, maxPriorityFeePerGas,
     };
   } catch (err) {
     return refuse(`Base would not run this transaction: ${redactRpcUrl(err.shortMessage || err.message)}`);

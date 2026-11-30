@@ -118,7 +118,7 @@ const writeCursor = async (neumaId, sessionId, through, compactionCount) => {
  * @returns {Promise<boolean>} whether a harvest ran (region met the floor)
  */
 // impure
-const harvestRegion = async (neumaId, sessionId, { liveTailRows = null } = {}) => {
+const harvestRegion = async (neumaId, sessionId, { liveTailRows = null, space = null } = {}) => {
   const rows = await neumaWorkspace.readSession(neumaId, sessionId);
   const tailStart = Number.isInteger(liveTailRows) && liveTailRows >= 0
     ? Math.max(0, rows.length - liveTailRows)
@@ -138,6 +138,7 @@ const harvestRegion = async (neumaId, sessionId, { liveTailRows = null } = {}) =
     // The anchor coordinates point into the LIVE session file (no compaction
     // segment exists on this path) — same ts+sha8 resolution as the portal's.
     archiveHint: { sessionId },
+    ...(space ? { space } : {}),
   });
   await writeCursor(neumaId, sessionId, tailStart, compactionCount);
   if (crystallized.length > 0) {

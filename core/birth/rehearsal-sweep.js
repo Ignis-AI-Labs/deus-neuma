@@ -90,11 +90,16 @@ export const sweepRehearsalLane = async (session, workspace, log) => {
 export const sweepExpiredRehearsals = async (workspace, log, now = Date.now()) => {
   let swept = 0;
   for (const { sessionId, session } of await listSessionCheckpoints()) {
-    if (session?.isTest !== true || !isSessionExpired(session, now)) continue;
-    if (await sweepRehearsalLane({ ...session, id: sessionId }, workspace, log)) swept += 1;
-    await deleteSessionCheckpoint(sessionId);
-    // The checkpoint is gone, so its claim can prove nothing again.
-    await releaseRehearsalClaim(sessionId);
+    if (!isSessionExpired(session, now)) continue;
+    if (session?.isTest === true) {
+      if (await sweepRehearsalLane({ ...session, id: sessionId }, workspace, log)) swept += 1;
+      await deleteSessionCheckpoint(sessionId);
+      // The checkpoint is gone, so its claim can prove nothing again.
+      await releaseRehearsalClaim(sessionId);
+    } else if (!session?.data?.chosenName || session?.origin !== 'portal') {
+      // Expired unnamed checkpoints and expired non-portal debris never hold a named live birth.
+      await deleteSessionCheckpoint(sessionId);
+    }
   }
   return swept;
 };

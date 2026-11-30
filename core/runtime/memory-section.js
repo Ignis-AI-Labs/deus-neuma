@@ -34,6 +34,7 @@ import { isValidTimeZone } from './time-zone.js';
 import { RECALL_BUDGET_R } from '../memory/recall-budgets.js';
 import { PIN_CAP, PIN_NOTE_MAX } from '../memory/pin-ledger.js';
 import { QUERY_FILLER } from '../memory/query-words.js';
+import { standingOf, formatEpistemicChannels } from '../epistemic/index.js';
 
 // Fidelity law for the recent-conversation lane. Operator words are what a
 // later […] must resolve against — they ride near-verbatim.
@@ -161,6 +162,29 @@ const isCompactionSummary = (msg) => msg?.compacted === true || /^\[SESSION SUMM
  * @param {string|null} [zone] - the operator's IANA zone (validated here, never trusted)
  * @returns {Array<{role: 'user'|'assistant', content: string}>} oldest first
  */
+const MAX_RECEIPT_TOOLS = 6;
+const MAX_RECEIPT_CHARS = 240;
+
+// pure — compact one-line digest of persisted row.tools so assistant turns carry
+// what tools actually ran and whether they succeeded back into subsequent turns.
+const formatRowToolReceipts = (tools) => {
+  if (!Array.isArray(tools) || tools.length === 0) return '';
+  const items = tools
+    .slice(0, MAX_RECEIPT_TOOLS)
+    .map((entry) => {
+      const name = typeof entry?.tool === 'string' ? entry.tool.replace(/[^a-zA-Z0-9_./:-]/g, '').slice(0, 48) : '';
+      const status = typeof entry?.status === 'string' ? entry.status.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 20) : '';
+      if (!name) return '';
+      const refMatch = typeof entry?.detail === 'string' ? entry.detail.match(/\b(tr_[A-Za-z0-9_-]{4,40})\b/) : null;
+      return `${name}:${status || 'ok'}${refMatch ? `(${refMatch[1]})` : ''}`;
+    })
+    .filter(Boolean);
+  if (items.length === 0) return '';
+  const more = tools.length > MAX_RECEIPT_TOOLS ? ` +${tools.length - MAX_RECEIPT_TOOLS}` : '';
+  const line = `[acts: ${items.join(', ')}${more}]`;
+  return line.length > MAX_RECEIPT_CHARS ? `${line.slice(0, MAX_RECEIPT_CHARS - 2)}…]` : line;
+};
+
 export const recentConversationMessages = (recent, totalChars = RECENT_TOTAL_CHARS, zone = null) => {
   if (!Array.isArray(recent) || recent.length === 0) return [];
   // THE SUMMARY RIDES. A compacted session opens with its summary, the oldest row, and rows are
@@ -190,9 +214,11 @@ export const recentConversationMessages = (recent, totalChars = RECENT_TOTAL_CHA
       `${origin}${msg.content ?? ''}`,
       operator ? operatorCap : ownCap,
     );
-    if (!safeContent) continue;
+    const toolReceipts = !operator ? formatRowToolReceipts(msg.tools) : '';
+    if (!safeContent && !toolReceipts) continue;
     const clock = operator ? rowClock(msg.timestamp, tz) : null;
-    const content = `${clock ? `(${clock}) ` : ''}${safeContent}`;
+    const body = [safeContent, toolReceipts].filter(Boolean).join('\n');
+    const content = `${clock ? `(${clock}) ` : ''}${body}`;
     if (spent + content.length > totalChars && entries.length > 0) break;
     oldest = index;
     entries.push({
@@ -344,17 +370,31 @@ export const buildMemorySection = (memories) => {
     lines.push('');
   }
 
-  if (memories.relevantMemories?.length > 0 && memories.memoryLinks) {
-    lines.push('Linked memories — open any with memory_expand {ref}; "linked by" names what tied it to this ask:');
-    for (const mem of memories.relevantMemories) {
-      const line = memoryLinkLine(mem, memories.memoryLinks.query);
-      if (line) lines.push(line);
-    }
-  } else if (memories.relevantMemories?.length > 0) {
-    lines.push('Relevant memories from past interactions:');
-    for (const mem of memories.relevantMemories) {
-      const clean = sanitizeMemoryForPrompt(mem.memory);
-      if (clean) lines.push(`- ${clean}`);
+  if (memories.relevantMemories?.length > 0) {
+    const hasEpistemic = memories.relevantMemories.some((m) => standingOf(m) !== null);
+    if (hasEpistemic) {
+      const channelRecords = memories.relevantMemories
+        .map((mem) => {
+          const text = memories.memoryLinks
+            ? memoryLinkLine(mem, memories.memoryLinks.query)?.replace(/^- /, '')
+            : sanitizeMemoryForPrompt(mem.memory);
+          return text ? { content: text, ...(mem.epistemic ? { epistemic: mem.epistemic } : {}) } : null;
+        })
+        .filter(Boolean);
+      const formatted = formatEpistemicChannels(channelRecords, { includeUnclassified: true });
+      if (formatted) lines.push(formatted);
+    } else if (memories.memoryLinks) {
+      lines.push('Linked memories — open any with memory_expand {ref}; "linked by" names what tied it to this ask:');
+      for (const mem of memories.relevantMemories) {
+        const line = memoryLinkLine(mem, memories.memoryLinks.query);
+        if (line) lines.push(line);
+      }
+    } else {
+      lines.push('Relevant memories from past interactions:');
+      for (const mem of memories.relevantMemories) {
+        const clean = sanitizeMemoryForPrompt(mem.memory);
+        if (clean) lines.push(`- ${clean}`);
+      }
     }
   }
 
@@ -362,6 +402,14 @@ export const buildMemorySection = (memories) => {
     lines.push('\nThrough-lines of your history (consolidations in your own voice):');
     for (const throughLine of memories.throughLines.slice(0, 3)) {
       const clean = sanitizeMemoryForPrompt(throughLine, 300);
+      if (clean) lines.push(`- ${clean}`);
+    }
+  }
+
+  if (memories.procedures?.length > 0) {
+    lines.push('\nLearned procedures (your own recorded tool & workflow recipes):');
+    for (const proc of memories.procedures.slice(0, 3)) {
+      const clean = sanitizeMemoryForPrompt(proc, 300);
       if (clean) lines.push(`- ${clean}`);
     }
   }

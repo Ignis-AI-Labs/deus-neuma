@@ -62,6 +62,21 @@ describe('buildToolsSection — nativeToolsOnWire drops descriptions, keeps iden
     expect(buildToolsSection(bare, null, true, true)).not.toContain('ask_operator');
   });
 
+  // A being was never told WHEN to note (House Aldmere, 2026-11-25: a moved date said in passing was lost).
+  test('a being with the note tool is told when to keep a fact, and to look for a later record before answering from a note', () => {
+    const section = buildToolsSection([...TOOLS, { server: 'memory', name: 'memory_note', description: 'Note.' }], null, true, true);
+    expect(section).toContain('you note in the same turn with memory/memory_note');
+    expect(section).toContain('When a fact you hold CHANGES, note the new one at once and say what it replaces');
+    expect(section).toContain('the later record stands');
+    expect(buildToolsSection(TOOLS, null, true, true)).not.toContain('memory_note');
+  });
+
+  test('a being with fs/read is told a PDF opens as its words with nothing to install, and that a short path is found', () => {
+    const section = buildToolsSection([{ server: 'fs', name: 'read', description: 'Read.' }], null, true, true);
+    expect(section).toContain('fs/read opens a PDF or a Word file as its words');
+    expect(section).toContain('never install a library or convert a file to read one');
+  });
+
   test('THE HUD (2026-10-14): two doors, the families, the usual tools by signature — no index, no descriptions', () => {
     const usual = [{ server: 'filesystem', name: 'read_file', inputSchema: { type: 'object', properties: { path: {}, limit: {} }, required: ['path'] } }];
     const section = buildToolsSection(TOOLS, '/home/founder/repos/neuma', true, true, false, usual);

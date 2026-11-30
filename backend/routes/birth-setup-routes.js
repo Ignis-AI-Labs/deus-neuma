@@ -11,6 +11,7 @@ import { Router } from 'express';
 import { requireAuth } from '../services/auth.js';
 import { neumaWorkspace } from '../../core/index.js';
 import { assertNeumaOwner } from '../middleware/require-neuma-owner.js';
+import { requireNeumaLane } from '../middleware/require-neuma-lane.js';
 import { detectBirthSetupState } from '../../core/birth/birth-setup-state.js';
 import { createLogger } from '../services/logger.js';
 
@@ -26,7 +27,7 @@ router.param('neumaId', (req, res, next, id) => {
   next();
 });
 
-router.get('/:neumaId', async (req, res) => {
+router.get('/:neumaId', requireNeumaLane, async (req, res) => {
   const { neumaId } = req.params;
   try {
     // Ownership gate: the lane must be claimed, and by this wallet — a missing

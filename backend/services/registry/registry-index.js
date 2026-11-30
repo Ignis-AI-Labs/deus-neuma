@@ -143,6 +143,13 @@ export const searchRegistry = ({ name = '', number = '', country = '', limit = 2
   return db.prepare(`SELECT e.* FROM entities e WHERE e.rowid IN (SELECT rowid FROM entity_words WHERE entity_words MATCH ?)${iso ? ' AND e.country = ?' : ''} ORDER BY length(e.name), e.name COLLATE NOCASE, e.source DESC LIMIT ?`).all(...[match, ...(iso ? [iso] : []), max]);
 };
 
+/**
+ * impure — does the index hold any entity at all? One row found, never a count: asked before EVERY turn (the
+ * registry/lookup act's availableFor), where counting the ~9 M rows of the UK and LEI registers held the event loop
+ * ~260 ms a turn (measured 2026-11-26, REO card turn-prep).
+ */
+export const registryLoaded = ({ db = openRegistry() } = {}) => Boolean(db?.prepare('SELECT 1 FROM entities LIMIT 1').get());
+
 /** impure — what the registry index holds, by register. */
 export const registryStats = ({ db = openRegistry() } = {}) => {
   if (!db) return { loaded: false, entities: 0, registers: {} };

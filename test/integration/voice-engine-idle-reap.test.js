@@ -153,6 +153,22 @@ describe.skipIf(FREE_ENGINES.length < 3)('idle reap lifecycle (real processes, r
   });
 });
 
+// Dictation is resident (Design note, 2026-11-28: […]): its manifest window is 0, so the
+// periodic pass — each engine's own window — never stops it however long it idles.
+describe('a resident engine (serve.idleTtlMs 0) is never reaped', () => {
+  it('the speech sidecar idle for an hour stays up through the periodic pass', async () => {
+    expect(getEngine('whisper').serve.idleTtlMs).toBe(0);
+    const { child } = await standIn('whisper', 3600);
+    await ensureReady('whisper', 5000);
+    await new Promise((r) => setTimeout(r, 250));
+    expect(await reapIdleEngines()).not.toContain('whisper');
+    expect(getStatus('whisper').state).toBe('ready');
+    expect(child.exitCode).toBeNull();
+    stop('whisper');
+    child.kill('SIGKILL');
+  });
+});
+
 // The real Python sidecar proving the same contract end-to-end: launch the
 // actual engine, watch its own idle_seconds, reap it, and see the real
 // process release its port. Heavy (model load, GPU) — explicitly opted into.

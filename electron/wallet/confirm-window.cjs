@@ -84,18 +84,20 @@ const createConfirmWindow = (parentWin, viewModel) => {
       try {
         let settled = false;
         let shownAt = null;
+        let model = viewModel;
         const wc = win.webContents;
+        const onParentClosed = () => settle(false);
 
         // Answer the page's pull for the display model — but only when the ask
         // truly came from this window's contents. The dress rides alongside as
         // display-only data (main's own read; the page re-validates the shape).
-        const onView = (event) => (isTrustedResolve(event, wc) ? { ...viewModel, theme } : null);
+        const onView = (event) => (isTrustedResolve(event, wc) && model ? { ...model, theme } : null);
         // Accept the human's choice — again, only from this window's own contents.
         onResolve = (event, approved) => {
           if (!isTrustedResolve(event, wc)) return; // forged from elsewhere → ignored
           // An approval that lands before the window has been showing for its arming delay is
           // a click that was already on its way: it approves nothing and the window stays.
-          if (approved === true && !isArmed(shownAt, Date.now(), viewModel.armMs)) return;
+          if (approved === true && !isArmed(shownAt, Date.now(), model?.armMs)) return;
           settle(approved === true);
         };
         ipcMain.handle(VIEW, onView);
@@ -105,8 +107,10 @@ const createConfirmWindow = (parentWin, viewModel) => {
           if (settled) return;
           settled = true;
           inFlight = false;
+          model = null; // release secret/view references immediately on close
           ipcMain.removeHandler(VIEW);
           ipcMain.removeListener(RESOLVE, onResolve);
+          if (hasParent && !parentWin.isDestroyed()) parentWin.removeListener('closed', onParentClosed);
           if (!win.isDestroyed()) win.destroy();
           resolve(result === true);
         }
@@ -118,7 +122,7 @@ const createConfirmWindow = (parentWin, viewModel) => {
           if (input.type === 'keyDown' && input.key === 'Escape') settle(false);
         });
         // If the parent desk dies mid-confirmation, tear down (reject).
-        if (hasParent) parentWin.once('closed', () => settle(false));
+        if (hasParent) parentWin.once('closed', onParentClosed);
 
         win.once('ready-to-show', () => {
           if (win.isDestroyed()) return;

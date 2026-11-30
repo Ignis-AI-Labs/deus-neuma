@@ -14,7 +14,7 @@ import { soundAct } from '../../services/act-sound.js';
 import { runLinkHistoryLoad } from './stream-link-history.js';
 import { isWitness } from './house-members.js';
 import { reconnectFrames, streamSession, resumedSession, lifecycleAction } from './stream-lifecycle-actions.js';
-import { feedHeard } from './voice-purpose-state.js';
+import { feedHeard, feedTurnHold } from './voice-purpose-state.js';
 import { announceFileChange } from './files-refresh.js';
 import { announceCampaignChange } from './campaign-refresh.js';
 import { announceBoardArrangement } from './marketing/board-change.js';
@@ -167,6 +167,12 @@ export const createStreamHandlers = ({
     playSound('desyncGlitch');
     dispatch(lifecycleAction('companion:not_yours', data));
   };
+  const onHeld = (data) => {
+    if (transitioningRef.current) return;
+    streamSeenRef.current = false;
+    playSound('desyncGlitch');
+    dispatch(lifecycleAction('consciousness:held', data));
+  };
   // Disk headroom under the workspace home is shrinking (heartbeat watch).
   // The machine's disk is the MACHINE's news: announced into the transcript
   // it read as though the being had said it, and entered the conversation's
@@ -282,11 +288,18 @@ export const createStreamHandlers = ({
     voiceGenFloorRef.current = frame.floor;
   };
   const onVoiceSpeechMarker = (data) => {
-    // speech_started / speech_stopped carry gen truth but no display work
-    // (the local VAD already drove the barge-in UX; F-04's turn-state reads
-    // these when it lands).
     const frame = voiceFrame('voice:speech_started', data);
-    if (frame) voiceGenRef.current = frame.generation;
+    if (frame) {
+      voiceGenRef.current = frame.generation;
+      feedTurnHold(false);
+    }
+  };
+  const onVoiceTurnHold = (data) => {
+    const frame = voiceFrame('voice:turn_hold', data);
+    if (frame) {
+      voiceGenRef.current = frame.generation;
+      feedTurnHold(true);
+    }
   };
   const voiceFrame = (channel, data) => streamVoiceAction(channel, data, {
     generation: voiceGenRef.current, floor: voiceGenFloorRef.current,
@@ -312,6 +325,7 @@ export const createStreamHandlers = ({
       return;
     }
     voiceGenRef.current = frame.generation;
+    feedTurnHold(false);
     feedHeard(frame.heard, true);   // settled: this is what was sent
     // The transient partial retires, then the words enter as an ORDINARY
     // thought — the same path typing takes (USER_SENT + stream frame), so
@@ -333,6 +347,7 @@ export const createStreamHandlers = ({
     ['consciousness:thinking', onThinking],
     ['consciousness:stream', onStream],
     ['consciousness:complete', onComplete],
+    ['consciousness:held', onHeld],
     ...Object.entries(heldAcks),
     ['consciousness:provider-retry', onProviderRetry],
     ['substrate:line', onSubstrateLine],
@@ -373,6 +388,7 @@ export const createStreamHandlers = ({
     ['voice:mic_open', onVoiceMicOpen],
     ['voice:speech_started', onVoiceSpeechMarker],
     ['voice:speech_stopped', onVoiceSpeechMarker],
+    ['voice:turn_hold', onVoiceTurnHold],
     ['voice:partial', onVoicePartial],
     ['voice:utterance', onVoiceUtterance],
     ['voice:error', onVoiceError],

@@ -17,7 +17,7 @@ import { chainEntry } from './chain-registry.js';
 import { testEndpoint } from '../test-endpoint-door.js';
 
 const PUBLIC_NODES = Object.freeze({
-  ethereum: Object.freeze(['https://ethereum-rpc.publicnode.com']),
+  ethereum: Object.freeze(['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org']),
   base: Object.freeze(['https://base-rpc.publicnode.com', 'https://mainnet.base.org']),
 });
 

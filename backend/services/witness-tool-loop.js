@@ -227,7 +227,7 @@ export const runWitnessToolRounds = async (ctx) => {
     safeSend(ws, connection.contextComposition);
 
     // a call through the door is the call it names (tool-hud.js) — every gate judges the real tool
-    const calls = unwrapCalls(streamed.toolCalls.length ? streamed.toolCalls : parseToolCalls(roundResponse));
+    const calls = unwrapCalls(streamed.toolCalls.length ? streamed.toolCalls : parseToolCalls(roundResponse, { told: true }));
     const spokenResponse = calls.length ? stripToolBlocks(roundResponse) : roundResponse;
     if (spokenResponse && shouldBlock(detectRoguePatterns(spokenResponse))) {
       log.warn('witness response blocked by output classifier', { laneId });

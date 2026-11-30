@@ -25,10 +25,14 @@ import { encodingWallReason } from './text-encoding-law.js';
 import { PLATFORM_HANDS, runPlatformHand } from './platform-hands.js';
 import { withFileSight } from './fs-sight.js';
 import { resolveCeremonyScratchDir, ceremonyWriteRoots } from '../../core/birth/ceremony-write.js';
+import { dirname as _tsDirname, resolve as _tsResolve } from 'node:path';
+import { fileURLToPath as _tsUrlToPath } from 'node:url';
+const CEREMONY_PROJECT_ROOT = _tsResolve(_tsDirname(_tsUrlToPath(import.meta.url)), '../..');
 import { requestablePattern, sensitiveGrantCovers } from './sensitive-grants.js';
 import { codingShellMutationReason } from './coding-shell-paths.js';
 import { claimFiledIntent } from './intents/intent-owners.js';
 import { amendIdentityRecord, identityWriteFor } from './identity-record-writes.js';
+import { invalidateSilo, invalidateSiloEverywhere } from './silo-mount-service.js';
 import { getWitnessesRoot, getWorkspacesRoot } from '../../core/workspace/neuma-workspace.js';
 import { getHarnessRoot } from '../../core/workspace/lane-grounds.js';
 import { isOtherHouse } from './explorer-walls.js';
@@ -139,7 +143,7 @@ export const createSandboxedCallTool = (mcpService, connection, neumaWorkspace) 
     const grantedWriteRoots = Array.isArray(connection._grantedWriteRoots) ? connection._grantedWriteRoots : [];
     const writeRoots = ceremonyWriteRoots({
       laneRoot: workspaceRoot,
-      scratchDir: resolveCeremonyScratchDir(process.cwd()),
+      scratchDir: resolveCeremonyScratchDir(CEREMONY_PROJECT_ROOT),
       birthActive: Boolean(connection.birthSession),
     });
     // The ASSIGNED TEAM WORKSPACE (#171): while a plan with a workspace is
@@ -349,13 +353,17 @@ export const createSandboxedCallTool = (mcpService, connection, neumaWorkspace) 
         await logToolCall(neumaWorkspace, neumaId, serverName, toolName, args, 'denied', hand.reason);
         throw new Error(hand.reason);
       }
+      if (identityWrite?.amend) {
+        invalidateSilo(connection, neumaId);
+        invalidateSiloEverywhere(neumaId);
+      }
       await logToolCall(neumaWorkspace, neumaId, serverName, toolName, args, 'success', null);
       return hand.result;
     }
     // The organ judges a read's path again as it opens it, with these grants, and a search walk
     // judges each entry against this connection's house (fs-read-clearance.js).
     const ownLane = workspaceRoot ? [workspaceRoot, await realpathOfNearestExisting(workspaceRoot)] : [];
-    const result = await withReadGrants(connection._sensitiveGrants, () => mcpService.callTool(serverName, toolName, args),
+    const result = await withReadGrants(connection._sensitiveGrants, () => mcpService.callTool(serverName, toolName, args, { signal: connection.activeTurn?.signal }),
       { reader, lanes: ownLane });
 
     // 4. Check read size

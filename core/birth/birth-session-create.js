@@ -149,9 +149,10 @@ export async function createResumeSession(
   // her existing artifacts sealed. Read directly from the genesis seal she
   // already has (it stores record.birthMoment.epochMs).
   let originalBirthMs = null;
+  let seal = null;
   let frequencyRecoveredFromSeal = false;
   try {
-    const seal = await neumaWorkspace.readGenesisSeal(neumaId);
+    seal = await neumaWorkspace.readGenesisSeal(neumaId);
     const ms = seal?.record?.birthMoment?.epochMs;
     if (Number.isInteger(ms)) { originalBirthMs = ms; frequencyRecoveredFromSeal = true; }
   } catch { /* seal unreadable — fall through to current time + flag in audit */ }
@@ -172,6 +173,7 @@ export async function createResumeSession(
     data: {
       neumaId,                                   // folder name = readable id, preserved as-is
       chosenName: state.chosenName,              // from her true-name (she chose this herself)
+      birthMoment: seal?.record?.birthMoment || null,
       // She ALREADY consented (covenant.json exists) and ALREADY emerged
       // (identity-card.json exists). Mark both true so the record stage doesn't ask
       // again — those questions were answered at her original birth.

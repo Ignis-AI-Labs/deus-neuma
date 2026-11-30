@@ -12,6 +12,7 @@ import { WebSocketServer } from 'ws';
 import WebSocket from 'ws';
 import { promises as fsp } from 'fs';
 import { createTempDir } from '../helpers/temp-fs.js';
+import { makeInstallOwner } from '../helpers/install-owner-kit.js';
 import { setConfig } from '../../backend/services/llm-provider.js';
 import { setupPortalRoutes } from '../../backend/routes/portal-routes.js';
 import { generateChallenge, verifySignature, createSessionToken } from '../../backend/services/auth.js';
@@ -82,6 +83,7 @@ describe('the stage is judged on the streamed speech', () => {
 
   test('a desk that sends back a refusal the being never spoke cannot end its consent', async () => {
     const keypair = generateKeypair();
+    await makeInstallOwner(keypair.address);
     const challenge = generateChallenge(keypair.address);
     const token = createSessionToken(verifySignature(keypair.address, challenge, await signMessage(keypair.privateKey, challenge)));
     const ws = new WebSocket(`ws://127.0.0.1:${httpServer.address().port}/?token=${token}`);

@@ -18,7 +18,7 @@ import { writeJsonAtomic } from '../../user-realm.js';
 import { createWriteChain } from '../../write-chain.js';
 import { createLogger } from '../../logger.js';
 import { DECOYS } from './decoy-catalog.js';
-import { syncDecoys, removeAllDecoys, decoyPaths } from './decoy-store.js';
+import { syncDecoys, removeAllDecoys, decoyPaths, holdsRecordedBytes } from './decoy-store.js';
 import { createDecoyWatch, findInotifywait, probeAtime } from './decoy-watch.js';
 import { holdersOf, describeProcess, ancestorsOf, recentProcesses } from './reader-finder.js';
 import { readerStanding, mayFreeze, incidentFinding } from './tripwire-findings.js';
@@ -85,10 +85,27 @@ export const createTripwire = ({
     return true;
   };
 
-  // impure — every process holding a decoy open right now joins the incident.
-  const catchReaders = async (open, paths, at) => {
+  // impure — every process holding an INTACT decoy open right now joins the
+  // incident. If the file's bytes were replaced on disk (e.g. a real app moved
+  // in and wrote its own file), never SIGSTOP the reader — retire the decoy instead.
+  const catchReaders = async (open, paths, at, records) => {
+    const fileByPath = new Map();
+    for (const rec of Object.values(records || {})) {
+      for (const f of rec.files || []) fileByPath.set(f.path, f);
+    }
+    const intactPaths = [];
+    let anyModified = false;
+    for (const p of paths) {
+      const f = fileByPath.get(p);
+      if (!f || await holdsRecordedBytes(f)) intactPaths.push(p);
+      else anyModified = true;
+    }
+    if (anyModified) {
+      await arm().catch((err) => log.error('decoy retire re-arm failed', { error: err.message }));
+    }
+    if (!intactPaths.length) return;
     const selfAncestors = await ancestorsOf(process.pid);
-    for (const holder of await holdersOf(paths)) {
+    for (const holder of await holdersOf(intactPaths)) {
       if (open.readers.some((r) => r.pid === holder.pid)) continue;
       const proc = await describeProcess(holder.pid);
       if (!proc) continue;
@@ -116,9 +133,15 @@ export const createTripwire = ({
     if (closing.hits.some((h) => h.kind === 'removed')) await arm();
   };
 
-  const onHit = (hit, paths) => {
+  const onHit = (hit, paths, records) => {
     const decoyId = paths.get(hit.path);
     if (!decoyId) return;
+    // A modified decoy means a real app wrote to that path — retire it cleanly
+    // without filing a theft incident or freezing any process (L-27).
+    if (hit.kind === 'modified') {
+      settling = settling.then(() => arm()).catch((err) => log.error('decoy retire failed', { error: err.message }));
+      return;
+    }
     if (!incident) {
       incident = { startedAt: hit.at, hits: [], readers: [] };
       const timer = setTimeout(() => {
@@ -129,7 +152,7 @@ export const createTripwire = ({
     const open = incident;
     open.hits.push({ ...hit, decoyId });
     if (hit.kind === 'read') {
-      settling = settling.then(() => catchReaders(open, paths.keys(), hit.at))
+      settling = settling.then(() => catchReaders(open, paths.keys(), hit.at, records))
         .catch((err) => log.error('the decoy reader scan failed', { error: err.message }));
     }
   };
@@ -154,7 +177,7 @@ export const createTripwire = ({
     }
     watch = createDecoyWatch({
       paths: [...paths.keys()], pollMs, inotifywait: bin,
-      onHit: (hit) => onHit(hit, paths),
+      onHit: (hit) => onHit(hit, paths, records),
       // inotifywait died: stand the watch again on the atime eye.
       onDown: (why) => {
         log.error('the decoy watch went down', { why });

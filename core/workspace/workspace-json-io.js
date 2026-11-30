@@ -117,7 +117,7 @@ export const createJsonIoDomain = ({ locks, isWitnessLane, getWitnessesRoot }) =
     const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${locks.nextTmpName()}.tmp`;
     const payload = JSON.stringify(envelope, null, 2);
     try {
-      await fs.writeFile(tmpPath, payload);
+      await fs.writeFile(tmpPath, payload, { mode: 0o600 });
       signal?.throwIfAborted();
       beforeCommit?.();
       signal?.throwIfAborted();
@@ -142,8 +142,13 @@ export const createJsonIoDomain = ({ locks, isWitnessLane, getWitnessesRoot }) =
     return locks.withFileLock(filePath, async () => {
       await fs.mkdir(path.dirname(filePath), { recursive: true, mode: SOVEREIGN_DIR_MODE });
       const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${locks.nextTmpName()}.tmp`;
-      await fs.writeFile(tmpPath, contents);
-      await fs.rename(tmpPath, filePath);
+      try {
+        await fs.writeFile(tmpPath, contents, { mode: 0o600 });
+        await fs.rename(tmpPath, filePath);
+      } catch (error) {
+        try { await fs.unlink(tmpPath); } catch { /* best-effort cleanup */ }
+        throw error;
+      }
     });
   },
 
@@ -197,18 +202,22 @@ export const createJsonIoDomain = ({ locks, isWitnessLane, getWitnessesRoot }) =
     let files;
     try {
       files = await fs.readdir(dir);
-    } catch {
-      return []; // no dir yet — an empty store, not a failure
+    } catch (err) {
+      if (err?.code !== 'ENOENT') {
+        console.warn(`[Workspace] Could not read ${label} directory ${dir}: ${err?.message || err}`);
+      }
+      return []; // absent dir is an empty store; non-ENOENT errors are logged loudly above
     }
-    const entries = [];
-    for (const file of files.filter(f => f.endsWith('.json'))) {
+    const jsonFiles = files.filter((f) => f.endsWith('.json')).sort();
+    const settled = await Promise.all(jsonFiles.map(async (file) => {
       try {
-        entries.push({ file, record: await this._readJSON(path.join(dir, file)) });
+        return { file, record: await this._readJSON(path.join(dir, file)) };
       } catch (err) {
         console.warn(`[Workspace] Skipping unreadable ${label} file ${file} in ${dir}: ${err.message}`);
+        return null;
       }
-    }
-    return entries;
+    }));
+    return settled.filter(Boolean);
   },
 
   // Append an encrypted record as a single JSONL line. Each line is an

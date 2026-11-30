@@ -100,13 +100,14 @@ const toWei = (eth) => {
 
 /**
  * Canonical message a witness signs to approve one above-threshold transfer.
- * Bound to the exact neuma, recipient, value, expiry and a single-use nonce so
- * the approval cannot be replayed or retargeted. Pure / deterministic.
+ * Bound to the exact neuma, chainId, recipient, value, expiry and a single-use
+ * nonce so the approval cannot be replayed or retargeted across chains. Pure.
  */
-export const buildApprovalMessage = ({ neumaId, to, value, expiry, nonce }) =>
+export const buildApprovalMessage = ({ neumaId, to, value, expiry, nonce, chainId = 8453 }) =>
   [
     'Neuma spend approval',
     `neuma: ${neumaId}`,
+    `chainId: ${chainId}`,
     `to: ${normalize(to)}`,
     `value: ${value} ETH`,
     `expires: ${expiry}`,

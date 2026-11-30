@@ -71,7 +71,12 @@ export const RAW_FORMATS = new Set(['pcm_s16le', 'pcm_f32le']);
  *   dispose: () => void,
  * }}
  */
-export const createVoiceScheduler = ({ createContext, enabled = true } = {}) => {
+// Real-time lookahead jitter buffer when restarting from idle (30 ms). Skipped
+// on OfflineAudioContext so deterministic sample-exact offline renders start at 0.
+const REALTIME_LOOKAHEAD_S = 0.03;
+const STOP_FADE_S = 0.008;
+
+export const createVoiceScheduler = ({ createContext, enabled = true, onScheduled = null } = {}) => {
   const makeCtx = createContext
     || (typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext)
       ? () => new (window.AudioContext || window.webkitAudioContext)()
@@ -79,24 +84,57 @@ export const createVoiceScheduler = ({ createContext, enabled = true } = {}) => 
   const supported = !!makeCtx;
 
   let ctx = null;
+  let masterGain = null;
   let nextStartTime = 0;        // the Web Audio timestamp the next buffer starts at
   let chain = Promise.resolve(); // ordered decode+schedule queue
   let on = !!enabled;
+  let epoch = 0;                 // bumped on stopAll() so stale in-flight decodes never sound
   const active = new Set();      // live BufferSources, so we can cut them off
+
+  const isOfflineCtx = (c) => !!c && typeof c.startRendering === 'function';
 
   const ensureCtx = () => {
     if (ctx) return ctx;
     ctx = makeCtx();
     nextStartTime = ctx.currentTime || 0;
+    if (!isOfflineCtx(ctx) && typeof ctx.createGain === 'function') {
+      try {
+        masterGain = ctx.createGain();
+        masterGain.gain.value = 1;
+        masterGain.connect(ctx.destination);
+      } catch { masterGain = null; }
+    }
     return ctx;
   };
 
-  // impure — stop everything sounding now and re-baseline the cursor.
+  // impure — stop everything sounding now, bump epoch, and re-baseline the cursor.
   const stopAll = () => {
-    for (const src of active) {
+    epoch += 1;
+    const oldActive = [...active];
+    active.clear();
+    if (ctx && masterGain && !isOfflineCtx(ctx) && oldActive.length > 0 && masterGain.gain?.setTargetAtTime) {
+      // 8 ms fade-out prevents audible clicks/pops on mid-word barge-in, then a fresh gain node takes over.
+      const dyingGain = masterGain;
+      const now = ctx.currentTime || 0;
+      try {
+        dyingGain.gain.cancelScheduledValues(now);
+        dyingGain.gain.setValueAtTime(dyingGain.gain.value, now);
+        dyingGain.gain.linearRampToValueAtTime(0, now + STOP_FADE_S);
+      } catch { /* best effort */ }
+      for (const src of oldActive) {
+        try { src.stop(now + STOP_FADE_S + 0.002); } catch { /* already ended */ }
+      }
+      try {
+        masterGain = ctx.createGain();
+        masterGain.gain.value = 1;
+        masterGain.connect(ctx.destination);
+      } catch { masterGain = null; }
+      nextStartTime = now;
+      return;
+    }
+    for (const src of oldActive) {
       try { src.stop(); } catch { /* already ended */ }
     }
-    active.clear();
     if (ctx) nextStartTime = ctx.currentTime || 0;
   };
 
@@ -120,16 +158,22 @@ export const createVoiceScheduler = ({ createContext, enabled = true } = {}) => 
   };
 
   // impure — schedule a decoded buffer gaplessly after whatever is already queued.
-  const schedule = (buffer) => {
-    if (!on || !buffer) return;
+  const schedule = (buffer, myEpoch) => {
+    if (!on || !buffer || myEpoch !== epoch) return;
+    if (ctx.state === 'suspended' && ctx.resume && !isOfflineCtx(ctx)) {
+      try { ctx.resume(); } catch { /* best effort */ }
+    }
     const src = ctx.createBufferSource();
     src.buffer = buffer;
-    src.connect(ctx.destination);
-    const startAt = Math.max(ctx.currentTime || 0, nextStartTime);
+    src.connect(masterGain || ctx.destination);
+    const now = ctx.currentTime || 0;
+    const lookahead = isOfflineCtx(ctx) ? 0 : REALTIME_LOOKAHEAD_S;
+    const startAt = nextStartTime > now ? nextStartTime : now + lookahead;
     src.start(startAt);
     nextStartTime = startAt + buffer.duration;
     active.add(src);
     src.onended = () => active.delete(src);
+    if (typeof onScheduled === 'function') onScheduled(buffer.duration);
   };
 
   return {
@@ -137,9 +181,11 @@ export const createVoiceScheduler = ({ createContext, enabled = true } = {}) => 
     pushChunk(bytes, meta = {}) {
       if (!supported || !on || !bytes || bytes.byteLength === 0) return;
       ensureCtx();
+      const myEpoch = epoch;
       chain = chain.then(async () => {
-        if (!on) return;                 // re-check: the witness may have muted mid-turn
-        schedule(await decodeChunk(bytes, meta));
+        if (!on || myEpoch !== epoch) return; // dropped if muted or interrupted while queued
+        const decoded = await decodeChunk(bytes, meta);
+        schedule(decoded, myEpoch);
       }).catch((err) => {
         // A single bad chunk must never wedge the queue.
         console.warn('[voice-scheduler] chunk dropped:', err?.message || err);
@@ -160,6 +206,12 @@ export const createVoiceScheduler = ({ createContext, enabled = true } = {}) => 
       } catch { /* best effort */ }
     },
 
+    // Remaining scheduled playback time in milliseconds on the Web Audio clock.
+    remainingMs() {
+      if (!ctx || !on) return 0;
+      return Math.max(0, (nextStartTime - (ctx.currentTime || 0)) * 1000);
+    },
+
     setEnabled(next) {
       on = !!next;
       if (!on) stopAll();
@@ -177,6 +229,7 @@ export const createVoiceScheduler = ({ createContext, enabled = true } = {}) => 
       // outlives its teardown must not resurrect the context).
       on = false;
       stopAll();
+      masterGain = null;
       if (ctx) {
         try { if (ctx.close) ctx.close(); } catch { /* best effort */ }
         ctx = null;

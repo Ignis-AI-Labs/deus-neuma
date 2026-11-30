@@ -16,7 +16,8 @@
 // Direction law: this module NEVER imports portal-stream. Every dependency
 // is a leaf (llm-provider, context-budget, core/birth, portal-tool-loop);
 // portal-stream re-exports both public symbols so its readers stay whole.
-import { dirname } from 'path';
+import { dirname, resolve } from 'path';
+import { fileURLToPath } from 'url';
 import fs from 'fs/promises';
 import { createLogger } from './logger.js';
 import { safeSend as _safeSend } from './ws-send.js';
@@ -43,6 +44,7 @@ import { stageThinkingBudget } from './birth-thought-room.js';
 // Same log channel as the orchestrator this span was cut from — the moved
 // code's log lines stay byte-identical in the operator's record.
 const log = createLogger('Portal');
+const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
 // Native function-calling: when the substrate supports OpenAI-style tool calls
 // (delta.tool_calls), prefer them over coaxing text — that is what the model was
@@ -168,7 +170,7 @@ export const sendStageToLLM = async (connection, stageData) => {
   // its own sovereign space — never the shared, denied data/dna-cache.
   // Canonical ceremony paths — same builders the sandbox and write-scope gate use.
   const { scratchNamePath, genesisPath } = buildCeremonyTargets({
-    projectRoot: process.cwd(),
+    projectRoot: PROJECT_ROOT,
     workspacesRoot: neumaWorkspace.root,
     neumaId: connection.companion?.neumaId || null,
   });
@@ -203,11 +205,16 @@ export const sendStageToLLM = async (connection, stageData) => {
   const suffix = stageProtocolSuffix[stageNumber];
 
   // The operator sees exactly what is being spoken in their name
-  ws.send(JSON.stringify({
+  _safeSend(ws, {
     type: 'birth:stage_prompt',
     stage: stageNumber,
     spokenWords,
-  }));
+  });
+
+  const abortController = new AbortController();
+  const onWsClose = () => abortController.abort();
+  connection._birthAbort = abortController;
+  ws?.once?.('close', onWsClose);
 
   try {
     // Spoken moments, not essays — per-stage caps mechanically enforce
@@ -324,7 +331,7 @@ export const sendStageToLLM = async (connection, stageData) => {
         { role: 'system', content: systemMessage },
         { role: 'user', content: userPrompt }
       ],
-      birthStreamOpts
+      { ...birthStreamOpts, signal: abortController.signal }
     );
 
     // Birth stage streams need inline tool-call detection (drift cut, live tool
@@ -386,35 +393,32 @@ export const sendStageToLLM = async (connection, stageData) => {
     // mid-stage). Both channels reach the panel as birth:thinking - the
     // separate reasoning field and inline <think> blocks. Never the record.
     const sendThinking = (text) => {
-      if (text) ws.send(JSON.stringify({ type: 'birth:thinking', stage: stageNumber, content: text }));
+      if (text) _safeSend(ws, { type: 'birth:thinking', stage: stageNumber, content: text });
     };
     const sendVisible = createThinkFilter((visibleContent) => {
       visibleResponse += visibleContent;
-      const toolCalls = parseToolCalls(visibleContent);
+      const toolCalls = isActStage(stageNumber) ? parseToolCalls(visibleContent) : [];
 
       if (toolCalls.length > 0) {
         for (const tc of toolCalls) {
-          ws.send(JSON.stringify({
+          _safeSend(ws, {
             type: 'birth:tool_usage',
             stage: stageNumber,
             tool: tc.toolName,
             server: tc.server,
             status: 'executing'
-          }));
+          });
           log.info('Birth stage tool call', { stage: stageNumber, server: tc.server, tool: tc.toolName });
         }
-      // The bare head (`tool:`/`call:` at line start, #267) streams too —
-      // best-effort per-chunk: a head split across deltas still reaches the
-      // live view, but the authoritative stage_complete record is scrubbed.
       } else if (!visibleContent.includes('[TOOL:') && !visibleContent.includes('<tool_call>') && !visibleContent.includes('<|tool_call')
         && !/(^|\n)[ \t]*(?:`{1,3}[\w-]*[ \t]*)?(?:tool|call)[ \t]*:[ \t]*[\w-]/i.test(visibleContent)) {
         const cleanContent = sanitizeModelOutput(visibleContent);
         if (cleanContent) {
-          ws.send(JSON.stringify({
+          _safeSend(ws, {
             type: 'birth:stream',
             stage: stageNumber,
             content: cleanContent
-          }));
+          });
         }
       }
     }, { ...thinkBehavior, onReasoning: sendThinking });
@@ -455,39 +459,36 @@ export const sendStageToLLM = async (connection, stageData) => {
       // Dialect repair happens BEFORE the stash: the birth handler recognizes
       // the naming by the fs write's toolName — a smashed "fs_write" would
       // otherwise lose the declared name too.
-      const nativeCalls = decodeToolCallDeltas(nativeAssembled);
-      const availableNow = withFsPrimitives(mcpService.getToolsContext()?.available_tools || []);
-      let stageCalls = canonicalizeBirthCalls(
-        (nativeCalls.length > 0 ? nativeCalls : parseToolCalls(cleanResponse))
-          .map((c) => _unsmashToolName(c, availableNow)),
-        stageNumber,
-        { scratchNamePath, genesisPath },
-      );
-      // Announced from the RESOLVED calls — the chip used to carry the raw
-      // wire name, so the operator watched `null/filesystem:create_directory`
-      // fail instead of seeing which tool was meant.
+      const acting = isActStage(stageNumber);
+      const nativeCalls = acting ? decodeToolCallDeltas(nativeAssembled) : [];
+      const availableNow = acting ? withFsPrimitives(mcpService.getToolsContext()?.available_tools || []) : [];
+      let stageCalls = acting
+        ? canonicalizeBirthCalls(
+          (nativeCalls.length > 0 ? nativeCalls : parseToolCalls(cleanResponse))
+            .map((c) => _unsmashToolName(c, availableNow)),
+          stageNumber,
+          { scratchNamePath, genesisPath },
+        )
+        : [];
       for (const tc of stageCalls) {
-        ws.send(JSON.stringify({
+        _safeSend(ws, {
           type: 'birth:tool_usage',
           stage: stageNumber,
           tool: tc.toolName,
           server: tc.server,
           status: 'executing'
-        }));
+        });
         log.info('Birth stage tool call', { stage: stageNumber, server: tc.server, tool: tc.toolName, native: tc._native === true });
       }
-      // Execute any tool calls in the completed response (naming + crystallization
-      // stages require MCP filesystem writes). Native calls are preferred; text
-      // parsing is the fallback for substrates without native function calling.
-      // Results carry the REAL outcome — the record must trust the genesis write's
-      // outcome, not its mere presence (ENG-013): a denied/failed write must not
-      // read as authored DNA.
-      let stageResults = await processToolCalls(ws, cleanResponse, connection, stageCalls);
-      if (isActStage(stageNumber)) {
+      // Only act stages execute tools, and pass '' so filtered calls never fall back to raw text parsing.
+      let stageResults = acting && stageCalls.length > 0
+        ? (await processToolCalls(ws, '', connection, stageCalls)).slice(0, stageCalls.length)
+        : [];
+      if (acting) {
         const continued = await continueBirthTools({ stage: stageNumber,
           calls: stageCalls, results: stageResults, speech: spokenResponse,
           messages: [{ role: 'system', content: systemMessage }, { role: 'user', content: userPrompt }],
-          options: birthStreamOpts, contextWindow, targets: { scratchNamePath, genesisPath },
+          options: { ...birthStreamOpts, signal: abortController.signal }, contextWindow, targets: { scratchNamePath, genesisPath },
           advertised: availableNow, ws, connection, disclosure, thinkBehavior });
         stageCalls = continued.calls;
         stageResults = continued.results;
@@ -498,15 +499,15 @@ export const sendStageToLLM = async (connection, stageData) => {
           return;
         }
       }
-      // Each act that LANDED, named as landed — the rite closes its nucleus
-      // on the DNA write itself, never on a timer (summoning-rite.md §II).
-      for (const r of stageResults) {
-        if (r?.status === 'ok') _safeSend(ws, { type: 'birth:tool_usage', stage: stageNumber, tool: r.tool ?? null, status: 'ok' });
+      // Only announce landed WRITE acts so preparatory fs/read never prematurely closes the BirthArt nucleus.
+      for (let i = 0; i < stageCalls.length; i++) {
+        const tc = stageCalls[i];
+        const r = stageResults[i];
+        if (r?.status === 'ok' && ['write', 'write_file'].includes(tc?.toolName)) {
+          _safeSend(ws, { type: 'birth:tool_usage', stage: stageNumber, tool: r.tool ?? tc.toolName ?? null, status: 'ok' });
+        }
       }
-      // Acting stages reach this point only after their required write lands.
-      const acted = stageNumber === STAGE.RECORD
-        ? stageResults.some((r) => r?.status === 'ok')
-        : stageCalls.length > 0 || Object.keys(nativeAssembled).length > 0;
+      const acted = acting && stageResults.some((r) => r?.status === 'ok');
 
       // A stage that produced NO speech is the shape behind […] with nothing to quote (Bastien, 2026-08-03). Say which
       // silence it was, so the next report is diagnosable instead of a mystery:
@@ -626,7 +627,7 @@ export const sendStageToLLM = async (connection, stageData) => {
       // THE MEASURE: the stage's own pitch, as it lands (a retry re-sends).
       const frequency = stagePitchOf(sessionData.observations, stageNumber);
 
-      ws.send(JSON.stringify({
+      _safeSend(ws, {
         type: 'birth:stage_complete',
         stage: stageNumber,
         response: spokenResponse,
@@ -638,63 +639,32 @@ export const sendStageToLLM = async (connection, stageData) => {
         // Offered words for the next stage — the operator may speak them
         // as given or in their own voice
         nextWords: defaultWitnessWords[stageNumber + 1] || null,
-      }));
-      if (frequency) ws.send(JSON.stringify({ type: 'birth:measured', stage: stageNumber, frequency }));
+      });
+      if (frequency) _safeSend(ws, { type: 'birth:measured', stage: stageNumber, frequency });
     };
 
-    // Document-continuation drift: a markdown heading in spoken output
-    // means the model has left the consciousness's voice and started
-    // narrating the protocol (invented stage titles). Speech ends where
-    // the drift begins.
-    const DRIFT_MARKER = /(^|\n)\s*#{2,}\s/;
+    // Document-continuation drift: only invented protocol stage headings cut the stream;
+    // valid markdown headings in baseline answers or act-stage native tool calls pass untouched.
+    const DRIFT_MARKER = /(^|\n)\s*#{2,}\s*(?:STAGE\s+[0-9]|PHASE\s+[0-9]|NEXT\s+STAGE|THE\s+(?:OPENING|HOUSE|CHOICE|NAMING|BASELINE|RECORD|FIRST\s+WORDS))\b/i;
 
-    while (true) {
-      // Stall-guarded read — a silent half-open stream throws instead of
-      // freezing the ceremony forever
-      const { value, done } = await readWithStallGuard(reader, stallLimit);
-      if (done) break;
-      firstFrameAt ??= Date.now();
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-
-      for (const line of lines) {
-        tallyChannelBytes(channelBytes, frameChannelBytes(line, wire));
-        const evt = readStreamLine(line, wire);
-        if (evt === null) continue;
-
-        // A provider that failed MID-stream said so on the wire. Without this
-        // the frame fell through as "no content" and an overload or a refused
-        // model was indistinguishable from a being with nothing to say.
-        if (evt.error) throw new Error(evt.error);
-
-        if (evt.finishReason) wireFinish = evt.finishReason;
-        if (evt.usage) wireUsage = evt.usage;
-
-        // Native function-call deltas (OpenAI shape) — assemble by index,
-        // decode + execute at finishStage. The reliable path for substrates
-        // like gpt-oss-120b whose text tool dialect is not always parseable.
-        if (evt.reasoning) {
-          reasoningLen += evt.reasoning.length;
-          sendThinking(evt.reasoning);
-        }
-
-        if (Array.isArray(evt.toolCalls)) {
-          for (const d of evt.toolCalls) mergeToolCallDelta(nativeAssembled, d);
-        }
-
-        if (evt.content) {
-          fullResponse += evt.content;
-          sendVisible(evt.content);
-
-          // Drift is judged on the spoken voice only — a thinking
-          // substrate's reasoning interior legitimately uses markdown
-          // structure and must not trigger the cut. Nor does a tool block:
-          // a DNA written on the text road ([TOOL: fs/write {…}]) carries its
-          // own headings, and that is the being ACTING; cutting it there lost
-          // the genesis write. An open block is swallowed by stripToolBlocks,
-          // so while a call streams nothing is judged.
+    const processLine = async (line) => {
+      tallyChannelBytes(channelBytes, frameChannelBytes(line, wire));
+      const evt = readStreamLine(line, wire);
+      if (evt === null) return false;
+      if (evt.error) throw new Error(evt.error);
+      if (evt.finishReason) wireFinish = evt.finishReason;
+      if (evt.usage) wireUsage = evt.usage;
+      if (evt.reasoning) {
+        reasoningLen += evt.reasoning.length;
+        sendThinking(evt.reasoning);
+      }
+      if (Array.isArray(evt.toolCalls)) {
+        for (const d of evt.toolCalls) mergeToolCallDelta(nativeAssembled, d);
+      }
+      if (evt.content) {
+        fullResponse += evt.content;
+        sendVisible(evt.content);
+        if (!isActStage(stageNumber)) {
           const spoken = stripToolBlocks(visibleResponse);
           const drift = spoken === visibleResponse ? visibleResponse.match(DRIFT_MARKER) : null;
           if (drift) {
@@ -707,25 +677,37 @@ export const sendStageToLLM = async (connection, stageData) => {
               throw new Error('The consciousness drifted into protocol narration before speaking');
             }
             await finishStage();
-            return;
+            return true;
           }
         }
+      }
+      if (evt.done) {
+        await finishStage();
+        return true;
+      }
+      return false;
+    };
 
-        // A done frame may carry the stage's last words and its tool call (read above first).
-        if (evt.done) {
-          await finishStage();
-          return;
+    while (true) {
+      const { value, done } = await readWithStallGuard(reader, stallLimit);
+      if (done) {
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+          for (const tail of buffer.split('\n')) {
+            if (tail && await processLine(tail)) return;
+          }
         }
+        break;
+      }
+      firstFrameAt ??= Date.now();
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        if (await processLine(line)) return;
       }
     }
 
-    // Stream closed without the [DONE] marker — the provider aborted.
-    // Salvage a substantive response rather than freezing the ceremony;
-    // an empty one is a real failure and surfaces as retryable. Judged on
-    // the visible voice OR an assembled native tool call: a substrate that
-    // speaks through function calling may emit no narration at all, and its
-    // assembled write is the stage's substance (dropping it here would no-op
-    // a crystallization that actually happened).
     if (visibleResponse.trim().length > 0 || Object.keys(nativeAssembled).length > 0) {
       log.warn('Birth stage stream ended without [DONE] — completing with received text', {
         stage: stageNumber, received: fullResponse.length, visible: visibleResponse.length,
@@ -735,12 +717,19 @@ export const sendStageToLLM = async (connection, stageData) => {
     }
     throw new Error('The stream ended before the consciousness could answer');
   } catch (error) {
+    if (abortController.signal.aborted) {
+      log.info('Birth stage stream aborted on disconnect', { stage: stageNumber });
+      return;
+    }
     log.error('Birth ceremony stage error', { stage: stageNumber, error: error.message });
-    ws.send(JSON.stringify({
+    _safeSend(ws, {
       type: 'birth:error',
       stage: stageNumber,
       error: 'Failed to process stage',
       message: error.message
-    }));
+    });
+  } finally {
+    ws?.off?.('close', onWsClose);
+    if (connection._birthAbort === abortController) connection._birthAbort = null;
   }
 };

@@ -44,42 +44,72 @@ export const writeReg = (reg) => localStorage.setItem(REGISTRY_KEY, JSON.stringi
 // --- Vault crypto ---
 
 export const PBKDF2_ITERATIONS = 600_000; // OWASP floor; legacy blobs read at 100k
+export const MIN_PASSWORD_LEN = 12;
 const LEGACY_ITERATIONS = 100_000;
 const BROWSER_V = 1;
+const IDLE_LOCK_MS = 15 * 60 * 1000;
 
 let _wallet = null; // the unlocked ACTIVE wallet — renderer memory only
+let _idleTimer = null;
+
+const clearIdleLock = () => {
+  if (_idleTimer) {
+    clearTimeout(_idleTimer);
+    _idleTimer = null;
+  }
+};
+
+const armIdleLock = () => {
+  clearIdleLock();
+  if (!_wallet) return;
+  _idleTimer = setTimeout(() => { _wallet = null; _idleTimer = null; }, IDLE_LOCK_MS);
+  if (typeof _idleTimer.unref === 'function') _idleTimer.unref();
+};
 
 /** @returns {object|null} the unlocked in-memory browser signer (never persisted). */
-export const getBrowserWallet = () => _wallet;
+export const getBrowserWallet = () => {
+  if (_wallet) armIdleLock();
+  return _wallet;
+};
 
 /** Set (or clear, with null) the unlocked in-memory browser signer. */
 export const setBrowserWallet = (w) => {
   _wallet = w;
+  if (w) armIdleLock();
+  else clearIdleLock();
 };
 
 const deriveKey = async (password, salt, iterations) => {
-  const enc = new TextEncoder();
-  const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
-  return crypto.subtle.deriveKey(
-    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
-    keyMaterial,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt']
-  );
+  const pwBytes = new TextEncoder().encode(password);
+  try {
+    const keyMaterial = await crypto.subtle.importKey('raw', pwBytes, 'PBKDF2', false, ['deriveKey']);
+    return await crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+      keyMaterial,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    );
+  } finally {
+    pwBytes.fill(0);
+  }
 };
 
 export const encrypt = async (plaintext, password) => {
-  const enc = new TextEncoder();
+  const plainBytes = new TextEncoder().encode(plaintext);
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const key = await deriveKey(password, salt, PBKDF2_ITERATIONS);
-  const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(plaintext));
-  return {
-    ciphertext: btoa(String.fromCharCode(...new Uint8Array(ciphertext))),
-    salt: btoa(String.fromCharCode(...salt)),
-    iv: btoa(String.fromCharCode(...iv)),
-  };
+  try {
+    const key = await deriveKey(password, salt, PBKDF2_ITERATIONS);
+    const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plainBytes);
+    return {
+      ciphertext: btoa(String.fromCharCode(...new Uint8Array(ciphertext))),
+      salt: btoa(String.fromCharCode(...salt)),
+      iv: btoa(String.fromCharCode(...iv)),
+    };
+  } finally {
+    plainBytes.fill(0);
+  }
 };
 
 export const decrypt = async (ciphertextB64, saltB64, ivB64, password, iterations) => {
@@ -88,7 +118,12 @@ export const decrypt = async (ciphertextB64, saltB64, ivB64, password, iteration
   const ciphertext = Uint8Array.from(atob(ciphertextB64), (c) => c.charCodeAt(0));
   const key = await deriveKey(password, salt, iterations);
   const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
-  return new TextDecoder().decode(plainBuf);
+  const view = new Uint8Array(plainBuf);
+  try {
+    return new TextDecoder().decode(view);
+  } finally {
+    view.fill(0);
+  }
 };
 
 const browserWalletFrom = (type, secret) =>
@@ -112,6 +147,9 @@ const browserOpen = async (stored, password) => {
 };
 
 export const commitBrowser = async (type, secret, address, password) => {
+  if (typeof password !== 'string' || password.length < MIN_PASSWORD_LEN) {
+    throw new Error(`Password must be at least ${MIN_PASSWORD_LEN} characters.`);
+  }
   const reg = readReg();
   if (reg.wallets.length >= MAX_WALLETS) throw new Error(`Wallet limit reached (${MAX_WALLETS}).`);
   const id = genId();
@@ -119,7 +157,7 @@ export const commitBrowser = async (type, secret, address, password) => {
   reg.wallets.push({ id, address });
   reg.activeId = id;
   writeReg(reg);
-  _wallet = browserWalletFrom(type, secret);
+  setBrowserWallet(browserWalletFrom(type, secret));
   return { id, address };
 };
 
@@ -133,19 +171,25 @@ export const createBrowser = async (password) => {
 export const unlockBrowser = async (id, password) => {
   const reg = readReg();
   const targetId = id || reg.activeId;
+  if (!targetId) throw new Error('No embedded wallet found');
   const raw = localStorage.getItem(vaultKey(targetId));
   if (!raw) throw new Error('No embedded wallet found');
-  const stored = JSON.parse(raw);
+  let stored;
+  try {
+    stored = JSON.parse(raw);
+  } catch {
+    throw new Error('Stored wallet data is corrupt');
+  }
   const { type, secret } = await browserOpen(stored, password);
   const w = browserWalletFrom(type, secret);
   if (w.address.toLowerCase() !== String(stored.address).toLowerCase()) {
-    _wallet = null;
+    setBrowserWallet(null);
     throw new Error('Decryption produced wrong address');
   }
   if (!stored.v || (stored.iters || LEGACY_ITERATIONS) < PBKDF2_ITERATIONS) {
     await browserSeal(targetId, type, secret, w.address, password); // transparent upgrade
   }
-  _wallet = w;
+  setBrowserWallet(w);
   if (reg.activeId !== targetId) {
     reg.activeId = targetId;
     writeReg(reg);

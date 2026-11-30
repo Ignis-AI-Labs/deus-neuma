@@ -210,6 +210,21 @@ describe('resolveTeamCapacity — the M1→M3 edge (real store, real disk)', () 
     });
   });
 
+  // 2026-11-24: a pool too small for every slot lights fewer of them (serving-fit.js); the team and the line
+  // (substrate-lease.js reads servedSlots) run no wider than the server as it was last lit.
+  it('a server lit on fewer slots holds the team, and the line, to them', async () => {
+    const claimDir = process.env.NEUMA_SUBSTRATE_CLAIM_DIR;
+    process.env.NEUMA_SUBSTRATE_CLAIM_DIR = await createTempDir('team-cap-fit');
+    try {
+      await fs.writeFile(`${process.env.NEUMA_SUBSTRATE_CLAIM_DIR}/serving-fit.json`, JSON.stringify({ lastFit: { pool: 120_064, slots: 2 } }));
+      await scan(6, 'm', '2026-07-04T10:00:00.000Z');
+      expect(await resolveTeamCapacity({ getProfile: loaded('m') })).toMatchObject({ maxParallel: 2, ceiling: 6, servedSlots: 2 });
+    } finally {
+      await fs.rm(process.env.NEUMA_SUBSTRATE_CLAIM_DIR, { recursive: true, force: true });
+      process.env.NEUMA_SUBSTRATE_CLAIM_DIR = claimDir;
+    }
+  });
+
   it('a config-bound single-slot rig holds the team to 1', async () => {
     await scan(1, 'm', '2026-07-04T11:00:00.000Z');
     expect((await resolveTeamCapacity({ getProfile: loaded('m') })).maxParallel).toBe(1);

@@ -18,6 +18,8 @@ import { listCompanies } from '../marketing/companies.js';
 import { listAccounts, setAccountMeta } from '../social/account-store.js';
 import { channelBindings } from '../social/channel-bindings.js';
 import { houseOfLane } from '../social/house-positions.js';
+import { isHarnessLane } from '../../../core/workspace/lane-grounds.js';
+import { isWitnessLaneId } from '../witness-lane.js';
 
 const HANDLE = /^[A-Za-z0-9_.-]{1,50}$/;
 const denied = { ok: false, status: 'denied', reason: 'the house\'s accounts are kept by its seated CMO — ask your operator who holds the office' };
@@ -72,6 +74,9 @@ const marketingAccountHolderIntent = Object.freeze({
     const { refusal, wallet, account } = await seatAndAccount(payload, connection);
     if (refusal) return refusal;
     const holder = text(payload?.holder);
+    if (isWitnessLaneId(holder) || isHarnessLane(holder)) {
+      return { ok: false, status: 'denied', reason: `"${holder}" is not a sovereign neuma — only a neuma may hold account custody` };
+    }
     const house = holder ? await houseOfLane(holder).catch(() => null) : null;
     if (!house || house.toLowerCase() !== wallet.toLowerCase()) return invalid(`"${holder}" is not a lane of this house`);
     return { ok: true, value: { wallet, accountId: account.id, holder } };

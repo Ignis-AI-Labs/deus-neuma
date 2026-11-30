@@ -39,10 +39,10 @@ describe('host-probe parsers (captured ss text)', () => {
   test('parseSsListeners reads address, port and the owning process when ss can see it', () => {
     const listeners = parseSsListeners(`${CAPTURED_SS}\ngarbage line that is not a listener`);
     expect(listeners).toHaveLength(10);
-    expect(listeners[0]).toEqual({ address: '100.64.12.34', port: 64870, process: null, pid: null });
-    expect(listeners[3]).toEqual({ address: '127.0.0.1', port: 47317, process: 'electron', pid: 281196 });
-    expect(listeners[5]).toEqual({ address: '127.0.0.53%lo', port: 53, process: null, pid: null });
-    expect(listeners[7]).toEqual({ address: '*', port: 1716, process: 'kdeconnectd', pid: 4041 });
+    expect(listeners[0]).toEqual({ proto: 'tcp', address: '100.64.12.34', port: 64870, process: null, pid: null });
+    expect(listeners[3]).toEqual({ proto: 'tcp', address: '127.0.0.1', port: 47317, process: 'electron', pid: 281196 });
+    expect(listeners[5]).toEqual({ proto: 'tcp', address: '127.0.0.53%lo', port: 53, process: null, pid: null });
+    expect(listeners[7]).toEqual({ proto: 'tcp', address: '*', port: 1716, process: 'kdeconnectd', pid: 4041 });
     expect(listeners[8]).toMatchObject({ address: '[fd7a:115c:a1e0::ab:cd]', port: 50266 });
   });
 

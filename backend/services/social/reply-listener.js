@@ -33,10 +33,9 @@ const log = createLogger('ReplyListener');
 
 const TICK_MS = 10 * 60 * 1000;
 
-// Module-scoped tick state: the 429 backoff (one tick) and the
-// logged-the-idle-state-once flag. Both are observable through the tick's
-// own answers, so tests need no seam into them.
-let backoffNextTick = false;
+// Module-scoped tick state: per-account 429 backoff (one tick) and
+// logged-the-idle-state-once flag.
+const backoffAccounts = new Set();
 let idleLogged = false;
 
 /**
@@ -105,12 +104,6 @@ export const materializeReplyCandidates = async ({ tweets, users, me } = {}, hou
  */
 // impure — network + disk + clock
 export const replyListenerTick = async () => {
-  // A 429 on the last tick asked us to slow down — honour it for exactly one
-  // tick, then try again. Rate limits are the lane's terms, not an error.
-  if (backoffNextTick) {
-    backoffNextTick = false;
-    return { ok: true, skipped: 'backing off after a rate limit', landed: 0 };
-  }
   let served;
   try {
     served = await readServed();
@@ -133,12 +126,28 @@ export const replyListenerTick = async () => {
   }
   let landed = 0;
   let seen = 0;
+  let ran = 0;
+  let backedOff = 0;
+  let lastError = null;
   for (const { house, accountId, holder } of accounts) {
+    const key = `${house}:${accountId}`;
+    if (backoffAccounts.delete(key)) {
+      backedOff += 1;
+      continue;
+    }
     const one = await listenFor(house, accountId, holder);
-    if (!one.ok) return one;
+    if (!one.ok) {
+      lastError = one;
+      continue;
+    }
+    ran += 1;
     landed += one.landed;
     seen += one.seen;
   }
+  if (ran === 0 && backedOff > 0 && !lastError) {
+    return { ok: true, skipped: 'backing off after a rate limit', landed: 0 };
+  }
+  if (ran === 0 && lastError) return lastError;
   return { ok: true, landed, seen };
 };
 
@@ -157,8 +166,8 @@ const listenFor = async (house, accountId, holder) => {
   }
   if (!read.ok) {
     if (read.status === 429) {
-      backoffNextTick = true;
-      log.warn('X rate-limited the mentions read — backing off one tick');
+      backoffAccounts.add(`${house}:${accountId}`);
+      log.warn('X rate-limited the mentions read — backing off one tick', { house, accountId });
       return { ok: false, detail: read.detail || 'rate limited' };
     }
     // An unconfigured lane is a normal resting state, not a malfunction —

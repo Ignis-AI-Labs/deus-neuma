@@ -13,6 +13,7 @@
 import { loadHouseWorkspace } from '../house-workspace.js';
 import { houseSeatFor } from '../house-titles.js';
 import { makePost, appendPost } from '../house-post.js';
+import { checkSeatMessagingAuthority } from '../staff/cos-authority.js';
 
 // impure — the two standing facts HOUSE POST rides on: the operator's chosen
 // ground and the being's sealed seat. Also the availability probe.
@@ -48,6 +49,8 @@ export const housePostIntent = Object.freeze({
     if (!context.seat.roster.some((r) => r.neumaId === to)) {
       return { ok: false, status: 'denied', reason: `"${to}" holds no seat in House ${context.seat.houseName || ''} — post moves only between seated housemates (the HOUSE SEAT section names them)` };
     }
+    const auth = await checkSeatMessagingAuthority(connection, to);
+    if (!auth.ok) return { ok: false, status: auth.status, reason: auth.reason };
     return { ok: true, value: { context, to, body: payload.body, re: payload?.re } };
   },
 

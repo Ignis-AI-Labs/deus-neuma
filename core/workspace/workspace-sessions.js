@@ -18,6 +18,23 @@ import { encryptEnvelope, parseAndDecrypt } from './workspace-crypto.js';
 import { ORIGIN_COMPACTION } from './archive-codec.js';
 import { latestBranchView, foldBranchView } from './branch-view.js';
 
+const PRIOR_SUMMARY_MARKER = '\n\nEarlier in this session:\n';
+const MAX_PRIOR_SUMMARY_CHARS = 800;
+
+// pure — carry only the immediately preceding summary, capped so repeated
+// extractive compactions stay O(1) bounded instead of nesting unboundedly.
+const boundPriorSummary = (text) => {
+  const trimmed = typeof text === 'string' ? text.trim() : '';
+  if (!trimmed) return '';
+  const nested = trimmed.indexOf(PRIOR_SUMMARY_MARKER);
+  const latestOnly = nested >= 0 ? trimmed.slice(0, nested).trim() : trimmed;
+  if (!latestOnly) return '';
+  const bounded = latestOnly.length > MAX_PRIOR_SUMMARY_CHARS
+    ? `${latestOnly.slice(0, MAX_PRIOR_SUMMARY_CHARS - 1).trimEnd()}…`
+    : latestOnly;
+  return `${PRIOR_SUMMARY_MARKER}${bounded}`;
+};
+
 /**
  * @param {{locks: {withFileLock: Function, appendLine: Function, nextTmpName: Function}}} deps
  * @returns {Readonly<Object>} async methods assigned onto the NeumaWorkspace facade
@@ -289,7 +306,7 @@ export const createSessionsDomain = ({ locks }) => Object.freeze({
    *   (substrate cold).
    * @returns {Promise<boolean>} True if compaction was performed
    */
-  async compactSession(neumaId, sessionId, { threshold = 100, keepRecent = 20, selfSummary = null } = {}) {
+  async compactSession(neumaId, sessionId, { threshold = 100, keepRecent = 20, selfSummary = null, space = null } = {}) {
     const sessionPath = this._sessionPath(neumaId, sessionId);
     // Lock the entire read-summarize-write-rename (#121). Critically, this
     // shares the same per-file queue as the appender, so a concurrent
@@ -332,6 +349,7 @@ export const createSessionsDomain = ({ locks }) => Object.freeze({
       try {
         await forceCrystallizeBelow(neumaId, spoken, this, {
           archiveHint: { sessionId, compactionCount },
+          ...(space ? { space } : {}),
         });
       } catch {
         // logged inside forceCrystallizeBelow via its per-record try/catch;
@@ -344,13 +362,12 @@ export const createSessionsDomain = ({ locks }) => Object.freeze({
       const summary = authored ? null : summarizeMessages(spoken);
       // CONTINUITY CARRIES: the region's own prior summary (row 0 after the
       // last compaction) is system speech the extractive summarizer skips, and
-      // the torch lived only on that row. An extractive summary keeps both, so
-      // a compaction the being could not author never erases what it wrote.
+      // the torch lived only on that row. An extractive summary keeps both,
+      // bounded so repeated extractive compactions never grow unboundedly.
       // An authored one needs neither: the being wrote it with the prior in
       // view (solo-torch.js buildTorchAsk).
       const prior = toSummarize.includes(lastCompact) ? lastCompact : null;
-      const priorWords = typeof prior?.content === 'string' && prior.content.trim()
-        ? `\n\nEarlier in this session:\n${prior.content.trim()}` : '';
+      const priorWords = boundPriorSummary(prior?.content);
       const priorTorch = typeof lastCompact?.torch === 'string' && lastCompact.torch.trim()
         ? { torch: lastCompact.torch.trim() } : {};
 

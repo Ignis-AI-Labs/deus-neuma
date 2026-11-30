@@ -173,7 +173,8 @@ const enforceToolPolicy = async (req, res, next) => {
       return res.status(400).json({ error: 'neumaId required for tool execution' });
     }
 
-    const policy = resolvePolicy(GLOBAL_DEFAULTS, null, null);
+    const lanePolicy = await workspace.readToolPolicy(neumaId).catch(() => null);
+    const policy = resolvePolicy(GLOBAL_DEFAULTS, lanePolicy, null);
     // The delete sub-op of fs/edit resolves to the delete row — irreversible
     // acts keep their own tier here as everywhere (fs-primitives.js).
     const target = fsPolicyTarget(server, tool, args || {});

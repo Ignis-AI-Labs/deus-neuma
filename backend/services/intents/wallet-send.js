@@ -43,11 +43,16 @@ export const spendOutcome = (outcome, { to, value }) => {
   const content = ({
     sent: `Sent ${value} ETH to ${to}. Transaction ${outcome.receipt?.hash}.`,
     pending: `That transfer (${value} ETH to ${to}) is above your autonomous threshold. Your operator has been asked to approve it — you'll learn the outcome once they decide.`,
+    uncertain: `That transfer (${value} ETH to ${to}) was broadcast${outcome.txHash ? ` (tx ${outcome.txHash})` : ''}, but confirmation failed: ${outcome.reason}. Check the chain before retrying.`,
     denied: `Your operator has not approved ${to} as a recipient, so this could not be sent. They would need to add it to your allowlist first.`,
     error: `The transfer could not be sent: ${outcome.reason}.`,
   })[outcome.status] || `The transfer could not be sent: ${outcome.reason || 'unknown error'}.`;
   // 'pending' is ok — the request itself succeeded and awaits the operator.
-  return { ok: outcome.status === 'sent' || outcome.status === 'pending', content };
+  return {
+    ok: outcome.status === 'sent' || outcome.status === 'pending',
+    ...(outcome.status === 'uncertain' ? { uncertain: true, txHash: outcome.txHash ?? null } : {}),
+    content,
+  };
 };
 
 export const walletSendIntent = Object.freeze({
@@ -56,10 +61,10 @@ export const walletSendIntent = Object.freeze({
   fieldsForPrompt: '{to, value, memo?}',
   descriptionForPrompt: 'Request a transfer from your wallet — to is an operator-approved 0x recipient, value a positive ETH amount. Transfers above your autonomous threshold await your operator\'s signature. Use sparingly, and explain your reasoning in memo.',
   availableFor: async ({ laneId, connection }) =>
-    (seatOf(connection) !== 'witness' && await spendConfigured(laneId) ? {} : null),
+    (seatOf(connection) === 'neuma' && await spendConfigured(laneId) ? {} : null),
   validate: async (payload, { connection }) => {
-    if (seatOf(connection) === 'witness') {
-      return { ok: false, status: 'denied', reason: 'Witness seats cannot invoke local-custody authority.' };
+    if (seatOf(connection) !== 'neuma') {
+      return { ok: false, status: 'denied', reason: 'Only sovereign neuma seats can invoke local-custody authority.' };
     }
     const laneId = connection.companion?.neumaId;
     const to = typeof payload?.to === 'string' ? payload.to.trim() : '';
@@ -92,6 +97,8 @@ export const walletSendIntent = Object.freeze({
       outcome = { status: 'error', reason: err.message };
     }
     const settled = spendOutcome(outcome, { to, value });
-    return settled.ok ? { ok: true, detail: settled.content } : { ok: false, reason: settled.content };
+    return settled.ok
+      ? { ok: true, detail: settled.content }
+      : { ok: false, ...(settled.uncertain ? { uncertain: true, txHash: settled.txHash } : {}), reason: settled.content };
   },
 });

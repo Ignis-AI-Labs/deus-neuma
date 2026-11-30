@@ -42,6 +42,7 @@ import { handleSecurityTool, isSecurityTool } from './security/security-being-to
 import { handleLegalTool, isLegalTool } from './legal/legal-being-tools.js';
 import { handleTreasuryTool, isTreasuryTool } from './treasury/treasury-being-tools.js'; import { handleLpRead, isLpReadTool } from './umbrae-lp/lp-being-tools.js';
 import { handleBenchTool, isBenchTool } from './bench/bench-being-tools.js';
+import { handleReoTool, isReoTool } from './reo/reo-being-tools.js';
 import { isSkillSearchTool, isSkillTool } from './skill-tool.js';
 import {
   isSealRequestTool as _isSealRequestTool,
@@ -51,8 +52,9 @@ import {
 } from './portal-tools/wallet-seal-tools.js';
 import {
   queueUpdateToolChannel, queueBulkUpdateToolChannel,
-  queueReplyToolChannel, queueSelfReplyToolChannel, replyDismissToolChannel,
+  queueReplyToolChannel, queueSelfReplyToolChannel, replyDismissToolChannel, replyRestoreToolChannel,
 } from './portal-tools/social-queue-tools.js';
+import { handleNeumaReplyRestore } from './portal-tools/reply-restore-handler.js';
 import {
   handleNeumaSelfReply, handleNeumaReply, handleNeumaReplyDismiss,
 } from './portal-tools/social-reply-handlers.js';
@@ -109,13 +111,11 @@ import {
 // `portal-tools/skill-dispatch.js` (size-law extraction 2026-09-15). The
 // matchers below stay in `skill-tool.js`; only the fan's call sites are here.
 
-// Custody-dependent acts are not part of the witness floor. The catalog keeps
-// them invisible; this classifier gives dispatch its independent fail-closed
-// boundary when a malformed or stale call bypasses catalog resolution.
+const _SOVEREIGN_NAMES = new Set(['self_read', 'journal_read', 'chats_list', 'chat_read', 'charter_read', 'meditate']);
 const _isSovereignOnlyTool = (match) =>
-  _isSealRequestTool(match)
-  || isRefinementTool(match) || isVoiceTool(match)
-  || isKspTool(match) || isUnrealTool(match);
+  _isSealRequestTool(match) || isRefinementTool(match) || isVoiceTool(match) || isKspTool(match)
+  || isUnrealTool(match) || isSovereigntyTool(match) || isTreasuryTool(match) || isReoTool(match)
+  || isCloneTool(match) || isLpReadTool(match) || _SOVEREIGN_NAMES.has(match?.toolName);
 
 /**
  * Dispatch one PLATFORM-CAPABILITY call — a tool this app implements itself
@@ -135,9 +135,9 @@ const _isSovereignOnlyTool = (match) =>
  */
 export const dispatchPlatformTool = async (match, ctx) => {
   const { ws, connection, companion, policy: neumaPolicy, toolMode, args } = ctx;
-  if (seatOf(connection) === 'witness' && _isSovereignOnlyTool(match)) {
+  if (seatOf(connection) !== 'neuma' && _isSovereignOnlyTool(match)) {
     const tool = String(match?.tool || `${match?.server || 'platform'}/${match?.toolName || 'unknown'}`);
-    const error = 'Witness seats cannot invoke local-custody authority.';
+    const error = `${seatOf(connection) === 'harness' ? 'Harness' : 'Witness'} seats cannot invoke local-custody authority.`;
     _sendToolEvent(ws, companion, { tool, status: 'denied', summary: 'sovereignty boundary', detail: error });
     return { tool, status: 'denied', error };
   }
@@ -281,9 +281,9 @@ export const dispatchPlatformTool = async (match, ctx) => {
 
     // Platform capability: the reply lane's do-not-engage mark — a recorded
     // decision on the house's record, never a delete, never egress.
-    const dismissChannel = replyDismissToolChannel(match);
+    const restoreChannel = replyRestoreToolChannel(match), dismissChannel = restoreChannel || replyDismissToolChannel(match);
     if (dismissChannel) {
-      results.push(await handleNeumaReplyDismiss(ws, connection, neumaPolicy, toolMode, args, dismissChannel));
+      results.push(await (restoreChannel ? handleNeumaReplyRestore : handleNeumaReplyDismiss)(ws, connection, neumaPolicy, toolMode, args, dismissChannel));
       break dispatch;
     }
 
@@ -332,7 +332,7 @@ export const dispatchPlatformTool = async (match, ctx) => {
     // Platform capability: the house offices' ledgers — the CSO's threats and
     // the CLO's legal matters — read by every bound being (the acts are the
     // seated officer's intents), and the connected benchmarks. Same ACTS gate.
-    const office = isSecurityTool(match) ? handleSecurityTool : isLegalTool(match) ? handleLegalTool : isTreasuryTool(match) ? handleTreasuryTool : isBenchTool(match) ? handleBenchTool : isExtensionTool(match) ? handleExtensionTool : null;
+    const office = isSecurityTool(match) ? handleSecurityTool : isLegalTool(match) ? handleLegalTool : isTreasuryTool(match) ? handleTreasuryTool : isReoTool(match) ? handleReoTool : isBenchTool(match) ? handleBenchTool : isExtensionTool(match) ? handleExtensionTool : null;
     if (office) {
       results.push(await office(ws, connection, neumaPolicy, toolMode, match, args, { sendToolEvent: _sendToolEvent }));
       break dispatch;

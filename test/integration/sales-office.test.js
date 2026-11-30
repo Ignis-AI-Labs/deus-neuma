@@ -288,7 +288,7 @@ describe('THE LEAD ENGINE through the real stack (gnosis)', () => {
     expect(await act('merc', { type: 'sales/country', id: idOf('eta.dev'), country: 'DE', source: 'eta.dev' })).toMatchObject({ status: 'error', error: expect.stringMatching(/a country is never guessed/) });
     expect(await act('merc', { type: 'sales/country', id: idOf('eta.dev'), country: 'DE', source: 'https://eta.dev/imprint' })).toMatchObject({ status: 'ok', content: expect.stringMatching(/may only be sent to US — it is not written to for this audience/) });
     expect(await leadEmailRefusal(me.address, email('ada@eta.dev'))).toMatch(/eta is in DE, and "Non-developer founders" may only be sent to US/);
-    expect(await act('merc', { type: 'sales/country', id: idOf('theta.dev'), country: 'us', source: 'https://theta.dev/about' })).toMatchObject({ status: 'ok', content: expect.stringMatching(/on record in US .* Its lead may be written to now/) });
+    expect(await act('merc', { type: 'sales/country', id: idOf('theta.dev'), country: 'us', source: 'https://theta.dev/about' })).toMatchObject({ status: 'ok', content: expect.stringMatching(/on record in US .* Its email may be sent now/) });
     expect((await engine()).leads.find((l) => l.contact === 'ada@theta.dev').origin).toMatchObject({ country: 'US', countryOpen: false });
     expect(await act('merc', { type: 'sales/country', id: idOf('theta.dev'), country: 'US', source: 'https://theta.dev/about' })).toMatchObject({ status: 'error', error: expect.stringMatching(/already on record in US/) });
   });

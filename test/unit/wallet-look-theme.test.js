@@ -10,7 +10,7 @@ const { sanitizeLookTheme, readLookTheme } = require('../../electron/wallet/look
 // Real tmp files, real disk — the reader is MAIN's own path to the look
 // store; the requesting renderer never hands the trusted window a theme.
 
-const THEME = { ground: '#2E2E2D', panel: '#C5303F', ink: '#FFFFFF', trim: '#B31414' };
+const THEME = { ground: '#2E2E2D', panel: '#1C1819', ink: '#FFFFFF', trim: '#B31414' };
 
 describe('electron/wallet/look-theme.cjs', () => {
   test('sanitize accepts exactly the four knobs and uppercases', () => {
@@ -57,8 +57,10 @@ describe('electron/wallet/look-theme.cjs', () => {
     // ink the colour of the ground blanked the window a person reads before signing
     expect(sanitizeLookTheme({ ground: '#000000', panel: '#000000', ink: '#000000', trim: '#000000' })).toBeNull();
     expect(sanitizeLookTheme({ ...THEME, ink: '#3A3A39' })).toBeNull(); // unreadable on the ground
-    expect(sanitizeLookTheme({ ...THEME, ink: '#C5303F' })).toBeNull(); // vanishes on the panel
-    expect(sanitizeLookTheme({ ...THEME, head: '#C5303F' })).toBeNull(); // a heading the colour of its panel
+    expect(sanitizeLookTheme({ ...THEME, ink: '#1C1819' })).toBeNull(); // vanishes on the panel
+    expect(sanitizeLookTheme({ ...THEME, head: '#1C1819' })).toBeNull(); // a heading the colour of its panel
+    expect(sanitizeLookTheme({ ground: '#FF5533', panel: '#FF5533', ink: '#000000', trim: '#000000' })).toBeNull(); // hides --alert
+    expect(sanitizeLookTheme({ ground: '#2E2E2D', panel: '#C5303F', ink: '#FFFFFF', trim: '#B31414' })).toBeNull(); // hides --alert on crimson panel
     const { STOCK_PRESETS } = await import('../../frontend/utils/look-presets.js');
     expect(STOCK_PRESETS.length).toBeGreaterThan(9);
     for (const preset of STOCK_PRESETS) expect(sanitizeLookTheme(preset.theme), preset.id).not.toBeNull();

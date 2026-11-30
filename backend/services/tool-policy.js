@@ -147,9 +147,10 @@ export const READ_TOOLS = Object.freeze(new Set([
   // the one tool that stays open precisely so an operator watching in observe mode
   // can still tell which branch it is looking at.
   'sandbox_status', 'ground_git', 'inspect',
-  // Self-knowledge is observation. Held in observe mode, a being could not
-  // answer […] precisely when its operator is watching.
-  'flight_check', 'get_telemetry', 'get_view',
+  // Self-knowledge, tool discovery/dispatch, planning, and operator questions stay open in observe/plan mode.
+  'flight_check', 'get_telemetry', 'get_view', 'tool_search', 'call', 'skill_search',
+  'plan_present', 'ask_operator', 'read_architecture', 'substrate_facts', 'retrieve_result',
+  'browser_look', 'browser_close', 'sovereignty_proposals',
   // Reading the image engine and the machine's holders changes nothing; steering the engine (forge_control) acts.
   'forge_status', 'machine_map',
   // A being reading its own refinement state is pure observation; the dial
@@ -194,7 +195,7 @@ export const READ_TOOLS = Object.freeze(new Set([
 // own given form. Its memory, mind, journal, past chats, mail, wallet and the
 // operator's files are private records — a person on Telegram or Discord who
 // asks the being to look something up must not be reading them through it.
-export const VISITOR_TOOLS = Object.freeze(new Set(['skies_read', 'genome_read', 'lp_market', 'market_map']));
+export const VISITOR_TOOLS = Object.freeze(new Set(['tool_search', 'call', 'skies_read', 'genome_read', 'lp_market', 'market_map']));
 
 // Tools that OBSERVE and cannot change state (BE-142 #214).
 //
@@ -211,12 +212,16 @@ export const VISITOR_TOOLS = Object.freeze(new Set(['skies_read', 'genome_read',
 // omitting a read here is the status quo; the cost of wrongly listing a write
 // would be running it twice.
 export const OBSERVATION_TOOLS = Object.freeze(new Set([
-  // The being's own record
+  // The being's own record & pure runtime reads
   'memory_search', 'memory_expand', 'memory_list', 'memory_map', 'mind_read', 'self_read',
   'journal_read', 'chats_list', 'chat_read', 'charter_read',
-  // vault reads retired (prompt + fs); vault mutations are intents only
+  'vault_list', 'vault_read', 'vault_search', 'vault_history', 'voice_sense', 'skill_search',
+  'sovereignty_proposals', 'substrate_facts', 'browser_look', 'list_pipelines', 'pdf_form_read',
+  'mandate_read', 'company_updates', 'treasury_board', 'house_state', 'board_list', 'external_roster',
+  'unreal_status', 'unreal_look', 'unreal_toolsets', 'unreal_fab_library', 'unreal_more', 'unreal_tool_read',
   'skies_read', 'genome_read', 'post_check', 'open_chats', 'refinement_sense', 'wallet_view', 'lp_market', 'lp_book', 'market_map',
-  'flight_check', 'get_telemetry', 'get_view', 'inspect', 'sandbox_status', 'ground_git', 'forge_status', 'machine_map',
+  'flight_check', 'get_telemetry', 'get_view', 'tool_search', 'use_skill', 'inspect', 'sandbox_status', 'ground_git', 'forge_status', 'machine_map',
+  'check_email_inbox', 'read_email', 'list_email_labels', 'media_watch', 'media_listen', 'social_check', 'legal_cite_check', 'seal_list',
   // Handing the operator a list REACHES NOTHING — no egress, no store, no
   // change to anything but this conversation's own card. Observe mode holds
   // acts, and reporting to the person watching is not an act on the world.
@@ -228,8 +233,9 @@ export const OBSERVATION_TOOLS = Object.freeze(new Set([
   // policy ROW was absent — this set is the second half of the same lesson).
   'pipeline_state',
   'security_posture', 'security_threats_list', 'security_threat_get',
-  'security_attack_surface', 'security_telemetry',
+  'security_attack_surface', 'security_telemetry', 'security_network_map', 'security_network_history', 'security_hardware_health',
   'legal_posture', 'legal_matters_list', 'legal_matter_get', 'legal_sources', 'legal_research_api', 'bench_list', 'bench_status',
+  'reo_board', 'reo_next', // the REO loop's board and a card's compass, read from the house's own records
   'media_library', 'map_read', 'read_architecture', 'read_history', 'read_x', 'read_tiktok',
   'read_youtube', 'read_facebook', 'read_bluesky', 'read_mastodon',
   'retrieve_result', 'image_search',

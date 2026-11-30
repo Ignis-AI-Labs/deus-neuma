@@ -28,6 +28,7 @@ export const KDF_ITERATIONS_MAX = 10_000_000;
 const PBKDF2_KEY_LENGTH = 32; // 256 bits
 const PBKDF2_DIGEST = 'sha512';
 const AES_ALGORITHM = 'aes-256-gcm';
+const AUTH_TAG_LENGTH = 16;
 const IV_LENGTH = 12;
 const SALT_LENGTH = 32;
 const RECOVERY_CODE_COUNT = 8;
@@ -85,23 +86,27 @@ export const encryptKeypair = (keypair, password) => {
     ...(keypair.mnemonic !== undefined ? { mnemonic: keypair.mnemonic } : {}),
   });
 
-  const cipher = crypto.createCipheriv(AES_ALGORITHM, key, iv);
-  let ciphertext = cipher.update(plaintext, 'utf8', 'hex');
-  ciphertext += cipher.final('hex');
-  const tag = cipher.getAuthTag().toString('hex');
+  try {
+    const cipher = crypto.createCipheriv(AES_ALGORITHM, key, iv, { authTagLength: AUTH_TAG_LENGTH });
+    let ciphertext = cipher.update(plaintext, 'utf8', 'hex');
+    ciphertext += cipher.final('hex');
+    const tag = cipher.getAuthTag().toString('hex');
 
-  return Object.freeze({
-    version: '1.0.0',
-    algorithm: AES_ALGORITHM,
-    kdf: 'pbkdf2',
-    kdfIterations: PBKDF2_ITERATIONS,
-    salt: salt.toString('hex'),
-    iv: iv.toString('hex'),
-    ciphertext,
-    tag,
-    address: keypair.address,
-    encryptedAt: new Date().toISOString(),
-  });
+    return Object.freeze({
+      version: '1.0.0',
+      algorithm: AES_ALGORITHM,
+      kdf: 'pbkdf2',
+      kdfIterations: PBKDF2_ITERATIONS,
+      salt: salt.toString('hex'),
+      iv: iv.toString('hex'),
+      ciphertext,
+      tag,
+      address: keypair.address,
+      encryptedAt: new Date().toISOString(),
+    });
+  } finally {
+    key.fill(0);
+  }
 };
 
 /**
@@ -129,11 +134,15 @@ export const decryptKeypair = (encrypted, password) => {
 
   const salt = Buffer.from(encrypted.salt, 'hex');
   const iv = Buffer.from(encrypted.iv, 'hex');
+  const tag = Buffer.from(encrypted.tag, 'hex');
+  if (iv.length !== IV_LENGTH || tag.length !== AUTH_TAG_LENGTH) {
+    throw new Error('Decryption failed: invalid IV or authentication tag length');
+  }
   const key = deriveKey(password, salt, iterations);
 
   try {
-    const decipher = crypto.createDecipheriv(AES_ALGORITHM, key, iv);
-    decipher.setAuthTag(Buffer.from(encrypted.tag, 'hex'));
+    const decipher = crypto.createDecipheriv(AES_ALGORITHM, key, iv, { authTagLength: AUTH_TAG_LENGTH });
+    decipher.setAuthTag(tag);
 
     let plaintext = decipher.update(encrypted.ciphertext, 'hex', 'utf8');
     plaintext += decipher.final('utf8');
@@ -156,6 +165,8 @@ export const decryptKeypair = (encrypted, password) => {
       throw err;
     }
     throw new Error('Decryption failed: wrong password or corrupted data', { cause: err });
+  } finally {
+    key.fill(0);
   }
 };
 

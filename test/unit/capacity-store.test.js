@@ -6,6 +6,7 @@
 // live scan history).
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import process from 'node:process';
 import fs from 'fs/promises';
 import { join } from 'path';
 import { createTempDir } from '../helpers/temp-fs.js';
@@ -137,5 +138,20 @@ describe('usableCapacity / readUsableCapacity', () => {
 
   it('no scan yet stays null', async () => {
     expect(await readUsableCapacity()).toBeNull();
+  });
+
+  // 2026-11-24: a pool too small for every slot's working context lights fewer slots (serving-fit.js);
+  // what the platform uses follows the server as it was last lit, read from the machine's own fit record.
+  it('a server lit on fewer slots narrows what the platform uses to them', async () => {
+    const claimDir = process.env.NEUMA_SUBSTRATE_CLAIM_DIR;
+    process.env.NEUMA_SUBSTRATE_CLAIM_DIR = await createTempDir('capacity-store-fit');
+    try {
+      await fs.writeFile(join(process.env.NEUMA_SUBSTRATE_CLAIM_DIR, 'serving-fit.json'), JSON.stringify({ lastFit: { pool: 120_064, slots: 2 } }));
+      await writeCapacity(result('2026-07-04T12:00:00.000Z', { ceiling: 8 }));
+      expect(await readUsableCapacity()).toMatchObject({ ceiling: 2, measuredCeiling: 8, servedSlots: 2 });
+    } finally {
+      await fs.rm(process.env.NEUMA_SUBSTRATE_CLAIM_DIR, { recursive: true, force: true });
+      process.env.NEUMA_SUBSTRATE_CLAIM_DIR = claimDir;
+    }
   });
 });

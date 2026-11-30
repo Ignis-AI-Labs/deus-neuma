@@ -156,7 +156,7 @@ export const leadOrigins = ({ campaigns = [], segments = [], prospects = [], lea
     const segment = segmentById.get(viaProspect.get(lead.id) ?? /^lead engine \[([^\]]+)\]/.exec(String(lead.source ?? ''))?.[1]);
     if (!segment) continue;
     const campaign = campaignById.get(segment.campaign) ?? null;
-    origins.set(lead.id, { audienceId: segment.id, audience: segment.name, company: segment.company ?? null, campaignId: campaign?.id ?? null, campaign: campaign?.name ?? null, country: scoredFor.get(lead.id)?.country ?? null, countryOpen: Boolean(scoredFor.has(lead.id) && !scoredFor.get(lead.id).country && segment.countries?.length) });
+    origins.set(lead.id, { audienceId: segment.id, audience: segment.name, company: segment.company ?? null, campaignId: campaign?.id ?? null, campaign: campaign?.name ?? null, country: scoredFor.get(lead.id)?.country ?? null, countryOpen: Boolean(scoredFor.has(lead.id) && !scoredFor.get(lead.id).country) });
   }
   return origins;
 };

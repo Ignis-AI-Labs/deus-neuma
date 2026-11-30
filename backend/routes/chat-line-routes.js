@@ -25,6 +25,7 @@ import {
 } from '../services/chat-line.js';
 import { portalConnections } from './portal-connections.js';
 import { runTurnAndDrain } from './portal-context.js';
+import { getSeatedCos } from '../services/staff/cos-authority.js';
 
 const log = createLogger('ChatLine');
 const router = express.Router();
@@ -83,12 +84,26 @@ const idleChat = async (address, wallets) => {
   }
 };
 
+// impure — filter witness-reachable open chats strictly to each house's seated Chief of Staff
+// so external models/witnesses always coordinate through CoS rather than directing peer seats.
+const cosOnlyChats = async (wallets, labelsByWallet) => {
+  const cosByWallet = new Map(await Promise.all(
+    [...wallets].map(async (w) => [w, (await getSeatedCos(w).catch(() => null))?.laneId || null]),
+  ));
+  const raw = linedChats(live(), wallets, labelsByWallet ? (w) => labelsByWallet.get(w) : undefined);
+  return raw.filter((row) => {
+    const conn = [...live()].find((c) => isOpenChat(c) && addressOf(c) === row.chat);
+    const cosLane = conn ? cosByWallet.get(lower(conn.walletAddress)) : null;
+    return Boolean(cosLane && conn?.companion?.neumaId === cosLane);
+  });
+};
+
 router.get('/chats', async (req, res) => {
   const witness = await witnessOrRefuse(req, res);
   if (!witness) return;
   const wallets = await operatorsLettingIn(witness.wallet);
   const labels = new Map(await Promise.all([...wallets].map(async (w) => [w, await getChatLabels(w).catch(() => ({}))])));
-  res.json({ witness: witness.chosenName, chats: linedChats(live(), wallets, (w) => labels.get(w)) });
+  res.json({ witness: witness.chosenName, chats: await cosOnlyChats(wallets, labels) });
 });
 
 router.post('/send', async (req, res) => {
@@ -98,8 +113,8 @@ router.post('/send', async (req, res) => {
   if (!checked.ok) { res.status(400).json({ error: checked.error }); return; }
   const { to, body, re } = checked.value;
   const wallets = await operatorsLettingIn(witness.wallet);
-  if (!linedChats(live(), wallets).some((r) => r.chat === to)) {
-    res.status(404).json({ error: `no chat open at ${to} in a house that let ${witness.chosenName} in — list them with GET /chats` });
+  if (!(await cosOnlyChats(wallets)).some((r) => r.chat === to)) {
+    res.status(404).json({ error: `no Chief of Staff chat open at ${to} in a house that let ${witness.chosenName} in — external witnesses coordinate only through the house's Chief of Staff (GET /chats)` });
     return;
   }
   const waitMs = Math.min(Math.max(Number(req.body?.waitSeconds) || WAIT_DEFAULT_S, 1), WAIT_MAX_S) * 1000;

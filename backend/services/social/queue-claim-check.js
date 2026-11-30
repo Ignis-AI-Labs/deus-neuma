@@ -59,7 +59,7 @@ export const claimsQueueChange = (text) => {
 export const actedOnQueue = (tools) => (tools ?? []).some((t) => {
   const tool = String(t?.tool ?? '');
   if (/^intents\/social\./.test(tool)) return true;
-  if (/^social\/(?:queue_(?!list$|get$)|reply_dismiss|bulk_)/.test(tool)) return true;
+  if (/^social\/(?:queue_(?!list$|get$)|reply_dismiss|reply_restore|bulk_)/.test(tool)) return true;
   // An intent filed by hand is swept after the turn: the act is on its way.
   return /^fs\/write$/.test(tool) && /[/\\]intents[/\\]/.test(`${t?.summary ?? ''} ${t?.detail ?? ''}`);
 });

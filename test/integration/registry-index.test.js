@@ -10,7 +10,7 @@ import os from 'os';
 import path from 'path';
 import process from 'node:process';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { ukRow, leiRow, isoDate, entityLine, loadRegister, searchRegistry, registryStats, closeRegistry } from '../../backend/services/registry/registry-index.js';
+import { ukRow, leiRow, isoDate, entityLine, loadRegister, searchRegistry, registryStats, registryLoaded, closeRegistry } from '../../backend/services/registry/registry-index.js';
 import { registryLookupIntent } from '../../backend/services/intents/registry-lookup.js';
 import { intentType } from '../../backend/services/intents/registry.js';
 import { DATASETS } from '../../backend/services/sales/company-datasets.js';
@@ -55,6 +55,8 @@ describe('the registers\' own rows (pure)', () => {
 describe('the registry index on disk', () => {
   test('nothing is loaded at first, and the act says how it gets loaded', async () => {
     expect(registryStats()).toEqual({ loaded: false, entities: 0, registers: {} });
+    expect(registryLoaded()).toBe(false);
+    expect(registryLookupIntent.availableFor({ laneId: 'anyone', connection: {} })).toBe(null);
     expect(await run({ name: 'Wise Payments' })).toMatchObject({ ok: false, status: 'denied', reason: expect.stringMatching(/no official register is loaded on this machine yet/) });
     expect(await run({})).toMatchObject({ ok: false, status: 'invalid' });
   });
@@ -64,6 +66,7 @@ describe('the registry index on disk', () => {
     expect(await loadRegister('lei', path.join(dir, 'lei.csv'))).toEqual({ read: 3, kept: 2, skipped: 1 });
     expect(await loadRegister('lei', path.join(dir, 'lei.csv'))).toMatchObject({ kept: 2 });
     expect(registryStats()).toMatchObject({ loaded: true, entities: 4, registers: { 'uk-companies': { entities: 2 }, lei: { entities: 2 } } });
+    expect(registryLoaded()).toBe(true);
     await expect(loadRegister('everything', path.join(dir, 'uk.csv'))).rejects.toThrow(/no such register/);
     await expect(loadRegister('lei', path.join(dir, 'uk.csv'))).rejects.toThrow(/no row of this file reads as a Global LEI register/);
   });

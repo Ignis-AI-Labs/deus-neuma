@@ -158,17 +158,18 @@ const salesProspectIntent = Object.freeze({
     return { ok: true, value: { context, segment, prospects, entities, known, funding } };
   },
   summarize: (payload) => `${Array.isArray(payload?.companies) ? payload.companies.length : 0} prospect(s) for ${payload?.segment ?? '?'}`,
-  execute: async ({ context, segment, prospects, entities = [], known, funding }, { signal } = {}) => {
+  // pagesRead: the pages a lead run already holds for these companies (company-entity.js verifyQuote); a seat's own filing has none.
+  execute: async ({ context, segment, prospects, entities = [], known, funding }, { signal, pagesRead = null } = {}) => {
     const problems = [];
     for (const p of prospects) {
       for (const proof of (p.proofs ?? []).filter((x) => x.met)) {
-        const checked = await verifyQuote(proof, { signal });
+        const checked = await verifyQuote(proof, { signal, pagesRead });
         if (!checked.ok) problems.push(`${p.name}: REQUIRED "${proof.sign}": ${checked.why}`);
       }
     }
     const verifiedEntities = [];
     for (const entity of entities) {
-      const checked = await verifyQuote(entity, { signal });
+      const checked = await verifyQuote(entity, { signal, pagesRead });
       if (checked.ok) verifiedEntities.push({ ...entity, verified: checked.verified, why: checked.why });
       else problems.push(`${entity.domain}: ${checked.why}`);
     }
@@ -269,7 +270,7 @@ const salesLeadIntent = Object.freeze({
     if (!prospect || prospect.stage !== 'found') return invalid(`"${payload?.id ?? ''}" is not a prospect in the pool`);
     const segment = (await readSegments(context.wallet)).find((s) => s.id === prospect.segmentId);
     if (segment?.state !== 'approved') return invalid(`segment [${prospect.segmentId}] is not approved — the operator approves the pitch before anyone is contacted`);
-    if (prospect.match < 2) return invalid(`[${prospect.id}] ${prospect.name} is no match — drop it, or rescore it as a new filing`);
+    if (prospect.match < 2 || (prospect.fit?.length && (prospect.fit[0]?.score ?? 0) < 3)) return invalid(`[${prospect.id}] ${prospect.name} does not meet the defining first sign (score ${prospect.fit?.[0]?.score ?? 0}) — drop it, or rescore it as a new filing`);
     // What the audience REQUIRES is proved met before anyone at the company is put on the ledger (required-signs.js).
     const unmet = requiredRefusal(segment, prospect, await readSegments(context.wallet));
     if (unmet) return invalid(unmet);

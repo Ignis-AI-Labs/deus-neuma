@@ -28,6 +28,8 @@ import { houseGroundsOf } from '../services/explorer-ground.js';
 import { realOf } from '../services/explorer-walls.js';
 import { isWithin } from '../services/ground-roots.js';
 import { createLogger } from '../services/logger.js';
+import { readNetwork } from '../services/network/network-watch.js';
+import { buildBlockRecipes, controlUserProcess, applyFirewallBlock } from '../services/network/egress-control.js';
 import tripwireRoutes from './tripwire-routes.js';
 
 const log = createLogger('Security');
@@ -71,7 +73,7 @@ router.put('/seat', async (req, res) => {
     }
     res.json({ cso });
   } catch (error) {
-    if (/not a lane of this house/.test(error.message)) return res.status(403).json({ error: error.message });
+    if (/not a lane of this house|not a being|witness lane/.test(error.message)) return res.status(403).json({ error: error.message });
     log.error('CSO designation failed', { error: error.message });
     res.status(500).json({ error: 'Failed to designate the CSO' });
   }
@@ -319,6 +321,47 @@ router.get('/posture', async (req, res) => {
   } catch (error) {
     log.error('Security posture read failed', { error: error.message });
     res.status(500).json({ error: 'Failed to read the security posture' });
+  }
+});
+
+// ── Egress & network control (install owner at this desk only) ──────────────
+router.get('/network', requireInstallOwner, async (_req, res) => {
+  try {
+    res.json({ network: await readNetwork() });
+  } catch (error) {
+    log.error('CSO network read failed', { error: error.message });
+    res.status(500).json({ error: 'Failed to read live network map' });
+  }
+});
+
+router.post('/egress/recipes', requireInstallOwner, (req, res) => {
+  const result = buildBlockRecipes(req.body || {});
+  if (!result.ok) return res.status(400).json({ error: result.error });
+  return res.json(result);
+});
+
+router.post('/egress/process', requireInstallOwner, async (req, res) => {
+  try {
+    const { pid, startedAtMs, action } = req.body || {};
+    const result = await controlUserProcess({ pid, startedAtMs, action });
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    log.warn('Operator controlled user process from CSO panel', { pid: result.pid, comm: result.comm, action: result.action, wallet: req.walletAddress });
+    return res.json(result);
+  } catch (error) {
+    log.error('CSO egress process control failed', { error: error.message });
+    return res.status(500).json({ error: 'Failed to control process' });
+  }
+});
+
+router.post('/egress/block', requireInstallOwner, async (req, res) => {
+  try {
+    const result = await applyFirewallBlock(req.body || {});
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    log.warn('Operator applied OS firewall block from CSO panel', { ip: req.body?.ip, port: req.body?.port ?? null, remove: req.body?.remove === true, wallet: req.walletAddress });
+    return res.json(result);
+  } catch (error) {
+    log.error('CSO egress firewall block failed', { error: error.message });
+    return res.status(500).json({ error: 'Failed to apply firewall rule' });
   }
 });
 

@@ -17,6 +17,7 @@ import { leadLedgerFor } from '../leads/lead-ledger.js';
 import { addSuppression, noteAddressCheck } from './sales-store.js';
 import { makeSuppression, normalizeEmail } from './suppress-shape.js';
 import { recordReceived } from './email-ledger.js';
+import { withdrawDrafts } from './email-outbox.js';
 import { readReply, cleanSaid, saidOf, closes, saidWords } from './reply-reading.js';
 import { isBounce, bouncedAddresses, asksToStop, provenAddresses, theirWords } from './reply-rules.js';
 import { notifyOperator } from '../notification-bus.js';
@@ -29,6 +30,7 @@ const log = createLogger('Sales.MailUpkeep');
 const closeAddress = async (house, address, reason, note) => {
   const now = new Date().toISOString();
   await addSuppression(house, makeSuppression({ target: address, reason, note, by: 'mail-watch', now }));
+  await withdrawDrafts(house, { to: (a) => normalizeEmail(a) === address, why: note, by: 'mail-watch' }).catch((err) => log.warn('Waiting drafts for suppressed address could not be withdrawn', { err: err.message }));
   const ledger = await leadLedgerFor(house);
   const hits = (await ledger.load()).filter((l) => normalizeEmail(l.contact) === address && l.status !== 'lost');
   for (const lead of hits) await ledger.touch(lead.id, { status: 'lost', note, by: 'mail-watch' });
@@ -104,7 +106,7 @@ export const readStandingReplies = async (house) => {
       const said = cleanSaid(readReply({ subject: last.subject, text: last.text, from: lead.contact }), 'mail-watch');
       if (!said) continue;
       const shut = closes(said) && !['won', 'lost'].includes(lead.status)
-        && provenAddresses({ addresses: [lead.contact], leads: [lead], ids: [last.messageId] }).length > 0;
+        && (last.closeProven === true || provenAddresses({ addresses: [lead.contact], leads: [lead], ids: [last.inReplyTo, ...(Array.isArray(last.ids) ? last.ids : []), last.messageId].filter(Boolean) }).length > 0);
       await ledger.touch(lead.id, { said, ...(shut ? { status: 'lost' } : {}), note: `their reply was read: ${saidWords(said)}`, by: 'mail-watch' });
       read += 1;
     }

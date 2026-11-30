@@ -15,7 +15,7 @@ import { balanceOfAddress } from '../../backend/services/neuma-wallet.js';
 import { loadConfig, _resetConfig } from '../../backend/config.js';
 import { createRpcStub } from '../helpers/rpc-stub.js';
 
-const ENV_KEYS = ['ETH_RPC_URL', 'BASE_MAINNET_RPC_URL', 'BASE_PUBLIC_RPC_URL'];
+const ENV_KEYS = ['ETH_RPC_URL', 'BASE_MAINNET_RPC_URL', 'BASE_PUBLIC_RPC_URL', 'NEUMA_ALLOW_PUBLIC_RPC_FALLBACK'];
 const ADDRESS = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
 const BASE = '0x2105';
 const ONE_ETH = '0xde0b6b3a7640000';
@@ -41,9 +41,19 @@ afterEach(async () => {
 afterAll(() => _resetConfig());
 
 describe('chain reads on Base', () => {
-  test('a keyed address that refuses is answered through the public floor, and the answer says so', async () => {
+  test('a keyed address that refuses does NOT silently fall back to public node by default', async () => {
+    const floor = await stub({ mode: 'happy', chainId: BASE, balance: ONE_ETH });
+    process.env.BASE_MAINNET_RPC_URL = (await stub({ mode: 'rate-limit' })).url;
+    process.env.BASE_PUBLIC_RPC_URL = floor.url;
+    delete process.env.NEUMA_ALLOW_PUBLIC_RPC_FALLBACK;
+    expect(await nativeBalance('base', ADDRESS)).toMatchObject({ ok: false, error: { code: 'CHAIN_RPC' } });
+    expect(floor.requests).toBe(0);
+  }, 20000);
+
+  test('a keyed address that refuses is answered through the public floor when explicitly opted in, and the answer says so', async () => {
     process.env.BASE_MAINNET_RPC_URL = (await stub({ mode: 'rate-limit' })).url;
     process.env.BASE_PUBLIC_RPC_URL = (await stub({ mode: 'happy', chainId: BASE, balance: ONE_ETH })).url;
+    process.env.NEUMA_ALLOW_PUBLIC_RPC_FALLBACK = '1';
     expect(await nativeBalance('base', ADDRESS)).toEqual({
       ok: true, chain: 'base', chainId: 8453, node: 'public', address: ADDRESS, wei: '1000000000000000000',
     });
@@ -87,9 +97,10 @@ describe('chain reads on Base', () => {
 });
 
 describe('a wallet balance on Base', () => {
-  test('is read through the public floor when the saved address refuses', async () => {
+  test('is read through the public floor when the saved address refuses and fallback is opted in', async () => {
     const keyed = await stub({ mode: 'server-error' });
     process.env.BASE_PUBLIC_RPC_URL = (await stub({ mode: 'happy', chainId: BASE, balance: ONE_ETH })).url;
+    process.env.NEUMA_ALLOW_PUBLIC_RPC_FALLBACK = '1';
     loadConfig({ NODE_ENV: 'test', BASE_MAINNET_RPC_URL: keyed.url });
     expect(await balanceOfAddress(ADDRESS, { network: 'base' })).toBe('1.0');
   }, 20000);

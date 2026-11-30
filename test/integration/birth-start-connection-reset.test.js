@@ -82,6 +82,7 @@ describe('birth:start resets the connection a prior being held', () => {
 
   test('the prior being\'s ALWAYS grants, sensitive grants, plan and catalog are gone when the ceremony begins', async () => {
     const keypair = generateKeypair();
+    await makeInstallOwner(keypair.address);
     const challenge = generateChallenge(keypair.address);
     const token = createSessionToken(verifySignature(keypair.address, challenge, await signMessage(keypair.privateKey, challenge)));
     const ws = new WebSocket(`ws://127.0.0.1:${httpServer.address().port}/?token=${token}`);

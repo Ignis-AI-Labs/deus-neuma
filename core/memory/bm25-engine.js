@@ -8,33 +8,86 @@
 const K1 = 1.5;
 const B = 0.75;
 
-/**
- * Tokenize a string into lowercase word tokens.
- * @param {string} text - Input text
- * @returns {string[]} Array of lowercase tokens
- */
-const tokenize = (text) =>
-  (text || '').toLowerCase().split(/\s+/).filter(w => w.length > 1);
+const nullDict = () => Object.create(null);
+
+const SUFFIX_RULES = Object.freeze([
+  [/ications?$/, 'ic'],
+  [/izations?$/, 'iz'],
+  [/ations?$/, ''],
+  [/ments?$/, ''],
+  [/ness$/, ''],
+  [/ities$/, ''],
+  [/ity$/, ''],
+  [/ings?$/, ''],
+  [/ied$/, 'y'],
+  [/ies$/, 'y'],
+  [/ers?$/, ''],
+  [/ed$/, ''],
+  [/ly$/, ''],
+  [/es$/, ''],
+  [/s$/, ''],
+]);
 
 /**
- * Create a BM25 index from an array of documents.
+ * Lightweight zero-dependency English morphological stemmer for ordinary alphabetic words.
+ * Identifiers carrying digits, underscores, or hyphens (`EIP-191`, `io_uring`, `5432`)
+ * pass through untouched. Pure.
+ * @param {string} word
+ * @returns {string}
+ */
+export const stemToken = (word) => {
+  if (typeof word !== 'string' || word.length < 4 || !/^[a-z]+$/.test(word)) return word;
+  for (const [re, rep] of SUFFIX_RULES) {
+    if (re.test(word)) {
+      const candidate = word.replace(re, rep);
+      if (candidate.length >= 3) return candidate;
+    }
+  }
+  return word;
+};
+
+/**
+ * Tokenize a string into lowercase Unicode-aware word tokens, stripping
+ * surrounding/intervening punctuation while preserving hyphenated/underscored
+ * identifiers and numbers (e.g. `EIP-191`, `io_uring`, `5432`, `café`).
+ * Emits both the exact token and (when distinct) a `~stem` token so exact matches
+ * keep maximum weight while morphological paraphrases still retrieve cleanly. Pure.
+ * @param {string} text - Input text
+ * @returns {string[]} Array of lowercase tokens + stems
+ */
+const tokenize = (text) => {
+  const raw = (String(text || '').toLowerCase().match(/[\p{L}\p{N}]+(?:['_-][\p{L}\p{N}]+)*/gu) || [])
+    .filter((w) => w.length > 1);
+  const out = [];
+  for (const w of raw) {
+    out.push(w);
+    const s = stemToken(w);
+    if (s !== w) out.push(`~${s}`);
+  }
+  return out;
+};
+
+/**
+ * Create a BM25 index from an array of documents. Uses null-prototype dicts for
+ * `tf`/`df`/`idf` so keys like `"constructor"` or `"__proto__"` never collide
+ * with `Object.prototype`. Pure.
  * @param {Array<{id: any, text: string}>} documents - Documents to index (id + text)
- * @returns {Readonly<{docs: Array, avgDL: number, idf: Object, docCount: number}>} Frozen BM25 index
+ * @returns {Readonly<{docs: Array, avgDL: number, idf: Object, df: Object, docCount: number}>} Frozen BM25 index
  */
 export const createBM25Index = (documents) => {
   if (!documents || documents.length === 0) {
-    return Object.freeze({ docs: [], avgDL: 0, idf: {}, docCount: 0 });
+    return Object.freeze({ docs: [], avgDL: 0, idf: Object.freeze(nullDict()), df: Object.freeze(nullDict()), docCount: 0 });
   }
 
   // Build term frequencies per document — skip invalid documents
-  const validDocs = documents.filter(doc => doc && typeof doc.text === 'string' && doc.id != null);
+  const validDocs = documents.filter((doc) => doc && typeof doc.text === 'string' && doc.id != null);
   if (validDocs.length === 0) {
-    return Object.freeze({ docs: [], avgDL: 0, idf: {}, docCount: 0 });
+    return Object.freeze({ docs: [], avgDL: 0, idf: Object.freeze(nullDict()), df: Object.freeze(nullDict()), docCount: 0 });
   }
 
-  const docs = validDocs.map(doc => {
+  const docs = validDocs.map((doc) => {
     const tokens = tokenize(doc.text);
-    const tf = {};
+    const tf = nullDict();
     for (const token of tokens) {
       tf[token] = (tf[token] || 0) + 1;
     }
@@ -45,15 +98,14 @@ export const createBM25Index = (documents) => {
   const avgDL = docs.reduce((sum, d) => sum + d.length, 0) / docCount;
 
   // Compute IDF: log((N - df + 0.5) / (df + 0.5) + 1)
-  const df = {};
+  const df = nullDict();
   for (const doc of docs) {
-    const seen = new Set(Object.keys(doc.tf));
-    for (const term of seen) {
+    for (const term of Object.keys(doc.tf)) {
       df[term] = (df[term] || 0) + 1;
     }
   }
 
-  const idf = {};
+  const idf = nullDict();
   for (const [term, freq] of Object.entries(df)) {
     idf[term] = Math.log((docCount - freq + 0.5) / (freq + 0.5) + 1);
   }
@@ -78,7 +130,7 @@ export const appendBM25Doc = (index, doc) => {
   if (!index || doc == null || typeof doc.text !== 'string' || doc.id == null) return index;
   if (index.docCount === 0) return createBM25Index([doc]);
   const tokens = tokenize(doc.text);
-  const tf = {};
+  const tf = nullDict();
   for (const token of tokens) tf[token] = (tf[token] || 0) + 1;
   const docs = [...index.docs, { id: doc.id, tf, length: tokens.length, meta: doc }];
   const docCount = docs.length;
@@ -86,11 +138,14 @@ export const appendBM25Doc = (index, doc) => {
   // An index built before `df` rode still appends correctly: its document
   // frequencies re-derive from the stored per-doc tf maps (key walks, never
   // re-tokenization).
-  const df = {};
-  if (index.df) Object.assign(df, index.df);
-  else for (const d of index.docs) for (const term of Object.keys(d.tf)) df[term] = (df[term] || 0) + 1;
+  const df = nullDict();
+  if (index.df) {
+    for (const [term, freq] of Object.entries(index.df)) df[term] = freq;
+  } else {
+    for (const d of index.docs) for (const term of Object.keys(d.tf)) df[term] = (df[term] || 0) + 1;
+  }
   for (const term of Object.keys(tf)) df[term] = (df[term] || 0) + 1;
-  const idf = {};
+  const idf = nullDict();
   for (const [term, freq] of Object.entries(df)) {
     idf[term] = Math.log((docCount - freq + 0.5) / (freq + 0.5) + 1);
   }
@@ -105,7 +160,7 @@ export const appendBM25Doc = (index, doc) => {
  * @returns {Array<{id: any, score: number, meta: Object}>} Scored results, sorted by relevance
  */
 export const bm25Search = (index, query, limit = 10) => {
-  if (!index || index.docCount === 0 || !query) return [];
+  if (!index || index.docCount === 0 || !(index.avgDL > 0) || !query) return [];
 
   const queryTokens = tokenize(query);
   if (queryTokens.length === 0) return [];
@@ -116,10 +171,10 @@ export const bm25Search = (index, query, limit = 10) => {
     let score = 0;
 
     for (const token of queryTokens) {
-      const tf = doc.tf[token] || 0;
+      const tf = Object.hasOwn(doc.tf, token) ? doc.tf[token] : 0;
       if (tf === 0) continue;
 
-      const idfVal = index.idf[token] || 0;
+      const idfVal = Object.hasOwn(index.idf, token) ? index.idf[token] : 0;
       const numerator = tf * (K1 + 1);
       const denominator = tf + K1 * (1 - B + B * (doc.length / index.avgDL));
       score += idfVal * (numerator / denominator);

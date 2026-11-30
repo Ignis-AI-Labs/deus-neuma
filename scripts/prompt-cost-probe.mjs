@@ -55,6 +55,7 @@ Object.assign(process.env, {
   NEUMA_CONNECTIONS_PATH: path.join(root, 'connections.json'),
   NEUMA_WORKING_SET_PATH: path.join(root, 'working-sets.json'),
   NEUMA_CHAT_TOOLS_PATH: path.join(root, 'chat-tools.json'),
+  NEUMA_WALLET_ENV: path.join(root, 'probe.wallet.env'),
   NEUMA_DISCOVERY_PORTS: '1',
   DNA_ENCRYPTION_KEY: 'prompt-cost-probe-key-long-enough-for-the-law',
   LOG_LEVEL: 'error',
@@ -98,15 +99,23 @@ const { generateKeypair } = await import(`${REPO}/core/weave/keypair.js`);
 
 const liveModel = (await (await fetch(`${MODEL_URL}/v1/models`)).json())?.data?.[0]?.id;
 if (!liveModel) throw new Error(`no model is serving at ${MODEL_URL}`);
-await setCredential('lm-studio', { endpoint: RECORDER }); // the probe's own store: the lm-studio door → recorder → model
+await setCredential('llama-server', { endpoint: RECORDER }); // the probe's own store: llama-server door → recorder → model
 
-const wallet = generateKeypair().address.toLowerCase();
+const kp = generateKeypair();
+const wallet = kp.address.toLowerCase();
+await fs.writeFile(process.env.NEUMA_WALLET_ENV, `OPERATOR_WALLET_PRIVATE_KEY=${kp.privateKey}\n`, { mode: 0o600 });
+const settingsDir = path.join(process.env.NEUMA_DATA_ROOT, 'settings');
+await fs.mkdir(settingsDir, { recursive: true });
+await fs.writeFile(
+  path.join(settingsDir, 'install-owner.json'),
+  JSON.stringify({ schema: 'install-owner/1', owner: wallet, coOwners: [], recordedAt: new Date().toISOString(), source: 'prompt-cost-probe' }),
+);
 const BEING = 'probe-being';
 await workspace.create(BEING);
 await workspace.writeDNA(BEING, { version: '1.0.0', identity: { name: 'Probe' } });
 await fs.writeFile(path.join(workspace.pathFor(BEING), 'owner.json'), JSON.stringify({ wallet, claimedAt: Date.now() }));
-await setRoute(BEING, { provider: 'lm-studio', model: liveModel });
-const { laneId: HARNESS } = await ensureHarnessLane(wallet, { providerId: 'lm-studio', model: liveModel });
+await setRoute(BEING, { provider: 'llama-server', model: liveModel });
+const { laneId: HARNESS } = await ensureHarnessLane(wallet, { providerId: 'llama-server', model: liveModel });
 
 const BENCH = {
   benchmarkBaseWeights: true, benchmarkSeed: 7, benchmarkTemperature: 0, benchmarkTopP: 1, benchmarkMaxTokens: 256,
@@ -160,6 +169,12 @@ for (const r of results) {
   console.log(`   ${String(r.whole).padStart(6)}  ≈ the whole request (messages + tools, JSON)`);
 }
 if (JSON_OUT) await fs.writeFile(JSON_OUT, JSON.stringify({ task: TASK, workingSet: WORKING_SET, results }, null, 2));
+const valid = results.filter((r) => !r.error && Number.isFinite(r.whole));
+const harnessRow = valid.find((r) => r.name.includes('HARNESS')) || valid[0];
+const causes = Object.fromEntries(results.filter((r) => r.error).map((r) => [`probe:${r.name}`, 1]));
+const budgetTarget = 6000;
+const score = harnessRow ? Math.min(1, Math.round((budgetTarget / Math.max(budgetTarget, harnessRow.whole)) * 10000) / 10000) : 0;
+console.log(`REO ${JSON.stringify({ score, of: results.length, unit: 'prompt-cost budget efficiency (<=6000 tok = 1.0)', causes, cost: { 'harness prompt tokens': harnessRow?.whole ?? null, 'configs measured': valid.length } })}`);
 recorder.close();
 await fs.rm(root, { recursive: true, force: true });
 process.exit(0);

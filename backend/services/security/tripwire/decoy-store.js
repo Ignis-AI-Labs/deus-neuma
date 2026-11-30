@@ -72,7 +72,7 @@ const pruneEmptyDirs = async (from, top) => {
   }
 };
 
-const holdsRecordedBytes = async (file) => {
+export const holdsRecordedBytes = async (file) => {
   if (!/^[0-9a-f]{64}$/.test(file.sha256 || '')) return false;
   const stat = await fs.lstat(file.path).catch(() => null);
   if (!stat?.isFile() || stat.size !== file.size) return false;

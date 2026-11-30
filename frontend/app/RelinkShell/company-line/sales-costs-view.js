@@ -34,7 +34,6 @@ export const costHeadline = (engine) => {
   ];
 };
 
-const num = (head) => Number(String(head ?? '0').replace(/[^\d.]/g, '')) || 0;
 const pct = (n, of) => (of > 0 ? Math.round((n / of) * 1000) / 10 : null);
 
 /**
@@ -45,8 +44,9 @@ export const conversionRows = (engine, view = ALL, deals = []) => {
   const stage = Object.fromEntries(pipelineOf({ engine, view, deals }).map((s) => [s.id, s]));
   const leads = leadsIn(engine, view);
   const steps = [
-    ['COMPANIES FOUND', num(stage.discover.head)], ['SHORTLISTED', num(stage.filter.head)], ['LEADS', num(stage.validate.head)],
-    ['WRITTEN TO', num(stage.sent.head)], ['REPLIED', num(stage.replies.head)], ['CALLS BOOKED', callRows(engine, view).length],
+    // Each stage's whole count (total), never its headline: the headline is what is left in it.
+    ['COMPANIES FOUND', stage.discover.total], ['SHORTLISTED', stage.filter.total], ['LEADS', stage.validate.total],
+    ['WRITTEN TO', stage.sent.total], ['REPLIED', stage.replies.total], ['CALLS BOOKED', callRows(engine, view).length],
     ['WON', leads.filter((l) => l.status === 'won').length],
   ];
   return steps.map(([label, n], i) => ({ id: label, label, n, ofPrior: i ? pct(n, steps[i - 1][1]) : null, ofFound: i ? pct(n, steps[0][1]) : null }));

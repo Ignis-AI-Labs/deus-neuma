@@ -199,11 +199,19 @@ export const readMachineThermals = async () => {
   let json;
   try { json = sensorsJson ? JSON.parse(sensorsJson) : null; } catch { json = null; }
   const readings = parseSensors(json);
-  const gpu = gpuCsv ? parseGpuRow(gpuCsv.split('\n')[0]) : null;
   const clockReasons = perf ? parseClockReasons(perf) : [];
+  const tempLimits = parseGpuTempLimits(perf);
+  const gpus = gpuCsv
+    ? gpuCsv.split('\n').map((line) => line.trim()).filter(Boolean).map((line, index) => {
+      const parsed = parseGpuRow(line);
+      return parsed ? { index, ...parsed, ...(index === 0 ? { clockReasons, tempLimits } : {}) } : null;
+    }).filter(Boolean)
+    : [];
+  const gpu = gpus[0] ?? null;
   return Object.freeze({
     at: new Date().toISOString(),
-    gpu: gpu ? { ...gpu, clockReasons, tempLimits: parseGpuTempLimits(perf) } : null,
+    gpu,
+    gpus,
     cpu,
     readings,
     drives,

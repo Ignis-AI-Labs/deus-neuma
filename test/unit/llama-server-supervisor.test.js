@@ -9,7 +9,10 @@ import {
 } from '../../backend/services/llama-server-supervisor.js';
 // The memoized projector lives in its domain now (model-catalog, size law).
 import { projectorMemoHit, PROJECTOR_NULL_TTL_MS } from '../../backend/services/model-catalog.js';
-import { SERVING_CACHE_RAM_MIB, SERVING_PARALLEL_SLOTS, SERVING_SERVER_SLOTS } from '../../backend/services/serving-launch-config.js';
+import {
+  SERVING_CACHE_RAM_MIB, SERVING_PARALLEL_SLOTS, SERVING_SERVER_SLOTS,
+  SERVING_THREADS_DEFAULT, SERVING_UBATCH_DEFAULT,
+} from '../../backend/services/serving-launch-config.js';
 
 // The spawn/stop/health path is proven by integration against the real binary
 // (RULE 0 — see the supervisor proof); these cover the pure launch planning.
@@ -139,7 +142,7 @@ describe('servingLaunchArguments', () => {
     const args = servingLaunchArguments(resolveServingLaunchConfig({
       LLAMA_SERVER_MODEL: '/m.gguf', LLAMA_SERVER_URL: 'http://127.0.0.1:8089', SUBSTRATE_CONTEXT_LENGTH: '4096',
     }));
-    expect(args).toEqual(['--model', '/m.gguf', '-c', '4096', '-ngl', '999', '--cache-ram', String(SERVING_CACHE_RAM_MIB), '--parallel', String(SERVING_SERVER_SLOTS), '--kv-unified', '--host', '127.0.0.1', '--port', '8089', '--metrics', '--jinja', '--reasoning', 'auto']);
+    expect(args).toEqual(['--model', '/m.gguf', '-c', '4096', '-ngl', '999', '--cache-ram', String(SERVING_CACHE_RAM_MIB), '--parallel', String(SERVING_SERVER_SLOTS), '--kv-unified', '-t', String(SERVING_THREADS_DEFAULT), '-ub', String(SERVING_UBATCH_DEFAULT), '--backend-sampling', '--host', '127.0.0.1', '--port', '8089', '--metrics', '--jinja', '--reasoning', 'auto']);
     // Founder's law 2026-08-15: reasoning a model has is ON by default — 'auto'
     // lets the model's own template decide; nothing here may pin it off.
     expect(args.slice(args.indexOf('--reasoning'))).toEqual(['--reasoning', 'auto']);
@@ -337,6 +340,35 @@ describe('startSupervised failure visibility (real corridor, no spawn)', () => {
     }));
     expect(status.lastError).toMatchObject({ code: 'launch-not-ready' });
     expect(typeof status.lastError.at).toBe('string');
+  });
+});
+
+describe('serving-gate claim and sibling stop (real processes)', () => {
+  test('writeClaim keeps gatePid and stopClaimed terminates both server and gate processes', async () => {
+    const { spawn } = await import('node:child_process');
+    const { writeClaim, readClaim, pidAlive } = await import('../../backend/services/substrate-claim-registry.js');
+    const { stopClaimed } = await import('../../backend/services/claimed-substrate-stop.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'supervisor-gate-claim-'));
+    const previousClaimDir = process.env.NEUMA_SUBSTRATE_CLAIM_DIR;
+    process.env.NEUMA_SUBSTRATE_CLAIM_DIR = dir;
+    const serverProc = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000);'], { stdio: 'ignore' });
+    const gateProc = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000);'], { stdio: 'ignore' });
+    try {
+      writeClaim(serverProc.pid, 18089, { model: '/tmp/m.gguf', gatePid: gateProc.pid });
+      const claim = readClaim();
+      expect(claim).toMatchObject({ pid: serverProc.pid, port: 18089, gatePid: gateProc.pid });
+      const stopped = await stopClaimed(claim);
+      expect(stopped).toEqual({ status: 'stopped' });
+      expect(pidAlive(serverProc.pid)).toBe(false);
+      expect(pidAlive(gateProc.pid)).toBe(false);
+      expect(readClaim()).toBeNull();
+    } finally {
+      try { serverProc.kill('SIGKILL'); } catch { /* exited */ }
+      try { gateProc.kill('SIGKILL'); } catch { /* exited */ }
+      if (previousClaimDir === undefined) delete process.env.NEUMA_SUBSTRATE_CLAIM_DIR;
+      else process.env.NEUMA_SUBSTRATE_CLAIM_DIR = previousClaimDir;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

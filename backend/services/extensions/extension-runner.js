@@ -83,7 +83,7 @@ export const listExtensionTools = async (id) => {
 };
 
 /** impure — one tool call on it. */
-export const callExtensionTool = async (id, tool, args) => mcpService.callTool(await ensureRunning(id), tool, args ?? {});
+export const callExtensionTool = async (id, tool, args, options = {}) => mcpService.callTool(await ensureRunning(id), tool, args ?? {}, options);
 
 /** impure — stop it if it runs. */
 export const stopExtension = async (id) => {

@@ -23,6 +23,7 @@ import { readOutbox } from '../../backend/services/sales/email-outbox.js';
 import { readResearch } from '../../backend/services/sales/research-store.js';
 import { readPipelineReview } from '../../backend/services/sales/pipeline-review-read.js';
 import { startLeadRun } from '../../backend/services/sales/lead-run.js';
+import { leadRests } from '../../backend/services/sales/lead-pipeline.js';
 import { salesIntents } from '../../backend/services/intents/sales-acts.js';
 import { croDesignation } from '../../backend/services/revenue/cro-designation.js';
 import { lockedCampaign, leadIn, screened } from '../helpers/sales-formula-kit.js';
@@ -56,6 +57,7 @@ const respond = (body) => {
   if (system.startsWith('You rewrite a line of an email')) { asked.mend.push(shown); return shown; }
   if (system.includes('You read ONE company\'s own page')) {
     asked.write.push({ system, shown });
+    if (shown.includes('stuck.example')) return 'I cannot say anything about this company.'; // never the JSON asked for
     if (shown.includes('nomatch.example')) return JSON.stringify({ what: 'No Match is a bakery in Portland.', now: 'Baking sourdough every morning and delivering to cafes across the city', when: '', where: 'Portland', need: 'Nothing we offer: it builds no software.', fit: { verdict: 'no', why: 'a bakery that builds no software product' }, subject: '', hook: '', why: '', offer: '', askIndex: 0, ask: '' });
     if (shown.includes('again.example')) {
       const fixed = shown.includes('YOUR LAST ANSWER WAS REFUSED');
@@ -174,5 +176,24 @@ describe('a lead run writes the research and the first email of every lead, the 
     expect(again.counts.written ?? 0).toBe(0);
     expect((await readOutbox(HOUSE)).drafts).toHaveLength(3);
     expect((await readProspects(HOUSE)).filter((p) => p.stage === 'promoted')).toHaveLength(4);
+  }, 120000);
+
+  // Live, 2026-11-27: a lead the run could not write was tried again by every run, and the road kept saying […] for it. Now the run says why on the lead, it is the seat's to write by hand, and a run tries again in three days.
+  test('a lead the run cannot write is said so on its record and rests as hand work: the next run does not ask the model for it again', async () => {
+    PAGES['https://stuck.example/'] = '<html><head><title>Stuck</title></head><body><p>Stuck builds a dispatch app for towing crews. We have built it for many years and it works well for the crews who use it.</p></body></html>';
+    const ledger = await leadLedgerFor(HOUSE);
+    const lead = await screened(HOUSE, LANE, await ledger.add(leadIn(segment, LANE, 'Sam Stuck, Owner at Stuck', 'sam@stuck.example')), segment);
+    await checkBeforeSending(HOUSE, ['sam@stuck.example'], { by: LANE });
+    const ended = await (await startLeadRun(HOUSE, { segmentId: segment.id, want: 1, from: 'write' }, { intents: salesIntents, fetchPage, width: 1 })).done;
+    expect(ended.last.join('\n')).toMatch(/stuck\.example <sam@stuck\.example>: its email is the sales member's to write — the answer was not the one JSON object asked for/);
+    expect(ended.counts.unwritten).toBe(1);
+    const tries = asked.write.filter((a) => a.shown.includes('stuck.example')).length;
+    expect(tries).toBeGreaterThan(1);
+    const kept = (await ledger.load()).find((l) => l.id === lead.id);
+    expect(kept.touches.at(-1).note).toBe('a lead run could not write its email: the answer was not the one JSON object asked for');
+    expect(leadRests(kept)).toMatchObject({ why: 'by-hand' });
+    const again = await (await startLeadRun(HOUSE, { segmentId: segment.id, want: 1, from: 'write' }, { intents: salesIntents, fetchPage, width: 1 })).done;
+    expect(again.counts.unwritten ?? 0).toBe(0);
+    expect(asked.write.filter((a) => a.shown.includes('stuck.example'))).toHaveLength(tries);
   }, 120000);
 });

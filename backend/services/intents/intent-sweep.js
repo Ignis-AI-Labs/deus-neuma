@@ -66,12 +66,15 @@ import { capturePolicyGrant } from '../policy-grant-context.js';
 import { readExecutionToolPolicy } from '../execution-tool-policy.js';
 import { logToolCall } from '../tool-sandbox.js';
 import { intentType } from './registry.js';
+import { HARNESS_INTENT_TYPES } from './intents-section.js';
+import { isPlatformSitting } from '../portal-turn-persist.js';
 import { captureIntentContext, validateIntentPolicy } from './intent-context.js';
 import { maySettle } from './intent-owners.js';
 import { pulseWaiting } from '../waiting/waiting-pulse.js';
 import { acquireFileLock, releaseFileLock, LOCK_TIMEOUT } from '../file-lock.js';
 import { injectedValueSplit, noteTaintedResults } from '../security/injected-value-gate.js';
 import { recordHeldActs } from '../security/injected-value-record.js';
+import { notifyOversightSeats } from '../house-clock/oversight-wake.js';
 
 const log = createLogger('IntentSweep');
 
@@ -249,6 +252,13 @@ const settleClaimedIntent = async (connection, dir, name, { mode, lanePolicy, em
     emit({ tool: `intents/${payload?.type || 'unknown'}`, status: 'denied', summary: `intent — unknown type`, detail: reason });
     return { tool: `intents/${payload?.type || 'unknown'}`, status: 'error', error: `intent ${name}: ${reason}` };
   }
+  if (isPlatformSitting(connection) && !HARNESS_INTENT_TYPES.includes(type.name)) {
+    const reason = `intent "${type.name}" is not available on a harness lane — a harness lane may file only: ${HARNESS_INTENT_TYPES.join(', ')}`;
+    await writeResult(dir, name, { status: 'denied', reason });
+    await logToolCall(neumaWorkspace, laneId, 'intents', payload.type, payload, 'denied', reason);
+    emit({ tool: `intents/${payload.type}`, status: 'denied', summary: `${type.name} — sovereignty boundary`, detail: reason });
+    return { tool: `intents/${payload.type}`, status: 'denied', error: reason };
+  }
 
   // Shape law + standing rules, BEFORE the card — a card only ever describes
   // an act that can stand. A shape failure reads as an ERROR (the file is
@@ -353,8 +363,11 @@ const settleClaimedIntent = async (connection, dir, name, { mode, lanePolicy, em
   // Durable and exclusive BEFORE the act, after any approval wait. A marker
   // another sitting landed means this filing must not be entered again.
   if (!(await markExecuting(dir, name, type))) return null;
-  // A disconnect or interrupt during persistence cannot authorize the act.
-  if (!current()) return null;
+  // A disconnect or interrupt before execute() runs must not strand the intent permanently uncertain.
+  if (!current()) {
+    await clearExecuting(dir, name);
+    return null;
+  }
   emit({ tool: tool(policyTool), status: 'executing', summary: `${shown} — working` });
   // `emit` rides the execute context for executors with progress to report
   // (a render's fifths, a team's board); `extra` spreads into the receipt so
@@ -369,6 +382,7 @@ const settleClaimedIntent = async (connection, dir, name, { mode, lanePolicy, em
   }
   if (outcome.ok) {
     pulseWaiting(connection?.walletAddress); // a member's settled act may have put a decision before the operator, or settled one
+    notifyOversightSeats({ wallet: connection?.walletAddress, intentType: type.name, payload, actorLaneId: laneId, summary: shown }).catch(() => {});
     await writeResult(dir, name, { status: 'done', detail: outcome.detail });
     await clearExecuting(dir, name);
     await logToolCall(neumaWorkspace, laneId, 'intents', policyTool, payload, 'success', null);

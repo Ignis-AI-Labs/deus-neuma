@@ -417,7 +417,9 @@ export const assembleBirthPromptSections = ({
   const base = (baseSections?.length
     ? baseSections
     : [{ id: 'protocol', label: 'STAGE PROTOCOL', origin: PROTOCOL_ORIGIN, text: baseProtocol || '' }]
-  ).map((s) => ({ ...s, text: substitute(s.text) }));
+  ).map((s) => (s.id === 'transcript' || s.name === 'transcript' || s.id === 'lineage' || s.name === 'lineage'
+    ? s
+    : { ...s, text: substitute(s.text) }));
 
   // The acting stages — the naming and the record — are the only ones that
   // receive tools, and the only ones allowed to answer with a call.

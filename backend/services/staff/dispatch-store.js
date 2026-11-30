@@ -268,8 +268,8 @@ export const listDispatches = async (laneId) => {
     try {
       const r = JSON.parse(await fs.readFile(path.join(dir, n), 'utf8'));
       return {
-        id: r.id, title: r.title, to: r.to, status: r.status,
-        filedAt: r.filedAt, dueAt: r.dueAt ?? null, doneAt: r.doneAt ?? null,
+        id: r.id, title: r.title, to: r.to, from: r.from ?? null, status: r.status,
+        filedAt: r.filedAt, ackAt: r.ackAt ?? null, dueAt: r.dueAt ?? null, doneAt: r.doneAt ?? null,
         note: r.note ?? '', lastCheckedAt: r.lastCheckedAt ?? null,
         boardId: r.boardId ?? null,
       };

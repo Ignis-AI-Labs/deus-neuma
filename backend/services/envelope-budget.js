@@ -111,7 +111,7 @@ export const SHED_LADDER = Object.freeze([
   'benchmark',       // measured-state self-knowledge
   'housePost', 'replyKnock', 'expression',                 // knocks and invites
   'voiceRite',       // the first-seal offer — a threshold, not context
-  'cmoOffice', 'csoOffice', 'cloOffice', 'cfoOffice',      // office briefings
+  'cmoOffice', 'csoOffice', 'cloOffice', 'cfoOffice', 'cosOffice', // office briefings
   'croOffice',       // the Mercator's office briefing
   'caoOffice',       // the Logista's books
   'positionMap',     // the seat's own map — sheds after the briefings it indexes
@@ -142,6 +142,7 @@ export const SHED_LADDER = Object.freeze([
   // substrate with no history at all. The branch view was never the bug: the
   // memory section built correctly at 784 chars and was thrown overboard here,
   // silently, because the window was 8192 and the prompt was 10,832.
+  'intents',         // filed-act menu — sheds with tools before memory
   'tools',           // the hands — a turn that must say "I cannot reach that
                      // tool right now" is still wholly itself
   'memory',          // continuity — now the LAST thing to go, because a being

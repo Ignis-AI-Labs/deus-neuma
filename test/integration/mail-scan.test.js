@@ -85,7 +85,8 @@ describe('which campaign a lead is tied to', () => {
     const prospects = [{ id: 'p-1', segmentId: 's-1', leadId: 'l-1' }];
     const leads = [{ id: 'l-1', source: 'lead engine [s-1] Base token teams · address: https://a.example' }, { id: 'l-2', source: 'lead engine [s-2] Audit buyers · address: https://b.example' }, { id: 'l-3', source: 'wrote in' }, { id: 'l-4', source: 'lead engine [s-gone] Retired' }];
     const origins = leadOrigins({ campaigns, segments, prospects, leads });
-    expect(origins.get('l-1')).toEqual({ audienceId: 's-1', audience: 'Base token teams', company: 'umbrae', campaignId: 'k-1', campaign: 'Base launch', country: null, countryOpen: false });
+    // Its company was scored and states no country: COUNTRY TO CHECK, whatever its audience's own list (Design note, 2026-11-25: held at SEND).
+    expect(origins.get('l-1')).toEqual({ audienceId: 's-1', audience: 'Base token teams', company: 'umbrae', campaignId: 'k-1', campaign: 'Base launch', country: null, countryOpen: true });
     expect(origins.get('l-2')).toEqual({ audienceId: 's-2', audience: 'Audit buyers', company: 'ignis', campaignId: null, campaign: null, country: null, countryOpen: false });
     expect([origins.has('l-3'), origins.has('l-4')]).toEqual([false, false]);
 

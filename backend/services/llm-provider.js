@@ -56,7 +56,7 @@ export {
   getConfig, setConfig, configFromRoute,
   getModels, isAuxiliaryModel, selectActiveModel, honestModelName, getActiveModel,
 } from './llm-selection.js';
-import { leaseForRequest, releasingWithBody } from './substrate-lease.js';
+import { gateHeaders, leaseForRequest, releasingWithBody } from './substrate-lease.js';
 import { servedOllamaWindow } from './managed-ollama-record.js';
 
 const log = createLogger('LLMProvider');
@@ -341,6 +341,7 @@ export const createStreamRequest = async (messages, options = {}) => {
   // THE LINE (substrate-lease.js): the house's server is asked in turn — a route's lease covers
   // this request, else it waits for a place of its own, held until its answer is fully read.
   const lease = localWire ? await leaseForRequest({ signal: options.signal }) : null;
+  if (localWire) Object.assign(headers, gateHeaders()); // the serving gate's place in line (serving-gate/gate-law.js)
   const requestStartedAt = performance.now();
   notifyObserver('onRequest', options.onRequest);
   // Witness interrupt: aborting cuts the provider stream mid-generation

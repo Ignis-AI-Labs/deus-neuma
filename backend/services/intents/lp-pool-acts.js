@@ -9,7 +9,7 @@ import { seatOf } from '../flight-check.js';
 import { lpWalletAddress } from '../umbrae-lp/lp-wallet.js';
 import { runCreatePool } from '../umbrae-lp/lp-pool.js';
 import { prepareCreatePoolApproval } from '../umbrae-lp/lp-swap-prepare.js';
-import { lpOffered, walletWords } from './lp-acts.js';
+import { lpOffered, walletWords, failedOutcome } from './lp-acts.js';
 
 const text = (v) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
 
@@ -20,7 +20,7 @@ export const lpCreatePoolIntent = Object.freeze({
   descriptionForPrompt: 'Open a NEW pool on Umbrae: a pair it does not have yet, or a fee tier the pair lacks, so you are its first liquidity and earn the fees its trades pay. baseToken is the token the pool is for (address, or symbol if Umbrae trades it); a token Umbrae does not trade yet needs an established market elsewhere on Base. quoteToken is a token Umbrae\'s pools trade (WETH, USDC). binStep and baseFee pick the fee tier (baseFee in basis points: 50 = 0.5%); with check: true and neither, it lists every tier the factory allows and which this pair already has. File it with check: true first: it signs nothing and shows Umbrae\'s plan (the tiers the factory allows and which exist, the market price, the start price, the seed, anything that stops it). The seed defaults to $10 of the quote token alone (you need not hold the new token); it is at most $20 and stays in the pool for good. Then put your liquidity in with lp/open on the new pool\'s address.',
   availableFor: lpOffered,
   validate: async (payload, { connection }) => {
-    if (seatOf(connection) === 'witness') return { ok: false, status: 'denied', reason: 'Witness seats hold no LP wallet on this platform.' };
+    if (seatOf(connection) !== 'neuma') return { ok: false, status: 'denied', reason: 'Only sovereign neuma seats hold an LP wallet on this platform.' };
     if (!(await lpWalletAddress(connection.companion?.neumaId).catch(() => null))) {
       return { ok: false, status: 'denied', reason: 'You have no LP wallet yet. Your operator opens one for you.' };
     }
@@ -45,8 +45,9 @@ export const lpCreatePoolIntent = Object.freeze({
     const out = await runCreatePool(connection.companion?.neumaId, value);
     if (out.ok && out.checked) return { ok: true, detail: out.plan };
     if (out.ok) {
-      return { ok: true, detail: `Opened ${out.name} (${out.tokens.base} with ${out.tokens.quote}) at ${out.pool ?? '(address not read: look it up on the factory)'}, bin step ${out.binStep} · ${out.baseFee} bps, at ${out.startPrice}. Seed: ${out.seed}, in the pool for good. Transactions: ${out.txHashes.join(', ')}.${walletWords(out)} Now add your liquidity: lp/open {pool: "${out.pool}", ...}.` };
+      const hashes = Array.isArray(out.txHashes) ? out.txHashes.join(', ') : '';
+      return { ok: true, detail: `Opened ${out.name} (${out.tokens.base} with ${out.tokens.quote}) at ${out.pool ?? '(address not read: look it up on the factory)'}, bin step ${out.binStep} · ${out.baseFee} bps, at ${out.startPrice}. Seed: ${out.seed}, in the pool for good. Transactions: ${hashes}.${walletWords(out)} Now add your liquidity: lp/open {pool: "${out.pool}", ...}.` };
     }
-    return { ok: false, reason: `lp/create-pool did not complete: ${out.reason}${out.plan ? `\n${out.plan}` : ''}${out.txHashes?.length ? ` Already on Base: ${out.txHashes.join(', ')}.` : ''}` };
+    return failedOutcome(out, `lp/create-pool did not complete: ${out.reason}${out.plan ? `\n${out.plan}` : ''}${out.txHashes?.length ? ` Already on Base: ${out.txHashes.join(', ')}.` : ''}`);
   },
 });

@@ -63,7 +63,7 @@ const lookFor = async (wallet, { email, name, by, signal }) => {
 };
 
 // impure — the lead and the email waiting for it, moved to the address that was confirmed.
-const moveTo = async (wallet, { email, to, lead, foundBy, confirmedBy, by }) => {
+export const moveTo = async (wallet, { email, to, lead, foundBy, confirmedBy, by }) => {
   const notes = [];
   if (lead) {
     const moved = await (await leadLedgerFor(wallet)).touch(lead.id, { contact: to, note: `moved to a confirmed address: ${to} (${foundBy} found it, ${confirmedBy.join(' + ')} confirmed it) — no database could confirm ${email}`, by });
@@ -90,7 +90,7 @@ export const confirmAddress = async (wallet, { email: given, by = 'operator', si
     if (before?.settled) return { outcome: 'settled', email, words: settledWords(email, before.settled) };
     // 1. Every database not yet asked, until one confirms it.
     const first = await confirmWithAny(wallet, email, { by, signal });
-    if (first.check?.status === 'valid') return { outcome: 'confirmed', email, words: `${email} is confirmed now: ${named(first.check.confirmedBy)} confirmed it.` };
+    if (first.check?.status === 'valid' && first.check.live !== false) return { outcome: 'confirmed', email, words: `${email} is confirmed now: ${named(first.check.confirmedBy)} confirmed it.` };
     const checkedBy = first.check?.checkedBy ?? [];
     // 2. The same person, at another address.
     const lead = (await (await leadLedgerFor(wallet)).load()).find((l) => normalizeEmail(l.contact) === email) ?? null;
@@ -101,9 +101,12 @@ export const confirmAddress = async (wallet, { email: given, by = 'operator', si
       const notes = await moveTo(wallet, { email, to, lead, foundBy, confirmedBy: check.confirmedBy, by });
       return { outcome: 'found', email, to, words: `No database could confirm ${email}, so ${name} was looked for: ${foundBy} found ${to}, and ${named(check.confirmedBy)} confirmed it. ${notes.join('; ')}.` };
     }
-    // 3. Nothing confirms: settled, so nobody asks again.
-    const dead = first.check && !mayWrite(first.check.status);
+    // 3. Never mark permanently settled when every checker/finder failed transiently (network, rate-limit, spend cap).
     const why = [!name ? 'the lead names no person to look for (a team or a company address)' : null, ...first.problems, ...look.problems].filter(Boolean).join('; ') || null;
+    if (!checkedBy.length && !look.asked.length) {
+      return { outcome: 'nothing-to-do', email, words: `${email} could not be checked by any database right now${why ? ` (${why})` : ''} — try again once a checker can answer.` };
+    }
+    const dead = first.check && !mayWrite(first.check.status);
     const mark = { outcome: dead ? 'will-bounce' : 'unconfirmable', checkedBy, findersAsked: look.asked, tried: look.tried, why };
     await noteAddressSettled(wallet, { email, ...mark, by });
     return { outcome: 'settled', email, words: settledWords(email, { ...mark, at: new Date().toISOString() }) };

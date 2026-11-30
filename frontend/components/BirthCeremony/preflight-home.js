@@ -83,6 +83,10 @@ export const applyHome = async (check, { auto = false } = {}) => {
     // A folder the filesystem tool cannot reach is said HERE, not mid-ceremony.
     const warning = body.filesystemReachWarning || body.warning;
     if (warning) { note.textContent = warning.toUpperCase(); note.classList.add('is-error'); }
+    if (!auto && check.verdict === 'blocked' && home?.affordable) {
+      await check.run();
+      return;
+    }
     if (!auto) paintVerdict(check);
   } catch (error) {
     if (!check.alive()) return;

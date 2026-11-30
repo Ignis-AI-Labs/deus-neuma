@@ -7,7 +7,7 @@
  */
 
 import { generateKeypair } from '../weave/keypair.js';
-import { encryptKeypair, decryptKeypair, encryptWithRecoveryCodes, generateRecoveryCodes, hashRecoveryCodes } from './keypair-vault.js';
+import { encryptKeypair, decryptKeypair, encryptWithRecoveryCodes, decryptWithRecoveryCodes, generateRecoveryCodes, hashRecoveryCodes } from './keypair-vault.js';
 import neumaWorkspace from '../workspace/neuma-workspace.js';
 
 /**
@@ -37,20 +37,25 @@ export const rotateKeypair = async (neumaId, oldKeypair, newPassword, reason = '
 
   await neumaWorkspace.writeRetiredKeypair(neumaId, oldKeypair.address, retired);
   const landed = await neumaWorkspace.readRetiredKeypair(neumaId, oldKeypair.address);
-  if (!landed?.recovery || decryptKeypair(landed.password, newPassword).address !== oldKeypair.address) {
+  if (
+    !landed?.recovery
+    || decryptKeypair(landed.password, newPassword).address !== oldKeypair.address
+    || decryptWithRecoveryCodes(landed.recovery, recoveryCodes).address !== oldKeypair.address
+  ) {
     throw new Error('The retired key could not be verified; the current key was not changed');
   }
   await archiveKeypair(neumaId, oldKeypair, reason);
-  await neumaWorkspace.writeRotationBundle(neumaId, {
-    address: newKeypair.address, encrypted, recoveryHash, recoveryEncrypted,
-  });
-  await neumaWorkspace.writeEncryptedKeypair(neumaId, encrypted);
+  // Persist the rotation codes BEFORE committing the atomic bundle so a SIGKILL
+  // immediately after bundle commit still resumes the exact same recovery codes.
   await neumaWorkspace.writeRotationCodes(neumaId, newKeypair.address, recoveryCodes);
-  await neumaWorkspace.writeRecoveryHash(neumaId, recoveryHash);
-  await neumaWorkspace.writeRecoveryKeypair(neumaId, recoveryEncrypted);
+  // Write the atomic rotation bundle ONCE and keep it intact while standalone
+  // files land on disk — preventing split-brain custody on mid-rotation crashes.
   await neumaWorkspace.writeRotationBundle(neumaId, {
     address: newKeypair.address, encrypted, recoveryHash, recoveryEncrypted,
   });
+  await neumaWorkspace.writeEncryptedKeypair(neumaId, encrypted, { keepBundle: true });
+  await neumaWorkspace.writeRecoveryHash(neumaId, recoveryHash, { keepBundle: true });
+  await neumaWorkspace.writeRecoveryKeypair(neumaId, recoveryEncrypted, { keepBundle: true });
   await neumaWorkspace.deletePlaintextKeypair(neumaId);
 
   return Object.freeze({

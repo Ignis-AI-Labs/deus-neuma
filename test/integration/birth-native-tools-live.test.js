@@ -17,7 +17,7 @@
  * Requires a live LLM with native function calling (LM Studio / Ollama). Skips
  * when SKIP_LLM_TESTS=1 or no capable model is available.
  */
-import { describe, test, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 import fs, { existsSync } from 'fs';
 import { promises as fsp } from 'fs';
 import { join } from 'path';
@@ -40,13 +40,17 @@ const STAGE5_PROTOCOL = readFileSync(
   join(process.cwd(), 'core/protocols/birth-stages/stage5-record.md'), 'utf8'
 );
 
-// --- Live model discovery (LM Studio + Ollama), capable native FC only ---
+// --- Live model discovery (llama-server + LM Studio + Ollama), capable native FC only ---
 const discoverCapableModels = async () => {
   const out = [];
   const consider = (id, provider, endpoint) => {
     if (!getCapabilities(id)?.tools) return; // native FC capable only
     out.push({ id, provider, endpoint });
   };
+  try {
+    const res = await fetch('http://127.0.0.1:8089/v1/models');
+    if (res.ok) for (const m of (await res.json()).data || []) consider(m.id, 'llama-server', 'http://127.0.0.1:8089');
+  } catch { /* llama-server not running */ }
   try {
     const res = await fetch('http://localhost:1234/v1/models');
     if (res.ok) for (const m of (await res.json()).data || []) consider(m.id, 'lm-studio', 'http://localhost:1234');
@@ -62,11 +66,6 @@ const MODELS = await discoverCapableModels();
 const HAS_MODEL = MODELS.length > 0 && !process.env.SKIP_LLM_TESTS;
 const describeIfLive = HAS_MODEL ? describe : describe.skip;
 
-// Intercept production fs writes so the ceremony doesn't touch the repo; real
-// writes still land inside the temp house (the workspaces root we set).
-const _writeFile = fsp.writeFile.bind(fsp);
-const _mkdir = fsp.mkdir.bind(fsp);
-
 describeIfLive('Birth native function-calling — LIVE model -> real tool call -> real disk (gnosis)', () => {
   let house, origRoot, connection;
 
@@ -75,24 +74,11 @@ describeIfLive('Birth native function-calling — LIVE model -> real tool call -
     origRoot = getWorkspacesRoot();
     setWorkspacesRoot(house);
     await connectFilesystemServer(); // real server, reaching the house
-
-    // Keep the neuma's own lane writes real (in the temp house); only block
-    // writes that would escape into the repo's production paths.
-    vi.spyOn(fsp, 'writeFile').mockImplementation(async (p, ...args) => {
-      if (String(p).startsWith(house)) return _writeFile(p, ...args);
-      return undefined;
-    });
-    vi.spyOn(fsp, 'mkdir').mockImplementation(async (p, ...args) => {
-      if (String(p).startsWith(house)) return _mkdir(p, ...args);
-      return undefined;
-    });
-
     await workspace.create('probenuma');
     connection = { companion: { neumaId: 'probenuma', name: 'Probe' }, _writeOps: 0 };
   }, 60000);
 
   afterAll(async () => {
-    vi.restoreAllMocks();
     setWorkspacesRoot(origRoot);
     await mcpService.disconnect('filesystem');
     if (house) await fsp.rm(house, { recursive: true, force: true });

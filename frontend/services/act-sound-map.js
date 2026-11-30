@@ -23,7 +23,7 @@ export const ACT_FAMILIES = Object.freeze({
   actRead: Object.freeze([
     // 'read' is the fs primitive; the *_file spellings are its retired organ
     // names — still placed, because council chips and old records speak them.
-    'read', 'read_file', 'read_text_file', 'read_media_file', 'read_multiple_files',
+    'read', 'pdf_form_read', 'read_file', 'read_text_file', 'read_media_file', 'read_multiple_files',
     'get_file_info', 'vault_read', 'read_email', 'read_architecture', 'map_read',
     'memory_expand', 'queue_get', 'vault_history',
     // CSO office (2026-08-07): examining one threat is a read of the record.
@@ -146,10 +146,10 @@ export const ACT_FAMILIES = Object.freeze({
     'lp.open', 'lp.add', 'lp.claim', 'lp.withdraw', 'lp.close', 'lp.swap', 'lp.send', 'lp.reward', // money moving through a liquidity wallet
   ]),
   // Making an artifact — an image, a document.
-  actForge: Object.freeze(['image.generate', 'video.generate', 'press_document', 'media.save', 'media.keep', 'review_image', 'render_card',
+  actForge: Object.freeze(['image.generate', 'video.generate', 'press_document', 'pdf_form_fill', 'media.save', 'media.keep', 'review_image', 'render_card',
     'forge.workflow']), // a workflow made a pipeline (or taken away): the forge's own tooling
   // A mark on a ledger: noted, pinned, touched, proposed. Small by design.
-  actMark: Object.freeze(['memory_pin', 'memory_unpin', 'lead_touch', 'memory.pin', 'memory.unpin', 'leads.touch', 'refinement.dial',
+  actMark: Object.freeze(['memory_pin', 'memory_unpin', 'lead_touch', 'reo_record', 'reo_card', 'memory.pin', 'memory.unpin', 'leads.touch', 'refinement.dial',
     'sales.shortlist', // a gathered company marked kept or passed
     'sovereignty.propose', // a filing that ends at "submitted" — the card is the act
     'sovereignty.consent', // the being's recorded answer to its operator's change
@@ -167,6 +167,7 @@ export const ACT_FAMILIES = Object.freeze({
     'security_posture',            // the house sensing its own defensive state
     'legal_posture',               // …and its own standing under the law
     'treasury_board',              // …and its own money, read whole
+    'reo_board', 'reo_next', 'reo_turn', // …and how well each of its functions does (the REO loop)
     'security_attack_surface', 'security_telemetry', // …and the rest of that sense
     // A craft reading its own flight: telemetry is its state, the view is its
     // own eyes. Neither is a read of a THING, which is why both sit here.

@@ -91,10 +91,13 @@ export const floorProvider = async (key, { failedUrl = '', env = process.env, no
  * @param {Record<string, string|undefined>} [env]
  * @returns {Promise<{eth: string|null, node: 'configured'|'public'|null}>}
  */
-export const balanceWithFloor = async (primary, key, address, env = process.env) => {
+export const balanceWithFloor = async (primary, key, address, env = process.env, { allowPublicFallback = false } = {}) => {
   try {
     return { eth: ethers.formatEther(await primary.getBalance(address)), node: 'configured' };
   } catch {
+    if (allowPublicFallback !== true && env?.NEUMA_ALLOW_PUBLIC_RPC_FALLBACK !== '1') {
+      return { eth: null, node: null };
+    }
     const floor = await floorProvider(key, { failedUrl: primary._getConnection().url, env });
     if (!floor) return { eth: null, node: null };
     try {

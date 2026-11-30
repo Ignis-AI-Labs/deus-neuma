@@ -13,20 +13,22 @@ import { officeContext } from './revenue-acts.js';
 import { readProspects, readSegments, noteProspectCountry } from '../sales/sales-store.js';
 import { readRunStanding } from '../sales/lead-run-standing.js';
 import { startLeadRun, stopLeadRun, leadRunsOf, runRoom, RUN_MAX } from '../sales/lead-run.js';
+import { watchRun } from '../sales/lead-run-watch.js';
 import { readPipelineReview } from '../sales/pipeline-review-read.js';
 import { startAudienceTest } from '../sales/audience-test.js';
 import { reviewWords, BATCH_DEFAULT } from '../sales/pipeline-review.js';
 import { salesNeverListIntent } from './sales-never-list-act.js';
 import { salesRootdataIntent } from './sales-rootdata-act.js';
 
+const STATUS_ROOM = 3800; // what the platform shows of one answer before it shortens it (tool-exchange.js TOOL_RESULT_MAX_CHARS, less its own frame)
 const officerRefusal = { ok: false, status: 'denied', reason: 'the lead engine is the Mercator office\'s — only the seated Mercator files to it (house/post reaches them; the operator seats the office)' };
 const seated = async (connection) => (await officeContext(connection).catch(() => null)) || null;
 
 const salesRunIntent = Object.freeze({
   name: 'sales/run',
   policyTool: 'sales.run',
-  fieldsForPrompt: '{segment, leads?: number, credits?: number} | {segment, examples: [site]} | {stop: true, segment?} | {status: true}',
-  descriptionForPrompt: `THE LEAD ENGINE, THE FAST WAY. BEFORE YOU TRUST AN AUDIENCE WITH A SEARCH, TEST IT: sales/run {segment, examples: ["radical.vc", "airstreet.com", …]} screens three or more companies you KNOW are that audience (free, a draft audience too) and status then says how many it kept — an audience that loses its own examples is too narrow, and each lost one says which part of the first sign to widen. Start a LEAD RUN for one audience: the house itself reads each gathered company's site, screens it against the audience from its own page, files the fits, finds the person to write to (the company's own pages, then your operator's lead-data provider under their spending rule), confirms one address a company, and files the lead — several companies at once, until \`leads\` leads (default 100, at most ${RUN_MAX}) stand on the ledger, cold, each with a confirmed address. SEVERAL RUNS CAN WORK AT ONCE, one an audience: start one for each audience that has gathered companies waiting ({status: true} says how many may work together). It returns at once; the run reports to your operator when it ends, and {status: true} shows every run AND where every audience stands with its one next step (start a run, gather first, or few are a fit and why): read it whenever you wake and do each next step. DO NOT work gathered companies one at a time with sales/read-sites, sales/prospect, sales/contacts and sales/lead when a run can: gather with narrow searches, start a run, and spend your own turns on the research and the email for each lead it files. credits caps what THIS run may spend on lookups and checks (your operator's monthly rule holds either way). One run a house at a time; {stop: true} ends it.`,
+  fieldsForPrompt: '{segment, leads?: number, credits?: number, from?: "discover"|"filter"|"validate"|"write"} | {segment, examples: [site]} | {stop: true, segment?} | {status: true, segment?}',
+  descriptionForPrompt: `THE LEAD ENGINE, THE FAST WAY. BEFORE YOU TRUST AN AUDIENCE WITH A SEARCH, TEST IT: sales/run {segment, examples: ["radical.vc", "airstreet.com", …]} screens three or more companies you KNOW are that audience (free, a draft audience too) and status then says how many it kept — an audience that loses its own examples is too narrow, and each lost one says which part of the first sign to widen. Start a LEAD RUN for one audience: the house itself reads each gathered company's site, screens it against the audience from its own page, files the fits, finds the person to write to (the company's own pages, then your operator's lead-data provider under their spending rule), confirms one address a company, and files the lead — several companies at once, until \`leads\` leads (default 100, at most ${RUN_MAX}) stand on the ledger, cold, each with a confirmed address. SEVERAL RUNS CAN WORK AT ONCE, one an audience: start one for each audience that has gathered companies waiting ({status: true} says how many may work together). It returns at once; the run reports to your operator when it ends, and {status: true} shows every run AND where every audience stands with its one next step (start a run, gather first, or few are a fit and why): read it whenever you wake and do each next step. DO NOT work gathered companies one at a time with sales/read-sites, sales/prospect, sales/contacts and sales/lead when a run can: gather with narrow searches and start a run: it writes the research and the first email of each lead too. Your own turns go to replies, follow-ups and what a run names as left for you. credits caps what THIS run may spend on lookups and checks (your operator's monthly rule holds either way). A RUN JOINS THE PIPELINE AT ANY STAGE (from): "discover" gathers more first, then everything after; "filter" (the default) screens what is already gathered, then everything after; "validate" works only what is already scored — validates it, finds its person, writes — and screens nothing new; "write" only writes the research and first email of leads already validated. One run an audience at a time; {stop: true} ends it.`,
   availableFor: async ({ connection }) => ((await seated(connection)) ? {} : null),
   validate: async (payload, { connection }) => {
     const context = await seated(connection);
@@ -34,14 +36,25 @@ const salesRunIntent = Object.freeze({
     return { ok: true, value: { context, payload } };
   },
   summarize: (payload) => (payload?.stop ? 'stop the lead run' : payload?.status ? 'where the lead run stands' : `start a lead run for audience ${payload?.segment ?? '?'}`),
-  execute: async ({ context, payload }) => {
+  execute: async ({ context, payload }, { connection } = {}) => {
     const standing = leadRunsOf(context.wallet);
     const one = (r) => `Lead run for "${r.segment}" [${r.segmentId}] — ${r.active ? 'WORKING' : `ended (${r.ended})`}: ${r.words}.`;
     if (payload?.status) {
       // WHERE EVERY AUDIENCE STANDS and its one next step (lead-run-standing.js): what the operator's panel shows, in words.
       const audiences = await readRunStanding(context.wallet, { running: new Set(standing.filter((r) => r.active).map((r) => r.segmentId)) }).catch(() => []);
-      const rows = audiences.map((a) => `- [${a.id}] ${a.name}: ${a.waiting} wait to be screened (${a.likely} look likely), ${a.screened} screened, ${a.fit} a fit${a.inHundred === null ? '' : ` (${a.inHundred} in 100)`}, ${a.leads} lead(s). NEXT: ${a.next.words}${a.examples ? ` YOUR EXAMPLES: ${a.examples.words}${a.examples.lost.length ? ` LOST: ${a.examples.lost.map((c) => `${c.domain} (${c.why})`).join(' | ')}` : ''}` : ''}${a.misses.length ? ` THE LAST MISSES: ${a.misses.slice(0, 4).map((m) => `${m.domain} — ${m.why.slice(0, 110)}`).join(' | ')}` : ''}`);
-      return { ok: true, detail: [standing.length ? `${standing.map(one).join('\n')}\n${standing[0].last.slice(-12).join('\n')}` : 'No lead run has been started since the house last started.', `Up to ${runRoom()} run(s) can work at once, one an audience.`, 'WHERE EACH AUDIENCE STANDS:', ...rows].join('\n') };
+      const rows = audiences.map((a) => `- [${a.id}] ${a.name}: ${a.waiting} wait to be screened (${a.likely} look likely), ${a.screened} screened, ${a.fit} a fit${a.inHundred === null ? '' : ` (${a.inHundred} in 100)`}, ${a.leads} lead(s). NEXT: ${a.next.words}${a.examples ? ` YOUR EXAMPLES: ${a.examples.words}${a.examples.lost.length ? ` LOST: ${a.examples.lost.map((c) => `${c.domain} (${c.why})`).join(' | ')}` : ''}` : ''}${a.misses.length ? ` THE LAST MISSES: ${a.misses.slice(0, 2).map((m) => `${m.domain} — ${m.why.slice(0, 90)}`).join(' | ')}` : ''}`);
+      // EVERY AUDIENCE COMES FIRST, WHOLE: an answer longer than the platform shows is shortened in its middle, and that
+      // was where the audiences stood (live, 2026-11-27: the seat read a status […] and started runs
+      // for three audiences of eight). The runs' own last lines come after, and they are what gives way.
+      // One audience asked for by name: its line whole, misses and all.
+      const one1 = payload?.segment ? audiences.findIndex((a) => a.id === String(payload.segment).trim()) : -1;
+      if (payload?.segment) return one1 < 0 ? { ok: false, reason: `"${payload.segment}" is not an approved audience — sales/run {status: true} lists them` } : { ok: true, detail: rows[one1] };
+      // Each line is kept to what fits eight on one answer; a longer one says how to read it whole.
+      const each = Math.max(260, Math.floor((STATUS_ROOM - 400) / Math.max(1, rows.length)));
+      const short = rows.map((r, i) => (r.length <= each ? r : `${r.slice(0, each - 70).replace(/\s+\S*$/, '')} … (whole: sales/run {status: true, segment: "${audiences[i].id}"})`));
+      const head = ['WHERE EACH AUDIENCE STANDS (every one is listed; do each one\'s NEXT):', ...short, `Up to ${runRoom()} run(s) can work at once, one an audience.`].join('\n');
+      const tail = standing.length ? `THE RUNS:\n${standing.map(one).join('\n')}\n${standing[0].last.slice(-6).map((l) => String(l).slice(0, 200)).join('\n')}` : 'No lead run has been started since the house last started.';
+      return { ok: true, detail: `${head}\n${tail.slice(0, Math.max(300, STATUS_ROOM - head.length))}` };
     }
     if (payload?.stop) {
       const which = payload?.segment ? standing.find((r) => r.active && r.segmentId === String(payload.segment).trim()) : null;
@@ -55,19 +68,25 @@ const salesRunIntent = Object.freeze({
       const tested = await startAudienceTest(context.wallet, { segmentId: String(payload?.segment ?? '').trim(), domains: payload.examples, by: context.laneId }, { start: (wallet, ask) => startLeadRun(wallet, ask, { intents: salesIntents }) });
       return tested.ok ? { ok: true, detail: `Testing "${tested.run.segment}" against ${tested.domains.length} companies that should be it: ${tested.domains.join(', ')}. They are screened now from their own pages (nothing is spent). sales/run {status: true} then says how many it KEPT: most kept, the audience says what you mean; many lost, its first sign is too narrow — each lost one says which part its page did not show, and that is the part to widen (file the audience again with a wider first sign for your operator to approve).` } : { ok: false, reason: tested.reason };
     }
-    const started = await startLeadRun(context.wallet, { segmentId: payload?.segment, want: payload?.leads, credits: payload?.credits }, { intents: salesIntents });
+    const started = await startLeadRun(context.wallet, { segmentId: payload?.segment, want: payload?.leads, credits: payload?.credits, from: payload?.from }, { intents: salesIntents });
     if (!started.ok) return { ok: false, reason: started.reason };
-    return { ok: true, detail: `A lead run is working "${started.run.segment}" toward ${started.run.want} lead(s) with a confirmed address. It runs beside you — do not wait on it and do not work its companies yourself. Your operator is told when it ends; sales/run {status: true} shows where it stands. It also writes the research and the first email of each lead it files, and of the leads already waiting, staged for your operator; the ones it could not write are named in its lines and are yours.` };
+    // A WATCH ON THE RUN, set here and not left to a promise: the chat that started it is told the moment it ends.
+    const watch = await watchRun({ wallet: context.wallet, laneId: context.laneId, sessionId: connection?.sessionId, run: started.run });
+    const watching = watch
+      ? ' A WATCH IS SET ON THIS CHAT: the moment the run ends you are told here what it did, and you take your next turn then. You need not poll, and you have nothing else to watch.'
+      : ' NO WATCH COULD BE SET (this is not a chat that can be told): read sales/run {status: true} on your next turn. Do not tell your operator you are watching it.';
+    return { ok: true, detail: `A lead run is working "${started.run.segment}" from ${started.run.from.toUpperCase()}, toward ${started.run.want} lead(s) with a confirmed address. It runs beside you — do not wait on it and do not work its companies yourself. Your operator is told when it ends; sales/run {status: true} shows where it stands.${watching} It also writes the research and the first email of each lead it files, and of the leads already waiting, staged for your operator; the ones it could not write are named in its lines and are yours.` };
   },
 });
 
 // sales/country — where a scored company is, once found. A fit whose pages named no country is still filed as a lead
-// (Design note, 2026-11-21: […]); no email is written to it until this stands (lead-screen.js). It only ever fills an empty one.
+// (Design note, 2026-11-21: […]); its email is written, and SEND holds it until this stands (country-hold.js; Design note, 2026-11-25. It
+// only ever fills an empty one.
 const salesCountryIntent = Object.freeze({
   name: 'sales/country',
   policyTool: 'sales.country',
   fieldsForPrompt: '{id, country, source}',
-  descriptionForPrompt: 'THE LEAD ENGINE. Say WHERE a scored company is, for one filed with its country still open (a lead marked COUNTRY TO FIND): id its prospect id, country the ISO code (e.g. "US"), source the https page that says so (its contact, about, legal or registry page — never a guess from its name or its address ending). Until it stands no email is written to that lead; if the country is outside the audience\'s, it is never written to for it.',
+  descriptionForPrompt: 'THE LEAD ENGINE. Say WHERE a scored company is, for one filed with its country still open (a lead marked COUNTRY TO CHECK: its email is written and staged, and SEND holds it until a country stands): id its prospect id, country the ISO code (e.g. "US"), source the https page that says so (its contact, about, legal or registry page — never a guess from its name or its address ending). Until it stands no email is written to that lead; if the country is outside the audience\'s, it is never written to for it.',
   availableFor: async ({ connection }) => ((await seated(connection)) ? {} : null),
   validate: async (payload, { connection }) => {
     const context = await seated(connection);
@@ -85,7 +104,7 @@ const salesCountryIntent = Object.freeze({
     await noteProspectCountry(context.wallet, prospect.id, country, context.laneId, source);
     const segment = (await readSegments(context.wallet)).find((s) => s.id === prospect.segmentId);
     const allowed = !segment?.countries?.length || segment.countries.includes(country);
-    return { ok: true, detail: `[${prospect.id}] ${prospect.name} is on record in ${country} (${source}). ${allowed ? 'Its lead may be written to now: the research, then its first email.' : `"${segment.name}" may only be sent to ${segment.countries.join(', ')} — it is not written to for this audience; it stays on record as a contact.`}` };
+    return { ok: true, detail: `[${prospect.id}] ${prospect.name} is on record in ${country} (${source}). ${allowed ? 'Its email may be sent now, unless that place is on your never-list.' : `"${segment.name}" may only be sent to ${segment.countries.join(', ')} — it is not written to for this audience; it stays on record as a contact.`}` };
   },
 });
 

@@ -18,6 +18,7 @@ import { invalidateSilo } from '../services/silo-mount-service.js';
 import { offerPending } from '../services/chat-watch.js';
 import { parkedApprovalsFor } from '../services/tool-approval.js';
 import { releaseTakenTurn } from '../services/turn-keep.js';
+import { closeVoiceSitting } from '../services/portal-voice-handlers.js';
 import { adoptKeptTurn } from './portal-turn-adopt.js';
 
 const WATCH_OFFER_DELAY_MS = 1500;
@@ -219,6 +220,7 @@ export const portalNewSession = async (connection, message, { connectionId }) =>
   // Sitting purpose rides the same per-sitting reset — client-originated
   // only (threat control #4), fail-closed to 'work' when absent/garbage.
   if (message.purpose !== undefined) connection.purpose = normalizePurpose(message.purpose);
+  if (connection.purpose !== 'conversation') closeVoiceSitting(connection);
   await updateToolWorkspace(connection, message.toolWorkspace);
   ws.send(JSON.stringify({ type: 'portal:session-reset', connectionId }));
   return true;

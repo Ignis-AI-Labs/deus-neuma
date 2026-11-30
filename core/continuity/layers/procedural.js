@@ -24,15 +24,20 @@
 // over any StoreAdapter. See docs/planning/proposals/memory/continuity-ecosystem.md.
 
 import { createBM25Index, bm25Search } from '../../memory/bm25-engine.js';
+import { standingOf } from '../../epistemic/index.js';
 import { recordToText, byRecencyDesc } from './record-util.js';
 
 const DEFAULT_K = 5;
 
+const isActiveStanding = (record, includeRefuted) =>
+  includeRefuted || standingOf(record) !== 'refuted';
+
 /**
  * Recall procedures relevant to a goal. Relevance (BM25) is primary; recency
  * (latest refinement) breaks ties. Space is optional — omit to search all
- * procedures (the general case), pass one to narrow to a project. Impure (reads
- * the adapter).
+ * procedures (the general case), pass one to narrow to a project. Refuted
+ * records are excluded by default (`{ includeRefuted: true }` for audit).
+ * Impure (reads the adapter).
  *
  * @param {Object} adapter - a StoreAdapter
  * @param {string} goal - what the being is trying to do
@@ -40,6 +45,7 @@ const DEFAULT_K = 5;
  * @param {number} [opts.k=5] - max procedures returned (budget)
  * @param {string} [opts.space] - narrow to a project space (default: all spaces)
  * @param {string} [opts.asOf] - time-travel
+ * @param {boolean} [opts.includeRefuted=false] - opt-in audit read of refuted records
  * @returns {Promise<Array<{record: Object, score: number}>>}
  */
 // impure — reads the adapter (disk IO)
@@ -47,8 +53,10 @@ export async function recallProcedure(adapter, goal, opts = {}) {
   opts = opts || {};
   if (typeof goal !== 'string' || !goal.trim()) return [];
   const k = Number.isInteger(opts.k) && opts.k > 0 ? opts.k : DEFAULT_K;
+  const includeRefuted = opts.includeRefuted === true;
 
-  const records = await adapter.list('procedural', { space: opts.space, asOf: opts.asOf });
+  const records = (await adapter.list('procedural', { space: opts.space, asOf: opts.asOf }))
+    .filter((r) => isActiveStanding(r, includeRefuted));
   if (!records.length) return [];
   const byId = new Map(records.map((r) => [r.id, r]));
   const index = createBM25Index(records.map((r) => ({ id: r.id, text: recordToText(r) })));
@@ -69,16 +77,20 @@ export async function recallProcedure(adapter, goal, opts = {}) {
 
 /**
  * List the current (live, non-superseded) procedures, newest refinement first.
- * Space optional (default: all). Impure (reads the adapter).
+ * Space optional (default: all). Refuted records are excluded by default
+ * (`{ includeRefuted: true }` for audit). Impure (reads the adapter).
  * @param {Object} adapter - a StoreAdapter
  * @param {Object} [opts]
  * @param {string} [opts.space]
  * @param {string} [opts.asOf]
+ * @param {boolean} [opts.includeRefuted=false]
  * @returns {Promise<Object[]>}
  */
 // impure — reads the adapter (disk IO)
 export async function listProcedures(adapter, opts = {}) {
   opts = opts || {};
-  const records = await adapter.list('procedural', { space: opts.space, asOf: opts.asOf });
+  const includeRefuted = opts.includeRefuted === true;
+  const records = (await adapter.list('procedural', { space: opts.space, asOf: opts.asOf }))
+    .filter((r) => isActiveStanding(r, includeRefuted));
   return [...records].sort(byRecencyDesc);
 }

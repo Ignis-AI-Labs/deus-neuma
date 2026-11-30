@@ -20,7 +20,7 @@ describe('one next step, in words', () => {
     const s = stand(candidates, prospects);
     expect(s).toMatchObject({ waiting: 40, screened: 100, fit: 3, inHundred: 3, next: { kind: 'few' } });
     expect(s.next.words).toMatch(/^ONLY 3 OF 100 COMPANIES SCREENED SHOWED WHAT THIS AUDIENCE IS \(its first sign: "Running centralized AI and wanting it on their own machine"\)\. Read the last misses below/);
-    expect(s.next.words).toContain('If they are THE WRONG KIND OF COMPANY, the searches are bringing the wrong companies: have your sales member gather narrower, by what the audience IS, and expect the 40 still waiting to miss the same way.');
+    expect(s.next.words).toContain('If they are THE WRONG KIND OF COMPANY, the searches are bringing the wrong companies: gather narrower, by what the audience IS, and expect the 40 still waiting to miss the same way.');
     expect(s.next.words).toContain('the sign is a wish or a need no website states: change it to something a page shows');
     // The newest misses first, each with the screener's own reason; never a company that was a fit.
     expect(s.misses).toHaveLength(8);
@@ -39,6 +39,11 @@ describe('one next step, in words', () => {
     expect(s).toMatchObject({ waiting: 1343, screened: 50, fit: 9, inHundred: 18, leads: 2, fitsWaiting: 7, next: { kind: 'run', words: 'START A RUN: 1,343 gathered companies wait to be screened (0 of them look likely from what was gathered about them, and are read first) and 7 fits wait for a person. Best source so far: Apollo search (8 of 20 a fit); it is worked first.' } });
     expect(s.sources.map((x) => [x.name, x.waiting, x.scored, x.fit])).toEqual([['Apollo search', 1343, 20, 8], ['Hunter search', 0, 30, 1]]);
     expect(stand(candidates, prospects, { running: true }).next).toEqual({ kind: 'running', words: 'A RUN IS WORKING THIS AUDIENCE NOW.' });
+    // A fit a run found nobody at lately, or one outside the audience's countries, rests: it is not a reason to start a run.
+    const rested = [scored('r1.example', 5, { sought: { at: new Date().toISOString(), why: 'its own pages publish no address' } }), scored('r2.example', 5, { country: 'ZZ' })];
+    const quiet = audienceStanding({ segment: { ...segment, countries: ['US'] }, candidates: [], prospects: rested, tooWide: new Set() });
+    expect(quiet).toMatchObject({ fitsWaiting: 0, resting: 2, next: { kind: 'gather' } });
+    expect(quiet.next.words).toMatch(/^NOTHING WAITS TO BE SCREENED, and 2 fits rest with nobody to write to or outside this audience's countries \(not work: reach by hand\)\./);
     // A company from a too-wide search does not count as waiting.
     expect(audienceStanding({ segment, candidates: [cand('apollo-discover', 'big.example')], prospects: [], tooWide: new Set(['big.example']) }).waiting).toBe(0);
   });
@@ -46,8 +51,8 @@ describe('one next step, in words', () => {
   it('GATHER: nothing waits — gather first, with what worked named; an audience nothing was gathered for says so', () => {
     const candidates = many(20, (i) => cand('company-index', `c${i}.example`, { state: 'scored' }));
     const s = stand(candidates, many(20, (i) => scored(`c${i}.example`, i < 6 ? 5 : 0, { stage: i < 6 ? 'promoted' : 'dropped' })));
-    expect(s.next).toEqual({ kind: 'gather', words: 'NOTHING WAITS TO BE SCREENED. Your sales member gathers more companies for this audience first (DISCOVER), then you start a run. Searches like the ones through the company index worked best (6 of 20 a fit).' });
-    expect(stand([], []).next.words).toBe('NOTHING WAITS TO BE SCREENED. Your sales member gathers more companies for this audience first (DISCOVER), then you start a run. Nothing has been gathered for it yet.');
+    expect(s.next).toEqual({ kind: 'gather', words: 'NOTHING WAITS TO BE SCREENED. A run started from DISCOVER gathers more companies for this audience first, then works them (sales/run {segment, from: "discover"}). Searches like the ones through the company index worked best (6 of 20 a fit).' });
+    expect(stand([], []).next.words).toBe('NOTHING WAITS TO BE SCREENED. A run started from DISCOVER gathers more companies for this audience first, then works them (sales/run {segment, from: "discover"}). Nothing has been gathered for it yet.');
     expect([sourceWords('hunter-discover'), sourceWords('something-new')]).toEqual(['Hunter search', 'something-new']);
   });
 });
@@ -60,8 +65,8 @@ describe('on the desk', () => {
     ];
     const html = renderToStaticMarkup(createElement(RunStanding, { audiences: rows }));
     expect(html).toContain('aria-label="where each audience stands"');
-    expect(html).toMatch(/data-run-standing="s-1" data-run-next="few">.*<td>99<\/td><td[^>]*>12<\/td><td>704<\/td><td>41<\/td><td class="is-alert">5\.8<\/td><td>24<\/td><td[^>]*>[^<]*<\/td><td class="is-alert">FEW ARE A FIT — SEE WHY<\/td>/);
-    expect(html).toMatch(/data-run-standing="s-2" data-run-next="run">.*<td>1,583<\/td><td[^>]*>261<\/td><td>1,113<\/td><td>124<\/td><td>11\.1<\/td><td>110<\/td><td[^>]*>[^<]*<\/td><td class="is-on">START A RUN<\/td>/);
+    expect(html).toMatch(/data-run-standing="s-1" data-run-next="few">.*<td class="is-alert">FEW ARE A FIT — SEE WHY<\/td><td>99<\/td><td[^>]*>12<\/td><td>704<\/td><td>41<\/td><td class="is-alert">5\.8<\/td><td>24<\/td>/); // NEXT stands second, beside the name
+    expect(html).toMatch(/data-run-standing="s-2" data-run-next="run">.*<td class="is-on">START A RUN<\/td><td>1,583<\/td><td[^>]*>261<\/td><td>1,113<\/td><td>124<\/td><td>11\.1<\/td><td>110<\/td>/);
     expect(html).toContain('aria-label="Teams needing local AI — what to do next, and why"');
     expect(renderToStaticMarkup(createElement(RunStanding, { audiences: [] }))).toBe('');
   });

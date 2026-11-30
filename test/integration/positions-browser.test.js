@@ -156,7 +156,7 @@ describe('THE POSITIONS WINDOW — every position in one place, each with everyt
     expect(await campaigns.locator('th[aria-sort="descending"] [data-sort="CAMPAIGN"]').count()).toBe(1);
     await line.locator('[data-campaign-view]').filter({ hasText: 'User acquisition' }).click();
     expect(await line.locator('[data-campaign-view][aria-pressed="true"]').textContent()).toBe('User acquisition');
-    expect(await line.locator('[data-stage="discover"] .spl-stage-head').textContent()).toBe('0FOUND');
+    expect(await line.locator('[data-stage="discover"] .spl-stage-head').textContent()).toBe('0TO FILTER');
     await page.screenshot({ path: path.join(SHOTS, 'sales-campaigns-1280.png'), fullPage: true });
 
     // COMPANY FACTS (the business model, then the facts a buyer may be told): the operator who knows the model types it; it stands at once and the setup count is measured again.
@@ -237,6 +237,16 @@ describe('THE POSITIONS WINDOW — every position in one place, each with everyt
     expect(await calls.locator('[data-call-moved]').textContent()).toMatch(/^MOVED · WAS /);
     expect(callOf((await ledger.load()).find((l) => l.id === keith.id))).toMatchObject({ at: new Date(first + 24 * 3600_000).toISOString(), movedFrom: new Date(first).toISOString() });
     await page.screenshot({ path: path.join(SHOTS, 'sales-calls-1280.png') });
+    // The rail carries only what is LEFT: a stage is its name, its number and what the number counts; no word is broken
+    // in the middle, at the desk's width or a narrow one. What the stage did stands on one line under it, once open.
+    expect(await line.locator('.spl-stage-line').count()).toBe(0);
+    await line.locator('[data-stage="discover"]').click();
+    expect(await line.locator('[data-stage-facts="discover"]').textContent()).toMatch(/^\d+ FOUND · \d+ SEARCHES · \d+ AUDIENCES?$/);
+    await page.screenshot({ path: path.join(SHOTS, 'sales-discover-1280.png'), fullPage: true });
+    await line.locator('[data-stage="validate"]').click();
+    await page.screenshot({ path: path.join(SHOTS, 'sales-validate-1280.png'), fullPage: true });
+    await line.locator('[data-stage="calls"]').click();
+    await callRow.locator('.sheet-open').click();
     // Called off in two presses: it leaves the sheet and stands under CALLED OFF; the lead stays open.
     await hand.getByRole('button', { name: 'CALL IT OFF' }).click();
     await hand.getByRole('button', { name: 'PRESS AGAIN TO CALL IT OFF' }).click();
@@ -350,7 +360,7 @@ describe('THE POSITIONS WINDOW — every position in one place, each with everyt
     const filed = page.locator('.pos-seating-filed');
     await filed.waitFor();
     expect(await filed.locator('.pos-h').textContent()).toBe("THE HOUSE'S SEATING · FILED BY MERC");
-    expect(await filed.locator('li').allTextContents()).toEqual(['CHIEF REVENUE OFFICER · CRO · Mercatormerc (already)', 'CHIEF ACCOUNTING OFFICER · CAO · Logistabooks']);
+    expect(await filed.locator('li').allTextContents()).toEqual(['CHIEF REVENUE OFFICER · CRO · Mercatormerc · merc (already)', 'CHIEF ACCOUNTING OFFICER · CAO · Logistabooks · books']); // each member by name and by lane (SeatingStrip.jsx)
     await page.screenshot({ path: path.join(SHOTS, 'seating-filed-1280.png'), fullPage: true });
     await filed.getByRole('button', { name: 'APPLY THE SEATING' }).click();
     await page.locator('.pos-seating-ways').waitFor();

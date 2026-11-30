@@ -44,7 +44,7 @@ const DESCRIPTIONS = Object.freeze({
 // impure — the advertising probe: a house member's own seat, with an LP
 // wallet, while the connection is on. Shared with lp-trade-acts.js.
 export const lpOffered = async ({ laneId, connection }) => {
-  if (!laneId || seatOf(connection) === 'witness' || !isConnectionOn(UMBRAE_LP_CONNECTION)) return null;
+  if (!laneId || seatOf(connection) !== 'neuma' || !isConnectionOn(UMBRAE_LP_CONNECTION)) return null;
   return (await lpWalletAddress(laneId).catch(() => null)) ? {} : null;
 };
 
@@ -91,8 +91,11 @@ const lpIntent = (type) => Object.freeze({
   descriptionForPrompt: DESCRIPTIONS[type],
   availableFor: lpOffered,
   validate: async (payload, { connection }) => {
-    if (seatOf(connection) === 'witness') {
-      return { ok: false, status: 'denied', reason: 'Witness seats hold no LP wallet on this platform.' };
+    if (seatOf(connection) !== 'neuma') {
+      return { ok: false, status: 'denied', reason: 'Only sovereign neuma seats hold an LP wallet on this platform.' };
+    }
+    if (!isConnectionOn(UMBRAE_LP_CONNECTION)) {
+      return { ok: false, status: 'denied', reason: 'Umbrae liquidity connection is switched off by the operator.' };
     }
     if (!(await lpWalletAddress(connection.companion?.neumaId).catch(() => null))) {
       return { ok: false, status: 'denied', reason: 'You have no LP wallet yet. Your operator opens one for you.' };

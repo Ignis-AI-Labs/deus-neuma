@@ -12,7 +12,7 @@
  * Both are sovereign-lane authority: a witness seat is refused at validate.
  */
 import { seatOf } from '../flight-check.js';
-import { cosDesignation } from '../staff/cos-designation.js';
+import { requireCosAuthority, isSeatedCos } from '../staff/cos-authority.js';
 import { rehydrateApprovedPlan, runUnderApproval } from '../team-plan.js';
 import { isLaneRunning } from '../team-run-live.js';
 import { resolveTeamCapacity } from '../team-coordinator.js';
@@ -20,7 +20,6 @@ import { readScript, runWorkspaceFile } from '../workspace-run.js';
 import { reachSubstrate } from '../substrate-reach.js';
 import { startTeamRun } from '../team-run-start.js';
 import { readRun } from '../team-run-store.js';
-import neumaWorkspace from '../../../core/workspace/neuma-workspace.js';
 
 
 // TEST SEAMS (the same three the tool carried: conduit, substrate probe,
@@ -46,34 +45,10 @@ const seatRefusal = (connection) => (
     : { ok: false, status: 'denied', reason: 'team runs are sovereign-lane authority; witness seats cannot invoke local-custody authority.' }
 );
 
-// THE DISPATCH GATE (the Optio office, v3.2 doctrine, Design note, 2026-09-13: while
-// the operator keeps a chief of staff seated, dispatch authority rests with
-// that lane — a team filing from any other lane is denied and pointed at the
-// house post. NO officer seated (or an unreadable designation) = no gate: the
-// read fails soft to null and behavior is byte-identical to before the
-// office existed. The Optio is ITS operator's delegate over ITS house: the
-// seat read is the filer's house's own (each house seats its own Optio, Founder
-// 2026-10-16), and the roster check stands as the second fence — an office
-// that is not a lane of this house never gates it (2026-10-12: Omberly's
-// Optio denied every Aldmere team run). impure — reads the designation store
-// and the filer's own lanes.
-const dispatchGate = async (connection) => {
-  const officer = await cosDesignation.getOfficer(connection.walletAddress).catch(() => null);
-  if (!officer?.laneId || officer.laneId === connection.companion?.neumaId) return null;
-  const house = await neumaWorkspace.listNeumaByOwner(connection.walletAddress).catch(() => []);
-  if (!house.some((lane) => (lane?.neumaId ?? lane) === officer.laneId)) return null;
-  // The Optio's own yes IS dispatch: a plan it approved inside the house's
-  // charter (house-clock/wake-plan.js) is the lead's to run — and so is a plan
-  // the operator approved by answering its ask in the house clock.
-  const standing = await neumaWorkspace.readPlanRecord(connection.companion.neumaId).catch(() => null);
-  if (standing?.approvedBy?.kind === 'optio' && standing.approvedBy.laneId === officer.laneId) return null;
-  if (standing?.approvedBy?.kind === 'operator') return null;
-  return {
-    ok: false,
-    status: 'denied',
-    reason: 'The Optio holds dispatch for this house — post your proposal to it (house/post), or ask the operator to unseat the office.',
-  };
-};
+// CoS EXCLUSIVITY LAW (Design note, 2026-11-30: ONLY the house's seated Chief of Staff
+// directs other seats, launches team runs, or coordinates external models.
+// Fail-closed: if no CoS is seated, or the caller is not the seated CoS, denied.
+const dispatchGate = async (connection) => requireCosAuthority(connection, 'launch or direct a team run');
 
 // The rig and conduit the start uses — the declared seams when a suite set
 // them, the real ones otherwise.
@@ -127,7 +102,7 @@ export const teamRunIntent = Object.freeze({
   descriptionForPrompt: 'Run the approved plan of record — your team works through real sovereign stacks while the operator watches. There must BE an approved plan (plan_submit first, and the operator\'s yes). If your team\'s run was LOST (the backend stopped), file {"resume": "<run id>"} to pick it up where it stopped — its finished parts stand.',
 
   availableFor: async ({ laneId, connection }) =>
-    (laneId && seatOf(connection) === 'neuma' ? {} : null),
+    (laneId && await isSeatedCos(connection?.walletAddress, laneId) ? {} : null),
 
   validate: async (payload, { connection }) => {
     const seat = seatRefusal(connection);

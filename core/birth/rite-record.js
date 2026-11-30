@@ -45,14 +45,17 @@ export const keptEvent = (e) => {
 };
 
 // pure — speech chunks as per-stage gaps: { "3": [first at, gap, gap, …] }
+const MAX_STR = 256;
+
 const pulsesOf = (events) => {
   const last = {};
   const pulses = {};
   for (const e of events) {
     if (e.type !== STREAM || !Number.isInteger(e.stage)) continue;
     const at = ms(e.at);
-    (pulses[e.stage] ??= []).push(at - (last[e.stage] ?? 0));
-    last[e.stage] = at;
+    const prev = last[e.stage] ?? 0;
+    (pulses[e.stage] ??= []).push(Math.max(0, at - prev));
+    last[e.stage] = Math.max(prev, at);
   }
   return pulses;
 };
@@ -111,7 +114,7 @@ export const keptRiteRecordOf = (body) => {
   if (body?.schema !== RITE_SCHEMA) throw new Error('not a summoning rite');
   if (body.specimen !== false) throw new Error('a specimen is never kept');
   if (!Array.isArray(body.events) || body.events.length > MAX_EVENTS) throw new Error('its events are missing or too many');
-  if (!finite(body.length) || !finite(body.film?.ms)) throw new Error('its length is unreadable');
+  if (!finite(body.length) || body.length < 0 || !finite(body.film?.ms) || body.film.ms < 0) throw new Error('its length is unreadable');
   const pulses = {};
   let count = 0;
   for (const [stage, gaps] of Object.entries(body.pulses ?? {})) {
@@ -122,8 +125,14 @@ export const keptRiteRecordOf = (body) => {
     pulses[s] = gaps.map(ms);
   }
   if (count > MAX_PULSES) throw new Error('too many pulses');
+  const boundedStr = (v) => v === undefined || (typeof v === 'string' && v.length <= MAX_STR);
   const events = body.events.map((e) => {
-    if (typeof e?.type !== 'string' || e.type === STREAM || !finite(e.at)) throw new Error('an event is unreadable');
+    if (typeof e?.type !== 'string' || e.type.length > MAX_STR || e.type === STREAM || !finite(e.at) || e.at < 0) {
+      throw new Error('an event is unreadable');
+    }
+    if (!boundedStr(e.witness) || !boundedStr(e.reason) || !boundedStr(e.tool) || !boundedStr(e.status)) {
+      throw new Error('an event field is oversized');
+    }
     if (e.artSeed !== undefined && !/^[0-9a-f]{64}$/.test(e.artSeed)) throw new Error('its art seed is unreadable');
     return keptEvent(e);
   });

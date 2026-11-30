@@ -134,7 +134,10 @@ export const planImport = (people, { source, onLedger, suppressed, by }) => {
         lead.history = [...lead.history, ...history].sort((a, b) => a.at.localeCompare(b.at));
         lead.flags = [...new Set([...lead.flags, ...flags])];
         if ((OUTCOME_WEIGHT[outcome] ?? 0) > (OUTCOME_WEIGHT[lead.outcome] ?? 0)) lead.outcome = outcome;
-        if (p?.campaign && !lead.source.includes(clean(p.campaign, 120))) lead.source += ` + ${clean(p.campaign, 120)}`;
+        if (p?.campaign && !lead.campaigns.includes(clean(p.campaign, 120))) {
+          lead.campaigns.push(clean(p.campaign, 120));
+          lead.source = `${lead.source} + ${clean(p.campaign, 120)}`.slice(0, 500);
+        }
       }
       continue;
     }
@@ -144,17 +147,21 @@ export const planImport = (people, { source, onLedger, suppressed, by }) => {
     history.sort((a, b) => a.at.localeCompare(b.at));
     const wrote = history.some((t) => t.direction === 'out');
     const name = [clean(p?.name, 120) || email, clean(p?.title, 120) ? `, ${clean(p.title, 120)}` : '', clean(p?.company, 120) ? ` at ${clean(p.company, 120)}` : ''].join('');
+    const camp = p?.campaign ? clean(p.campaign, 120) : '';
     add.push({
       name, contact: email, channelId: 'email', kind: LEAD_KINDS.includes(p?.kind) ? p.kind : 'buyer',
       status: wrote ? 'contacted' : 'cold', addedBy: by,
-      source: `imported from ${source}${p?.project ? ` · ${clean(p.project, 60)}` : ''}${p?.campaign ? ` · ${clean(p.campaign, 120)}` : ''}`,
-      note: '', history, outcome, flags,
+      source: `imported from ${source}${p?.project ? ` · ${clean(p.project, 60)}` : ''}${camp ? ` · ${camp}` : ''}`.slice(0, 500),
+      note: '', history, outcome, flags, campaigns: camp ? [camp] : [],
     });
   }
   // Once every person is folded in: where each stands, what its line says, and who never hears from the house again.
   for (const lead of add) {
+    if (lead.status === 'cold' && lead.history.some((t) => t.direction === 'out')) lead.status = 'contacted';
     lead.status = STATUS_OF[lead.outcome] ?? lead.status;
-    lead.note = [`imported from ${source}${lead.source.includes(' · ') ? ` (${lead.source.split(' · ').slice(2).join(' · ')})` : ''}${lead.outcome !== 'none' ? `: ${lead.outcome.replace('_', ' ')}` : ''}`, ...lead.flags.map((f) => FLAG_WORDS[f])].join(' — ');
+    const campLabel = lead.campaigns.join(' + ');
+    delete lead.campaigns;
+    lead.note = [`imported from ${source}${campLabel ? ` (${campLabel})` : ''}${lead.outcome !== 'none' ? `: ${lead.outcome.replace('_', ' ')}` : ''}`, ...lead.flags.map((f) => FLAG_WORDS[f])].join(' — ');
     if (SUPPRESS_OF[lead.outcome]) suppress.push({ target: lead.contact, reason: SUPPRESS_OF[lead.outcome], note: `${lead.outcome} on ${source}` });
   }
   const count = (k) => add.filter((a) => a.outcome === k).length;

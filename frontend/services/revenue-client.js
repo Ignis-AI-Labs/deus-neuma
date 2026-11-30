@@ -118,7 +118,7 @@ export const endLeadPlan = (partner) => revenueCall('DELETE', `/lead-engine/plan
 export const passWideFinds = () => revenueCall('POST', '/lead-engine/searches/pass-wide', { errorPrefix: 'Could not pass them over' });
 /** The lead run: where it stands, start one for an audience, stop it. */
 export const getLeadRun = () => revenueCall('GET', '/lead-engine/run', { errorPrefix: 'Could not read the lead run' });
-export const startLeadRun = (segment, leads, credits) => revenueCall('POST', '/lead-engine/run', { body: { segment, leads, ...(credits ? { credits } : {}) }, errorPrefix: 'Could not start the run' });
+export const startLeadRun = (segment, leads, credits, from = null, also = []) => revenueCall('POST', '/lead-engine/run', { body: { segment, leads, ...(credits !== null && credits !== undefined && credits !== '' ? { credits } : {}), ...(from ? { from } : {}), ...(also.length ? { also } : {}) }, errorPrefix: 'Could not start the run' });
 /** Gather for an audience from a free public list (base-protocols, base-tokens), as many as it gives. */
 export const gatherFromList = (segment, source) => revenueCall('POST', '/lead-engine/gather-list', { body: { segment, source }, errorPrefix: 'Could not gather' });
 /** Where each approved audience stands for a run, with its next step in words. */
@@ -144,6 +144,9 @@ export const getRunHistory = () => revenueCall('GET', '/lead-engine/runs', { err
 export const getRunLines = (id) => revenueCall('GET', `/lead-engine/runs/${encodeURIComponent(id)}/lines`, { errorPrefix: 'Could not read what that run did' });
 export const stopLeadRun = (id = null) => revenueCall('POST', '/lead-engine/run/stop', { body: id ? { id } : {}, errorPrefix: 'Could not stop the run' });
 export const setLeadSaid = (leadId, says, want) => revenueCall('POST', `/lead-engine/leads/${encodeURIComponent(leadId)}/said`, { body: { says, ...(want ? { want } : {}) }, errorPrefix: 'Could not change what the reply says' });
+
+/** Put on record where a lead's company is, after the deeper look an email marked COUNTRY TO CHECK waits for. impure. */
+export const setLeadCountry = (leadId, country) => revenueCall('POST', `/lead-engine/leads/${encodeURIComponent(leadId)}/country`, { body: { country }, errorPrefix: 'Could not put the country on record' });
 
 /** Re-file one lead under what it is to the house (buyer, applicant, partner, investor, press, vendor, other). impure. */
 export const setLeadKind = (leadId, kind) => revenueCall('POST', `/lead-engine/leads/${encodeURIComponent(leadId)}/kind`, { body: { kind }, errorPrefix: 'Could not re-file the lead' });

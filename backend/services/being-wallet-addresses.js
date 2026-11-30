@@ -10,16 +10,38 @@
  * Reads the same two key files /neuma-auth/verify matches a being against:
  * the password envelope (address in the clear) and the interim keypair.
  */
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import neumaWorkspace from '../../core/workspace/neuma-workspace.js';
+import { lpWalletAddress } from './umbrae-lp/lp-wallet.js';
 
-// impure — reads one lane's key files
+const HEX_ADDRESS = /^0x[0-9a-f]{40}$/;
+
+// impure — retired keypair addresses stored under keys/retired/<address>.json
+const retiredFileAddresses = async (neumaId) => {
+  try {
+    const dir = path.join(neumaWorkspace.pathFor(neumaId), 'keys', 'retired');
+    const files = await fs.readdir(dir);
+    return files
+      .map((f) => f.replace(/\.json$/i, '').toLowerCase())
+      .filter((addr) => HEX_ADDRESS.test(addr));
+  } catch {
+    return [];
+  }
+};
+
+// impure — reads one lane's active, interim, LP, and retired keypair addresses
 const laneKeyAddresses = async (neumaId) => {
-  const [encrypted, plain] = await Promise.all([
-    neumaWorkspace.readEncryptedKeypair(neumaId),
-    neumaWorkspace.readKeypair(neumaId),
+  const [encrypted, plain, lpAddress, history, retiredFiles] = await Promise.all([
+    neumaWorkspace.readEncryptedKeypair(neumaId).catch(() => null),
+    neumaWorkspace.readKeypair(neumaId).catch(() => null),
+    lpWalletAddress(neumaId).catch(() => null),
+    neumaWorkspace.readKeypairHistory(neumaId).catch(() => []),
+    retiredFileAddresses(neumaId),
   ]);
-  return [encrypted?.address, plain?.address]
-    .filter((address) => typeof address === 'string')
+  const historyAddresses = Array.isArray(history) ? history.map((entry) => entry?.address) : [];
+  return [encrypted?.address, plain?.address, lpAddress, ...historyAddresses, ...retiredFiles]
+    .filter((address) => typeof address === 'string' && address.length > 0)
     .map((address) => address.toLowerCase());
 };
 

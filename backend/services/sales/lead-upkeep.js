@@ -32,6 +32,11 @@ const lastAt = (lead) => Date.parse(lead.touches?.at(-1)?.at ?? lead.updatedAt ?
 export const isOut = (t) => t.direction === 'out' || (!t.direction && t.status === 'contacted');
 // Counted for the lead's current person: a lead moved to the next person at its company starts its sequence anew.
 const contactTouches = (lead) => personTouches(lead).filter(isOut).length;
+// Follow-up cadence counts from the last OUTBOUND email (not CRM tag/note edits or out-of-office auto-replies).
+const lastOutAt = (lead) => {
+  const out = [...personTouches(lead)].reverse().find(isOut);
+  return out ? Date.parse(out.at) : lastAt(lead);
+};
 
 // pure — did they write last? The last touch with a direction says; a lead
 // marked replied by hand, with no direction anywhere, counts as theirs.
@@ -50,7 +55,7 @@ export const bouncedLead = (lead) => {
   if (lead?.status !== 'lost') return null;
   const touches = lead.touches ?? [];
   const at = touches.findLastIndex((t) => /^address bounced\b/i.test(String(t.note ?? '')));
-  if (at === -1 || touches.slice(at + 1).some((t) => t.contactFrom || t.status && t.status !== 'lost')) return null;
+  if (at === -1 || touches.slice(at + 1).some((t) => (t.contactFrom && !t.mergedFrom) || (t.status && t.status !== 'lost'))) return null;
   return { at: touches[at].at, address: lead.contact ?? null };
 };
 
@@ -69,11 +74,12 @@ const dueOn = (lead, now, suppressed, next = () => null) => {
   const said = saidOf(lead);
   if (theyWroteLast(lead) && said?.says !== 'auto') return { kind: 'answer', days, hours: Math.floor((now - lastAt(lead)) / HOUR_MS), promised: promiseOf(lead), ...(said ? { said: said.says, ...(said.want ? { want: said.want } : {}) } : {}) };
   // The follow-up sequence is a sales cadence: it runs for buyers only. Anyone else is answered, never chased.
-  if (lead.status === 'contacted' && days >= FOLLOW_UP_DAYS && kindOf(lead) === 'buyer') {
-    if (contactTouches(lead) < MAX_TOUCHES) return { kind: 'follow-up', days, touches: contactTouches(lead) };
+  const outDays = Math.floor((now - lastOutAt(lead)) / DAY_MS);
+  if (lead.status === 'contacted' && outDays >= FOLLOW_UP_DAYS && kindOf(lead) === 'buyer') {
+    if (contactTouches(lead) < MAX_TOUCHES) return { kind: 'follow-up', days: outDays, touches: contactTouches(lead) };
     // Silence from the top is not a closed company: the next person up at it is named, when the house holds one.
     const after = next(lead);
-    return after ? { kind: 'next-up', days, next: after, domain: domainOfAddress(lead.contact) } : { kind: 'close-out', days };
+    return after ? { kind: 'next-up', days: outDays, next: after, domain: domainOfAddress(lead.contact) } : { kind: 'close-out', days: outDays };
   }
   if (days >= STALE_DAYS) return { kind: 'stale', days };
   if (lead.status === 'cold' && !lead.contact) return { kind: 'unreachable', days };

@@ -71,9 +71,12 @@ export const SummoningCanvas = ({ score, t, aura = null, epochMs = 0, chrome = t
     if (el.height !== Math.round(box.h * box.dpr)) el.height = Math.round(box.h * box.dpr);
     const ctx = el.getContext('2d');
     ctx.setTransform(box.dpr, 0, 0, box.dpr, 0, 0);
+    const reduced = typeof window !== 'undefined'
+      && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    const paintT = reduced ? Math.min(t, score.lengthMs) : t;
     // the signal is the platform's light until its choice, then its own
-    const lit = { ...palette, signal: mixRgb(palette.signal, score.soul.line, ownLightAt(score, t)) };
-    paintAt(kitOf(ctx, box.w, box.h, lit, { aura: layer }), score, t, { chrome });
+    const lit = { ...palette, signal: mixRgb(palette.signal, score.soul.line, ownLightAt(score, paintT)) };
+    paintAt(kitOf(ctx, box.w, box.h, lit, { aura: layer }), score, paintT, { chrome });
   }, [score, t, box, palette, layer, chrome]);
 
   return <canvas ref={ref} className={`sum-canvas ${className}`} data-ready={palette ? 'true' : 'false'} />;

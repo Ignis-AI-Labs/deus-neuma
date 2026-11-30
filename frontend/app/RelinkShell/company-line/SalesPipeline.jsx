@@ -5,6 +5,7 @@
 // impure — reads and moves through use-lead-engine.js, the deals through the revenue board.
 
 import { useCallback, useEffect, useState } from 'react';
+import { onWaitingChanged } from '../waiting/waiting-changed.js';
 import { useLeadEngine } from './use-lead-engine.js';
 import { getRevenueBoard } from '../../../services/revenue-client.js';
 import { STAGES, MORE, ALL, pipelineOf, campaignChoices } from './sales-pipeline-view.js';
@@ -24,16 +25,16 @@ const useDeals = () => {
   const [deals, setDeals] = useState([]);
   const load = useCallback(() => getRevenueBoard().then((b) => setDeals(b?.deals ?? []), () => {}), []);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => onWaitingChanged(() => { load(); }), [load]);
   return deals;
 };
 
 const Stage = ({ s, on, onTab }) => (
   <li>
-    <button type="button" className={`spl-stage${on ? ' is-on' : ''}${s.you ? ' is-you' : ''}`} data-stage={s.id} aria-current={on ? 'step' : undefined} onClick={() => onTab(s.id)}>
-      <span className="spl-stage-n label-data">{s.n} {s.label}</span>
+    <button type="button" className={`spl-stage${on ? ' is-on' : ''}${s.you ? ' is-you' : ''}${s.clear ? ' is-clear' : ''}`} title={`${s.clear ? `${s.label}: nothing is waiting here` : `${s.label}: ${s.head}${s.unit ? ` ${s.unit.toLowerCase()}` : ''}`}${s.lines.length ? ` — ${s.lines.join(', ').toLowerCase()}` : ''}`} data-stage={s.id} aria-current={on ? 'step' : undefined} onClick={() => onTab(s.id)}>
+      <span className="spl-stage-n label-data"><span className="spl-stage-no">{s.n}</span> {s.label}</span>
       <span className="spl-stage-head"><b>{s.head}</b>{s.unit ? <span className="spl-stage-unit label-data">{s.unit}</span> : null}</span>
       {s.yours ? <span className="spl-stage-you label-data">● {s.yours}</span> : null}
-      {s.lines.map((l) => <span key={l} className="spl-stage-line label-data">{l}</span>)}
     </button>
   </li>
 );
@@ -44,7 +45,7 @@ const Stage = ({ s, on, onTab }) => (
  *   DEALS, and everything under MORE)
  */
 export const SalesPipeline = ({ position, tab, onTab, renderOther }) => {
-  const { engine, busy, error, notice, moveSegment, approveList, sendEmails, returnEmail, editEmail, deleteEmails, handCompany, passCompany, sending, stopSending, clearSending, checkEmails, confirmEmails, sendAnyway, readReplyAs, bookCall, cancelCall, markShow, setPlan, endPlan, passWide } = useLeadEngine();
+  const { engine, busy, error, notice, moveSegment, approveList, sendEmails, returnEmail, editEmail, deleteEmails, handCompany, passCompany, sending, stopSending, clearSending, checkEmails, confirmEmails, sendAnyway, setCountry, readReplyAs, bookCall, cancelCall, markShow, setPlan, endPlan, passWide } = useLeadEngine();
   const deals = useDeals();
   const [view, setView] = useState(readView);
   const choices = campaignChoices(engine);
@@ -81,13 +82,15 @@ export const SalesPipeline = ({ position, tab, onTab, renderOther }) => {
       {notice ? <p className="spl-notice label-data" role="status" data-engine-notice="">{notice}</p> : null}
       <div className="spl-body" data-stage-body={tab}>
         {stage ? <p className="spl-body-h label-data">{stage.n} {stage.label} — {stage.does}</p> : null}
-        {own && ['discover', 'filter', 'validate'].includes(tab) ? <LeadRun engine={engine} view={shown} /> : null}
+        {/* What the stage has done so far, on one quiet line: the rail itself carries only what is LEFT. */}
+        {stage && stages.find((s) => s.id === tab)?.lines.length ? <p className="spl-facts label-data" data-stage-facts={tab}>{stages.find((s) => s.id === tab).lines.join(' · ')}</p> : null}
+        {own && ['discover', 'filter', 'validate', 'ready', 'emails'].includes(tab) ? <LeadRun engine={engine} view={shown} stage={tab} /> : null}
         {own && (tab === 'discover' || tab === 'filter') ? <WideFinds wide={engine.wide} busy={busy} onPass={passWide} /> : null}
         {own && tab === 'discover' ? <DiscoverStage {...props} onMove={moveSegment} /> : null}
         {own && tab === 'filter' ? <FilterStage {...props} /> : null}
         {own && tab === 'validate' ? <ValidateStage {...props} onList={approveList} onHand={handCompany} onPass={passCompany} /> : null}
         {own && tab === 'ready' ? <ReadyStage {...props} /> : null}
-        {own && tab === 'emails' ? <EmailsStage {...props} onSend={sendEmails} onReturn={returnEmail} onEdit={editEmail} onDelete={deleteEmails} sending={sending} onStop={stopSending} onClear={clearSending} onCheck={checkEmails} onConfirm={confirmEmails} onSendAnyway={sendAnyway} /> : null}
+        {own && tab === 'emails' ? <EmailsStage {...props} onSend={sendEmails} onReturn={returnEmail} onEdit={editEmail} onDelete={deleteEmails} sending={sending} onStop={stopSending} onClear={clearSending} onCheck={checkEmails} onConfirm={confirmEmails} onSendAnyway={sendAnyway} onCountry={setCountry} /> : null}
         {own && tab === 'sent' ? <SentStage {...props} /> : null}
         {own && tab === 'replies' ? <RepliesStage {...props} busy={busy} onSaid={readReplyAs} /> : null}
         {own && tab === 'calls' ? <CallsStage {...props} onBook={bookCall} onCancel={cancelCall} onShow={markShow} /> : null}

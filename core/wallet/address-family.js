@@ -11,6 +11,33 @@
 // Pure.
 
 const BASE58 = '[1-9A-HJ-NP-Za-km-z]';
+const BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+const BASE58_MAP = Object.freeze(Object.fromEntries([...BASE58_ALPHABET].map((ch, i) => [ch, i])));
+const SOLANA_SHAPE = new RegExp(`^${BASE58}{32,44}$`);
+
+// pure — exact decoded byte length of a Base58 string (Solana Ed25519 pubkeys are always 32 bytes).
+// Rejects 32-44 char API keys / tokens whose Base58 decode is 23-31 or 33+ bytes.
+const isSolanaPubkey = (text) => {
+  if (!SOLANA_SHAPE.test(text)) return false;
+  let leadingZeros = 0;
+  while (leadingZeros < text.length && text[leadingZeros] === '1') leadingZeros += 1;
+  const bytes = [0];
+  for (let i = leadingZeros; i < text.length; i += 1) {
+    let carry = BASE58_MAP[text[i]];
+    if (carry === undefined) return false;
+    for (let j = 0; j < bytes.length; j += 1) {
+      carry += bytes[j] * 58;
+      bytes[j] = carry & 0xff;
+      carry >>= 8;
+    }
+    while (carry > 0) {
+      bytes.push(carry & 0xff);
+      carry >>= 8;
+    }
+  }
+  const nonZeroBytes = bytes.length === 1 && bytes[0] === 0 ? 0 : bytes.length;
+  return leadingZeros + nonZeroBytes === 32;
+};
 
 // Order matters: the narrow shapes are tried before the wide one (Solana).
 const FAMILIES = Object.freeze([
@@ -18,7 +45,6 @@ const FAMILIES = Object.freeze([
   ['bitcoin', new RegExp(`^(?:[13]${BASE58}{25,34}|(?:bc1|tb1)[02-9ac-hj-np-z]{11,71})$`)],
   ['litecoin', new RegExp(`^(?:[LM]${BASE58}{26,33}|ltc1[02-9ac-hj-np-z]{11,71})$`)],
   ['tron', new RegExp(`^T${BASE58}{33}$`)],
-  ['solana', new RegExp(`^${BASE58}{32,44}$`)],
 ]);
 
 /**
@@ -28,7 +54,8 @@ const FAMILIES = Object.freeze([
 export const addressFamily = (text) => {
   if (typeof text !== 'string') return null;
   const hit = FAMILIES.find(([, shape]) => shape.test(text));
-  return hit ? hit[0] : null;
+  if (hit) return hit[0];
+  return isSolanaPubkey(text) ? 'solana' : null;
 };
 
 /**

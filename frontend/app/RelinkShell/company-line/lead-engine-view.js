@@ -86,7 +86,7 @@ export const roadSteps = ({ steps, next }) => {
     { id: 'contacts', label: 'CONTACTS', words: `PEOPLE AT ${steps.contacts.withPeople} OF ${steps.contacts.fits} FITS` },
     { id: 'leads', label: 'LEADS', words: `${steps.leads.leads} ON THE LIST${steps.leads.toFile ? ` · ${steps.leads.toFile} TO FILE` : ''}` },
     { id: 'outreach', label: 'OUTREACH', words: `${steps.outreach.written} SENT · ${steps.outreach.replied} REPLIED${steps.outreach.staged ? ` · ${steps.outreach.staged} FOR YOUR REVIEW` : ''}${steps.outreach.unwritten ? ` · ${steps.outreach.unwritten} TO WRITE` : ''}`, you: steps.outreach.staged > 0 },
-  ].map((s) => ({ ...s, next: next?.id === s.id }));
+  ].map((s) => ({ ...s, next: next?.id === s.id || (next?.id === 'run' && { filter: 'verify', validate: 'contacts', write: 'outreach' }[next.from] === s.id) }));
 };
 
 /** The operator's presses on a segment in this state, in order. */

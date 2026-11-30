@@ -37,7 +37,7 @@ export const salesWaitingRows = ({ facts, segments, prospects, models, companies
     title: (() => { const n = factsToReview(facts).length; const carried = (facts.carried ?? []).length; return `${n} ${carried ? 'new ' : ''}fact${n === 1 ? '' : 's'} a buyer may be told wait${n === 1 ? 's' : ''} for your approval`; })(), where: at('cro', 'model', { factsSheet: facts.sheet.id }),
   }] : []),
   ...segments.filter((s) => s.state === 'draft').map((s) => ({
-    id: `sales-audience:${s.id}:${s.filedAt ?? s.at ?? ''}`, kind: 'sales-audience', who: who(s.by, names), at: s.filedAt ?? s.at ?? null,
+    id: `sales-audience:${s.id}:${s.filedAt ?? s.at ?? ''}`, kind: 'sales-audience', who: who(s.filedBy ?? s.by, names), at: s.filedAt ?? s.at ?? null,
     title: `Audience "${s.name}" waits for your approval`, where: at('cro', 'discover', { segmentId: s.id }),
   })),
   // (No list for the operator to approve any more: a lead run validates every fit from its own page — lead-run.js.)

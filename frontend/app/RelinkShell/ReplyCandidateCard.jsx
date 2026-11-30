@@ -80,6 +80,7 @@ export const ReplyCandidateCard = ({ candidate: c, now, children }) => {
         </div>
         <div className="queue-entry-foot">
           <span className="queue-entry-meta">{replyWhenLabel(c, now)}</span>
+          <XPostLink postId={c.postId} className="queue-preview-via queue-open-x">OPEN ON X ↗</XPostLink>
           {children}
         </div>
       </div>

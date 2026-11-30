@@ -100,6 +100,7 @@ export const seenRefusal = (entry, { textSeen, mediaSeen } = {}) => {
  * @returns {?string}
  */
 export const approveRefusal = (entry, { tiktokConsent, textSeen, mediaSeen } = {}) => {
+  if (entry?.placeholder) return 'a placeholder holds the slot, not the copy — edit real copy into it before approving';
   const secret = queuedSecretRefusal(entry, 'nothing was approved');
   if (secret) return secret;
   // A reply is sent BY approval, never armed by it (ruling, 2026-08-06).

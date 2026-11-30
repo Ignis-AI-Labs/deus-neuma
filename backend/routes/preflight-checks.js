@@ -13,6 +13,7 @@ import { createLogger } from '../services/logger.js';
 import { secretSource } from '../services/secret-provisioning.js';
 import { getActiveModel, getConfig, setConfig as setLlmConfig } from '../services/llm-provider.js';
 import { reachSubstrate } from '../services/substrate-reach.js';
+import { birthProviderGate } from '../services/birth-provider-gate.js';
 import { loadProviderChoice, saveProviderChoice } from '../services/provider-choice.js';
 import { pickAutoAdopt, dedupeEndpoints } from '../services/provider-discovery.js';
 import { canonicalLoopbackEndpoint, checkSavedRoutes } from '../services/loopback-route-owner.js';
@@ -48,6 +49,10 @@ const PROVIDER_NAMES = Object.freeze({
 // `probe` is handed to probeLiveness (the door passes a cold-load budget).
 export const checkSubstrate = async (adoptedFrom = null, probe = {}) => {
   const config = getConfig();
+  const gate = birthProviderGate(config.provider, config.endpoint);
+  if (!gate.allowed) {
+    return row('substrate', 'Substrate', 'fail', `${gate.provider} is not a sovereign local substrate`, gate.reason);
+  }
   const reachable = await reachSubstrate();
   if (!reachable) {
     // THE CONFIGURED PROVIDER IS NOT THE ONLY PROVIDER (reported from the wild,

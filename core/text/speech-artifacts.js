@@ -12,6 +12,8 @@ const ANYWHERE = Object.freeze([
   /\bfor more information,? (?:please )?visit www\.fema\.gov\.?/gi,
   /\bsubtitles? (?:by|from) the amara\.org community\.?/gi,
   /\btranscri(?:bed|ption) by (?:https?:\/\/)?(?:www\.)?(?:otter\.ai|castingwords(?:\.com)?)\.?/gi,
+  /\[(?:blank_audio|blank audio|silence|music|inaudible|noise|applause|laughter)\]/gi,
+  /\((?:blank audio|silence|music|inaudible|applause|laughter)\)/gi,
 ]);
 const WHOLE = /^(?:thanks? for watching[.!]?|thank you for watching[.!]?|please subscribe[.!]?|you\.?|♪+)$/i;
 

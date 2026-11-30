@@ -18,7 +18,7 @@ import { typoOf } from './address-typo.js';
 import { checkFormula, researchFresh, subjectReason, RESEARCH_FRESH_DAYS } from './email-formula.js';
 import { saidTwice } from './said-twice.js';
 import { neverSign } from './never-countries.js';
-import { checkSalesEmail } from './sales-facts.js';
+import { checkSalesEmail, theirNames } from './sales-facts.js';
 
 export const STAGES = Object.freeze([
   { id: 'filter', name: 'FILTER', asks: 'Is this company what the audience is for?' },
@@ -123,7 +123,7 @@ export const STANDARD = Object.freeze([
     fails: (x) => { const f = x.draft.formula; const t = saidTwice([f.hook, f.why, f.offer, f.ask]); return t.length ? t.join('; ') : null; } },
   { id: 'mail.facts', stage: 'email', must: true, says: 'Every figure in it is on the approved facts sheet.',
     needs: (x) => Boolean(x.approved),
-    fails: (x) => { const v = checkSalesEmail({ subject: x.draft.subject, text: x.draft.text, approved: x.approved }); return v.ok ? null : v.problems.join('; '); } },
+    fails: (x) => { const v = checkSalesEmail({ subject: x.draft.subject, text: x.draft.text, approved: x.approved, names: theirNames(x.lead?.name, x.prospect?.name, x.prospect?.domain) }); return v.ok ? null : v.problems.join('; '); } },
   { id: 'mail.research', stage: 'email', must: true, says: 'It was written from research: a card stood when it was staged.',
     fails: (x) => (x.card ? null : 'no research card stands for this address') },
   { id: 'mail.greeting', stage: 'email', must: false, says: 'It greets a person by their first name, or a general mailbox as the team, never a company as if it were a person.',

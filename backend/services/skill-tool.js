@@ -90,14 +90,24 @@ const skillSearchScore = (skill, query) => {
  * @param {*} [rawLimit] - the untrusted `limit` argument
  * @returns {Array<{name: string, description: string}>} best first
  */
-export const searchSkills = (skills, rawQuery, rawLimit = SKILL_SEARCH_LIMIT) => {
+export const searchSkills = (skills, rawQuery, rawLimit = SKILL_SEARCH_LIMIT, acquiredSkills = []) => {
   const query = String(rawQuery || '').trim().toLowerCase().slice(0, 160);
   if (!query) return [];
   const limit = Number.isInteger(rawLimit)
     ? Math.min(SKILL_SEARCH_LIMIT_MAX, Math.max(1, rawLimit))
     : SKILL_SEARCH_LIMIT;
+  const acquiredMap = new Map(
+    (Array.isArray(acquiredSkills) ? acquiredSkills : [])
+      .filter((entry) => typeof entry?.skill === 'string')
+      .map((entry) => [entry.skill.toLowerCase(), Math.min(10, Number(entry.usageCount) || 1)]),
+  );
   return (skills || [])
-    .map((skill) => ({ skill, score: skillSearchScore(skill, query) }))
+    .map((skill) => {
+      const base = skillSearchScore(skill, query);
+      if (base < 0) return { skill, score: base };
+      const boost = acquiredMap.get(String(skill.name || '').toLowerCase()) || 0;
+      return { skill, score: base + (boost ? 15 + boost : 0) };
+    })
     .filter(({ score }) => score >= 0)
     .sort((left, right) => right.score - left.score
       || String(left.skill.name).localeCompare(String(right.skill.name)))
@@ -218,7 +228,7 @@ export const summonSkill = async (laneId, rawName) => {
  * @param {Object} [args] - the untrusted tool arguments ({query, limit})
  * @returns {Promise<{result: Object, event: Object}>}
  */
-export const searchSkillLibrary = async (args = {}) => {
+export const searchSkillLibrary = async (args = {}, laneId = null) => {
   const tool = 'skill/skill_search';
   const query = String(args?.query || '').trim();
   if (!query) {
@@ -228,8 +238,11 @@ export const searchSkillLibrary = async (args = {}) => {
       event: { tool, status: 'error', summary: 'skill_search — no query', detail: error },
     });
   }
-  const library = await skillService.listSkills();
-  const matches = searchSkills(library, query, args?.limit);
+  const [library, acquired] = await Promise.all([
+    skillService.listSkills(),
+    laneId ? neumaWorkspace.readSkillTree(laneId).catch(() => []) : [],
+  ]);
+  const matches = searchSkills(library, query, args?.limit, acquired);
   const content = JSON.stringify({
     query,
     skills: matches.map((skill) => ({ name: skill.name, description: skill.description })),

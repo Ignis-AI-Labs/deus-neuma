@@ -87,13 +87,21 @@ describe('P6-49 — public watch set and payment eligibility', () => {
 });
 
 describe('P6-49 — one receipt, one house-wide consumer', () => {
-  test('invoice success blocks the real raise and book paths; internal rows stay out of available receipts', async () => {
+  test('invoice settlement blocks raise double-settlement while allowing one-time company book revenue entry', async () => {
     expect((await recordPaid(HOUSE, { invoiceId: invoice.id, receiptKey: external.key, by: 'operator', now: NOW })).ok).toBe(true);
+    // Settled crypto invoice stays unbooked until the Logista books it once as revenue
+    expect((await accountsBoard(HOUSE, Date.now())).unbooked.some((row) => row.ref === external.key)).toBe(true);
     const entry = makeEntry({
       receipt: { kind: 'money-in', ref: external.key },
       matched: { direction: 'in', amount: 100, currency: 'USDC', date: external.timestamp }, category: 'revenue', memo: 'Pilot services', by: 'logi', now: NOW,
     });
-    expect((await bookEntry(HOUSE, company.id, entry)).reason).toMatch(/one receipt, one consumer/);
+    expect((await bookEntry(HOUSE, company.id, entry)).ok).toBe(true);
+    // Second book attempt is blocked
+    const dupEntry = makeEntry({
+      receipt: { kind: 'money-in', ref: external.key },
+      matched: { direction: 'in', amount: 100, currency: 'USDC', date: external.timestamp }, category: 'revenue', memo: 'Duplicate revenue', by: 'logi', now: NOW,
+    });
+    expect((await bookEntry(HOUSE, company.id, dupEntry)).ok).toBe(false);
 
     const mandate = makeMandate({
       amount: 1000, currency: 'USD', instrument: 'safe', valuation: { low: 10000, high: 20000, basis: 'Harbour comparables, two reviewed transactions' },
@@ -121,7 +129,7 @@ describe('P6-49 — one receipt, one house-wide consumer', () => {
     expect((await houseReceipts(HOUSE)).some((row) => row.ref === internal.key)).toBe(false);
   });
 
-  test('a different valid receipt closes the raise, then cannot be booked; concurrent claims have one winner', async () => {
+  test('a different valid receipt closes the raise and can be booked once; concurrent claims have one winner', async () => {
     const second = receipt(3);
     await withHouseLock(HOUSE, () => appendReceipts(HOUSE, [second]));
     const { readRaise } = await import('../../backend/services/raise/raise-store.js');
@@ -135,7 +143,8 @@ describe('P6-49 — one receipt, one house-wide consumer', () => {
       receipt: { kind: 'money-in', ref: second.key },
       matched: { direction: 'in', amount: 100, currency: 'USDC', date: second.timestamp }, category: 'investment', memo: 'Ann Fund investment', by: 'logi', now: NOW,
     });
-    expect((await bookEntry(HOUSE, company.id, entry)).reason).toMatch(/one receipt, one consumer/);
+    expect((await bookEntry(HOUSE, company.id, entry)).ok).toBe(true);
+    expect((await bookEntry(HOUSE, company.id, entry)).ok).toBe(false);
 
     const third = receipt(4);
     await withHouseLock(HOUSE, () => appendReceipts(HOUSE, [third]));

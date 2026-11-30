@@ -16,8 +16,8 @@ import { statement } from './books-shape.js';
  */
 export const accountsBoard = async (wallet, nowMs) => {
   const year = new Date(nowMs).toISOString().slice(0, 4);
-  const [{ companies }, receipts, booked, consumed] = await Promise.all([
-    listCompanies(wallet), houseReceipts(wallet), bookedRefs(wallet), consumedReceiptRefs(wallet),
+  const [{ companies }, receipts, booked, bookedClaims] = await Promise.all([
+    listCompanies(wallet), houseReceipts(wallet), bookedRefs(wallet), consumedReceiptRefs(wallet, 'book'),
   ]);
   const books = await Promise.all(companies.map(async (c) => {
     const b = await readBooks(wallet, c.id);
@@ -28,5 +28,5 @@ export const accountsBoard = async (wallet, nowMs) => {
       entries: b.entries.slice(-50), voided: b.voided.length, deadlines: b.deadlines, torn: b.torn,
     };
   }));
-  return { year, books, unbooked: receipts.filter((r) => !booked.has(`${r.kind}:${r.ref}`) && !consumed.has(`${r.kind}:${r.ref}`)) };
+  return { year, books, unbooked: receipts.filter((r) => !booked.has(`${r.kind}:${r.ref}`) && !bookedClaims.has(`${r.kind}:${r.ref}`)) };
 };

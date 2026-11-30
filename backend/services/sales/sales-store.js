@@ -262,7 +262,7 @@ export const reviewSalesFacts = (wallet, review) => serialize(async () => {
 
 /** Every candidate, oldest first, each `waiting` or `scored`. */
 export const readCandidates = async (wallet) => {
-  const scored = new Set((await readProspects(wallet)).map((p) => p.domain));
+  const scored = new Set((await readProspects(wallet)).map((p) => `${p.segmentId}\u0000${p.domain}`));
   const all = await events(wallet, CANDIDATES);
   // What the company's own site said when it was last read (company-reader.js): its words fill an empty description.
   const sites = new Map(all.filter((e) => e?.type === 'site' && e.domain && e.site).map((e) => [e.domain, e.site]));
@@ -278,7 +278,7 @@ export const readCandidates = async (wallet) => {
       // Kept as `siteRead`: `site` is the company's own web address, which every list source already sets
       // (2026-11-16: both under one name made every company with an address look already read).
       const shortlist = sorted.get(`${e.segmentId}\u0000${e.candidate.domain}`) ?? null;
-      return { ...e.candidate, ...(site ? { siteRead: site, description: e.candidate.description || site.description || '' } : {}), ...(shortlist ? { shortlist: shortlist.verdict, shortlistWhy: shortlist.why } : {}), id: e.id, segmentId: e.segmentId, gatheredAt: e.at, state: scored.has(e.candidate.domain) ? 'scored' : 'waiting' };
+      return { ...e.candidate, ...(site ? { siteRead: site, description: e.candidate.description || site.description || '' } : {}), ...(shortlist ? { shortlist: shortlist.verdict, shortlistWhy: shortlist.why } : {}), id: e.id, segmentId: e.segmentId, gatheredAt: e.at, state: scored.has(`${e.segmentId}\u0000${e.candidate.domain}`) ? 'scored' : 'waiting' };
     });
 };
 
@@ -315,19 +315,19 @@ export const noteShortlist = (wallet, { segmentId, domains, verdict, why, by }) 
   appendJsonLine(fileOf(wallet, CANDIDATES), { type: 'shortlist', segmentId, domains, verdict: verdict === 'passed' ? 'passed' : 'kept', why: String(why ?? '').slice(0, 300), by, at: new Date().toISOString() }));
 
 /** Keep one search run for an audience (the pipeline's DISCOVER step, lead-pipeline.js): where, how it was asked, what it found. */
-export const noteSearch = (wallet, { segmentId, source, asked, matched, gathered, spent = 0, pages = null, fromPage = null, by }) => serialize(() =>
-  appendJsonLine(fileOf(wallet, CANDIDATES), { type: 'searched', segmentId, source, asked: String(asked ?? '').slice(0, 400), matched: Number(matched) || 0, gathered: Number(gathered) || 0, ...(Number(spent) > 0 ? { spent: Number(spent) } : {}), ...(Number(pages) > 0 ? { pages: Number(pages), fromPage: Number(fromPage) || 1 } : {}), by, at: new Date().toISOString() }));
+export const noteSearch = (wallet, { segmentId, source, asked, query = null, matched, gathered, spent = 0, pages = null, fromPage = null, by }) => serialize(() =>
+  appendJsonLine(fileOf(wallet, CANDIDATES), { type: 'searched', segmentId, source, asked: String(asked ?? '').slice(0, 400), ...(query && typeof query === 'object' ? { query } : {}), matched: Number(matched) || 0, gathered: Number(gathered) || 0, ...(Number(spent) > 0 ? { spent: Number(spent) } : {}), ...(Number(pages) > 0 ? { pages: Number(pages), fromPage: Number(fromPage) || 1 } : {}), by, at: new Date().toISOString() }));
 
-/** Every search run, oldest first: { segmentId, source, asked, matched, gathered, at }. */
+/** Every search run, oldest first: { segmentId, source, asked, query, matched, gathered, at }. */
 export const readSearches = async (wallet) => (await events(wallet, CANDIDATES)).filter((e) => e?.type === 'searched')
-  .map((e) => ({ segmentId: e.segmentId, source: e.source, asked: e.asked, matched: e.matched, gathered: e.gathered, spent: e.spent ?? 0, pages: e.pages ?? null, fromPage: e.fromPage ?? null, at: e.at }));
+  .map((e) => ({ segmentId: e.segmentId, source: e.source, asked: e.asked, query: e.query ?? null, matched: e.matched, gathered: e.gathered, spent: e.spent ?? 0, pages: e.pages ?? null, fromPage: e.fromPage ?? null, at: e.at }));
 
 /** Keep what a contact-data provider returned for a company (the people, each with the page its address was found on). */
 export const noteContacts = (wallet, domain, source, people, by, spent = 1) => serialize(() =>
   appendJsonLine(fileOf(wallet, CANDIDATES), { type: 'contacts', domain, source, people, spent, by, at: new Date().toISOString() }));
 
 /** Keep what Hunter's verifier said about one address (address-check.js); its cost counts toward the month like any lookup. */
-const VERIFY_SOURCE = Object.freeze({ Tomba: 'tomba-verify', Apollo: 'apollo-verify' });
+const VERIFY_SOURCE = Object.freeze({ Tomba: 'tomba-verify', Apollo: 'apollo-verify', 'Their own page': 'own-page' });
 export const noteAddressCheck = (wallet, { email, check, spent, by }) => serialize(() =>
   appendJsonLine(fileOf(wallet, CANDIDATES), { type: 'contacts', domain: String(email).split('@')[1] ?? '', source: VERIFY_SOURCE[check?.checker] ?? 'hunter-verify', people: [], spent, check: { email, ...check }, by, at: new Date().toISOString() }));
 
@@ -368,6 +368,11 @@ export const readAddressChecks = async (wallet) => {
       settled: mark ? { outcome: mark.outcome, checkedBy: mark.checkedBy ?? [], findersAsked: mark.findersAsked ?? [], tried: mark.tried ?? [], why: mark.why ?? null, at: mark.at } : null };
   });
 };
+
+/** Keep that a run looked for someone to write to at a fit and found no address: why, where it can be reached by hand,
+ *  and whether a provider could be asked at all (when none could, it is asked again sooner). */
+export const noteSought = (wallet, id, { why, reach = null, asked = true }, by) => serialize(() =>
+  appendJsonLine(fileOf(wallet, PROSPECTS), { type: 'sought', id, why: String(why ?? '').slice(0, 300), reach: reach ? String(reach).slice(0, 400) : null, asked: asked !== false, by, at: new Date().toISOString() }));
 
 /** Keep that an address is SETTLED (address-confirm.js): every database was asked and none could confirm it, and no
  *  other address for the person confirmed either — so nobody asks again. */

@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { uiSound } from '../../../services/ui-sound.js';
 import { announceWaitingChanged, onWaitingChanged } from '../waiting/waiting-changed.js';
 import { runSendBatch } from './outbox-send.js';
-import { checkOutboxAddresses, confirmOutboxAddresses, reviewCampaignEmailPlan, sendOutbox, returnOutboxEmail, editOutboxEmail, deleteOutboxEmails, handProspect, passCandidate, readSegmentSites, getLeadEngine, setSegmentState, suppressContact, liftSuppression, approveSegmentList, reviewSalesFacts, openSalesCampaign, moveSalesCampaign, setAudienceCampaign, changeSalesFact, setLeadKind, setLeadSaid, bookLeadCall, markLeadCallShow, cancelLeadCall, setLeadPlan, endLeadPlan, passWideFinds } from '../../../services/revenue-client.js';
+import { checkOutboxAddresses, confirmOutboxAddresses, reviewCampaignEmailPlan, sendOutbox, returnOutboxEmail, editOutboxEmail, deleteOutboxEmails, handProspect, passCandidate, readSegmentSites, getLeadEngine, setSegmentState, suppressContact, liftSuppression, approveSegmentList, reviewSalesFacts, openSalesCampaign, moveSalesCampaign, setAudienceCampaign, changeSalesFact, setLeadKind, setLeadCountry, setLeadSaid, bookLeadCall, markLeadCallShow, cancelLeadCall, setLeadPlan, endLeadPlan, passWideFinds } from '../../../services/revenue-client.js';
 
 export const useLeadEngine = () => {
   const [engine, setEngine] = useState(null);
@@ -107,6 +107,8 @@ export const useLeadEngine = () => {
     endPlan: (row) => press(() => endLeadPlan(row.partner), `Your ${row.partner} plan is ended: it stops counting from today.`),
     passWide: () => press(() => passWideFinds(), (r) => `${Number(r?.passed ?? 0).toLocaleString('en-US')} compan${r?.passed === 1 ? 'y' : 'ies'} from too-wide searches passed over. Each is under PASSED with why.`),
     refileLead: (lead, kind) => press(() => setLeadKind(lead.id, kind), `${lead.name || lead.contact} is now filed under ${kind}.`),
+    // COUNTRY TO CHECK, settled: the operator's deeper look put on record; a place on the never-list is said at once.
+    setCountry: (leadId, country) => press(() => setLeadCountry(leadId, country), (r) => (r.never ? `On record in ${r.name} — ON YOUR NEVER-LIST (${r.never}): its email will not be sent. Delete it.` : `On record in ${r.name}. Its email may be sent now.`)),
     putAudience: (segment, campaign) => press(() => setAudienceCampaign(segment.id, campaign.id), `"${segment.name}" now serves "${campaign.name}".`),
     suppress: (target, reason) => press(() => suppressContact(target.trim(), reason), `${target.trim()} is on the do-not-contact list.`),
     lift: (entry) => press(() => liftSuppression(entry.value), `${entry.value} is off the do-not-contact list. A lead it closed stays closed until you reopen it.`),

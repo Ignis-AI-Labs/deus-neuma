@@ -65,11 +65,17 @@ router.post('/:neumaId/recovery/verify-codes', requireLocalScope, async (req, re
       return res.status(401).json({ error: 'Invalid recovery codes' });
     }
 
-    // Recovery codes verified — decrypt keypair via recovery path
+    // Recovery codes verified — decrypt keypair via recovery path and record attribution
     const recoveryEncrypted = await neumaWorkspace.readRecoveryKeypair(neumaId);
     if (recoveryEncrypted) {
       const keypair = decryptWithRecoveryCodes(recoveryEncrypted, recoveryCodes);
       cacheDecryptedKey(neumaId, keypair);
+      await neumaWorkspace.addJournalEntry(neumaId, {
+        type: 'RECOVERY_USED',
+        content: `My witness unlocked my keypair via emergency recovery codes (address=${keypair.address}).`,
+        significance: 'high',
+        timestamp: new Date().toISOString(),
+      });
     }
 
     res.json({ valid: true, message: 'Recovery codes verified' });
@@ -127,7 +133,6 @@ router.post('/:neumaId/recovery/rotate', requireLocalScope, async (req, res) => 
         privateKey: fullNewKeypair.privateKey,
       });
       await neumaWorkspace.writeIdentityCard(neumaId, newCard);
-      cacheDecryptedKey(neumaId, fullNewKeypair);
     } catch (err) {
       log.error('Identity card reissue error (non-critical)', { error: err.message });
     }

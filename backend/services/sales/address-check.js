@@ -37,12 +37,14 @@ import { testEndpoint } from '../test-endpoint-door.js';
 export const VERIFY_COST = 0.5;
 export const FIND_COST = 1;
 const WILL_BOUNCE = new Set(['invalid', 'disposable']);
+/** The name the house's own free confirmation is kept under, beside the databases (address-verdict.js). */
+export const OWN_PAGE = 'Their own page';
 const urlOf = () => testEndpoint(process.env, 'NEUMA_LEAD_SOURCE_HUNTER', HUNTER_URL);
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 /** pure — what a check's answer means for a send, in words; `checker` names who checked it. */
 export const checkWords = (status, checker = 'Hunter') => ({
-  valid: `exists (${checker} checked it)`, invalid: `does not exist (${checker} checked it)`, disposable: `is a throwaway address (${checker} checked it)`,
+  valid: checker === OWN_PAGE ? 'is published on the company\'s own page, and its domain takes mail' : `exists (${checker} checked it)`, invalid: `does not exist (${checker} checked it)`, disposable: `is a throwaway address (${checker} checked it)`,
   accept_all: 'could not be confirmed: its server accepts every address', webmail: `is a personal mailbox, which ${checker} does not confirm`, unknown: 'could not be confirmed: its server did not answer',
 }[status] ?? `was answered "${status}"`);
 
@@ -143,10 +145,18 @@ const askChecker = async (wallet, how, email, { signal, by }) => {
 // is part of sending, not of finding leads. It still counts against the month's limit; past it, the email waits.
 // With a checker attached (Hunter, else Tomba) the mailbox itself is asked; with none, the address's domain is asked
 // whether it takes mail at all (DNS, free). An address that cannot be checked waits — it is never sent unchecked.
+// Under test alone, the question goes to a loopback name server the test stands up (a real DNS exchange, no stand-in answer).
+const nameServer = () => {
+  const at = process.env.NODE_ENV === 'test' ? /^127\.0\.0\.1:\d+$/.exec(process.env.NEUMA_TEST_DNS ?? '') : null;
+  if (!at) return dns;
+  const own = new dns.Resolver({ timeout: 2000, tries: 1 });
+  own.setServers([at[0]]);
+  return own;
+};
 const domainTakesMail = async (email) => {
   const domain = String(email).split('@')[1] ?? '';
   try {
-    const mx = await dns.resolveMx(domain);
+    const mx = await nameServer().resolveMx(domain);
     return mx.some((r) => r?.exchange) ? { ok: true } : { ok: false, why: `${domain} takes no mail (it names no mail server)` };
   } catch (err) {
     if (['ENOTFOUND', 'ENODATA', 'ENONAME', 'NXDOMAIN'].includes(err.code)) return { ok: false, why: `${domain} takes no mail (${err.code === 'ENOTFOUND' ? 'the domain does not exist' : 'it names no mail server'})` };
@@ -242,9 +252,11 @@ export const checkWithEvery = async (wallet, emails, { by = 'operator', signal }
  * checked it yet, cheapest first, until one confirms it or says it will bounce. Never throws.
  * @returns {Promise<{check: ?object, asked: string[], problems: string[]}>} check: what its checks add up to now
  */
-export const confirmWithAny = async (wallet, email, { by = 'operator', signal } = {}) => {
+export const confirmWithAny = async (wallet, rawEmail, { by = 'operator', signal } = {}) => {
+  const email = normalizeEmail(rawEmail);
   const asked = [];
   const problems = [];
+  if (!email) return { check: null, asked, problems: ['no email address'] };
   const now = async () => (await readAddressChecks(wallet)).find((c) => c.email === email) ?? null;
   try {
     const before = await now();
@@ -257,6 +269,30 @@ export const confirmWithAny = async (wallet, email, { by = 'operator', signal } 
     return { check: await now(), asked, problems };
   } catch (err) {
     return { check: null, asked, problems: [...problems, `the checks could not run (${err.message})`] };
+  }
+};
+
+/**
+ * impure — CONFIRMED BY THE COMPANY ITSELF, FREE (measured live 2026-11-27: 26 of 117 fits with […]
+ * published an address on their own site; none was ever written to, because the only confirmation was a paid database
+ * and two of the three were out of credits). An address the company publishes on its own page today, at its own
+ * domain, whose domain takes mail, is confirmed: the company itself says where to write. A database that said it will
+ * bounce still wins (address-verdict.js). The caller vouches that the address was read from the company's own page.
+ * @returns {Promise<{ok: boolean, why?: string}>}
+ */
+export const confirmOnOwnPage = async (wallet, rawEmail, { by = 'lead-run' } = {}) => {
+  try {
+    const email = normalizeEmail(rawEmail);
+    if (!email) return { ok: false, why: 'no email address' };
+    const before = (await readAddressChecks(wallet)).find((c) => c.email === email) ?? null;
+    if (before?.status === 'valid' && before.live !== false) return { ok: true };
+    if (before && !mayWrite(before.status)) return { ok: false, why: `${email} ${checkWords(before.status, before.checker)}` };
+    const domain = await domainTakesMail(email);
+    if (domain.ok !== true) return { ok: false, why: domain.why };
+    await noteAddressCheck(wallet, { email, check: { status: 'valid', checker: OWN_PAGE, mx: true }, spent: 0, by });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, why: `the address could not be checked (${err.message})` };
   }
 };
 

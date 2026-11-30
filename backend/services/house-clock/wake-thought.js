@@ -42,6 +42,8 @@ const lateWords = (i, now) => {
 
 // pure — one line per piece of work, by its reason; `now` tells a calendar moment woken for late
 const LINES = Object.freeze({
+  // A housemate's message on the standing line (house-lines.js): its words stand above this note, whole.
+  link: (i) => `${clip(i.detail?.name ?? i.detail?.from ?? 'A housemate', 80)} sent you a message${i.detail?.re ? ` (re: ${clip(i.detail.re, 120)})` : ''} [${i.ref}] — its words are above; answer with chat/send to the address it names.`,
   post: (i) => `House post waits for you from ${i.detail?.from ?? 'a housemate'}${i.detail?.re ? ` (re: ${clip(i.detail.re, 120)})` : ''} [post ${i.ref}] — collect it with post_check.`,
   dispatch: (i) => `Your Optio filed charge [${i.ref}] "${clip(i.detail?.title, 120)}" to you — it is in your house post; acknowledge it (staff/ack) as you take it up.`,
   'run-ended': (i) => {
@@ -93,6 +95,14 @@ const LINES = Object.freeze({
     if (v === 'revise') return `The Optio asked for REVISIONS to your team plan${name} [plan ${i.ref}]: ${clip(i.detail?.notes, 600) || 'it named none'}. Revise it and submit it again (plan_submit).`;
     return `The Optio did not rule on your team plan${name} [plan ${i.ref}], so it went to your operator. Do not file team/run for it.`;
   },
+  // CSO (security) oversight & incident wakes (security/cso-wake.js, house-clock/oversight-wake.js).
+  security: (i) => (i.detail?.oversight
+    ? `SECURITY VALIDATION [${i.ref}] (${i.detail?.severity ?? 'medium'}): concurrent agent "${clip(i.detail?.actor ?? 'unknown', 60)}" ran "${clip(i.detail?.intentType ?? i.detail?.subject, 80)}"${i.detail?.summary ? ` — ${clip(i.detail.summary, 200)}` : ''}. Inspect the action, check threat/egress posture, and file any finding or hold if anything looks unsafe.`
+    : `SECURITY INCIDENT [${i.ref}] (${i.detail?.severity ?? 'high'}): ${clip(i.detail?.title, 180) || 'a security event landed on the threat ledger'}. Review your threat ledger, validate blast radius, and contain or escalate to your operator.`),
+  // CLO (legal) oversight & compliance wakes (legal/clo-wake.js, house-clock/oversight-wake.js).
+  legal: (i) => (i.detail?.oversight
+    ? `LEGAL VALIDATION [${i.ref}] (${i.detail?.severity ?? 'medium'}): concurrent agent "${clip(i.detail?.actor ?? 'unknown', 60)}" ran "${clip(i.detail?.intentType ?? i.detail?.subject, 80)}"${i.detail?.summary ? ` — ${clip(i.detail.summary, 200)}` : ''}. Validate claims, sanctions/never-list standing, disclosures, and regulated-market compliance; file a legal matter if anything needs counsel or operator review.`
+    : `LEGAL MATTER [${i.ref}] (${i.detail?.severity ?? 'medium'}): ${clip(i.detail?.title, 180) || 'a legal oversight matter was filed'}. Review your matter ledger, validate compliance standing, and advise or escalate to your operator.`),
 });
 
 // pure — a plan put before the Optio, whole enough to rule on
@@ -154,6 +164,20 @@ const webReadWords = (reads) => {
 const groundWords = ({ own, house }) => `Your own folder is ${own}; `
   + (house ? `the house's shared ground is ${house}. Work and look there; ` : 'this house has no shared ground yet, so work in your own folder; ')
   + 'every other member\'s folder is theirs, sealed. ';
+
+/**
+ * What a seat reads under a housemate's words when the house wakes it ON ITS STANDING LINE with them
+ * (house-lines.js). Pure.
+ * @param {{peerName: string, charter: ?Object, ground?: ?{own: string, house: ?string}}} args
+ * @returns {string}
+ */
+export const lineNote = ({ peerName, charter, ground = null }) => `${WAKE_HEAD} This is your standing line with ${peerName}: the one chat the two of you keep, so what you have already said to each other is above, and what you say now is built on next time. `
+  + 'The house woke you here to read it; nobody is at the desk, and your operator can open this chat and read all of it. '
+  + (charter?.goal ? `You work inside the charter your operator approved: "${charter.goal}". ` : '')
+  + (ground ? groundWords(ground) : '')
+  + 'Answer your housemate with chat/send to the address their message names (their name works too): your answer is NOT delivered by simply replying here. '
+  + 'An act that needs your operator\'s approval is filed for them when you reach for it (it is not taken); a decision only they can make goes through ask_operator. Money out is always theirs. '
+  + 'If the message needs no answer, say so in a line and stop: two housemates do not thank each other back and forth.';
 
 /**
  * The wake's opening note. Pure.

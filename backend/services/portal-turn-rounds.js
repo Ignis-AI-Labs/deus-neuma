@@ -48,7 +48,10 @@ import {
   processToolCalls,
   roundActs as _roundActs,
 } from './portal-tool-loop.js';
-import { roundSpeechRepeats, SPEECH_LOOP_CLOSE, SPEECH_REPEAT_WINDOW, ROUND_CAP_CLOSE } from './portal-tool-epochs.js';
+import {
+  roundSpeechRepeats, SPEECH_LOOP_CLOSE, SPEECH_REPEAT_WINDOW, ROUND_CAP_CLOSE,
+  nextUnproductiveRounds, isSilentSpinStalled, SILENT_SPIN_CLOSE,
+} from './portal-tool-epochs.js';
 import { openTurnOperations } from './turn-operation-checkpoint.js';
 import { notifyOperator } from './notification-bus.js';
 import { KIND, STANDING } from '../../core/runtime/notification-record.js';
@@ -200,11 +203,8 @@ export const runToolRounds = async ({
     // twice; a held call is answered with a redirect (#531, 2026-09-20), and
     // the turn continues — no round count closes it here.
     const turnToolEpochs = await openTurnOperations(connection, take);
-    // THE SPEECH-LOOP GUARD (portal-tool-epochs.js, 2026-09-15): consecutive
-    // rounds that say the same words while the world stands still. Covers the
-    // fresh-but-failing loop shape (a new render kit each retry — never a
-    // held repeat) the held-call redirect cannot see.
     let speechRepeatRounds = 0;
+    let unproductiveRounds = 0;
     let recentRoundSpeech = [];
     // Every provider round is authoritative for that round, INCLUDING null —
     // the last round's count IS the live context (the witness seat's law).
@@ -347,13 +347,10 @@ export const runToolRounds = async ({
       });
       if (toolResults.length === 0 && researchNextStep(connection, { messages, roundResponse }) === 'continue') continue; // back to the work, or to the report
       if (toolResults.length === 0 || callerYielded(connection)) break;
-      // THE SPEECH-LOOP GUARD: no act moved the world (epoch unmoved — a
-      // fresh-but-failing call, an error, a denial) AND the round said the
-      // same thing as one of the last few, verbatim or paraphrased. Once is
-      // ordinary; twice running is the Qwen3.8 incident in round form.
       const worldMoved = turnToolEpochs.epoch > epochBefore;
       speechRepeatRounds = (!worldMoved && roundSpeechRepeats(recentRoundSpeech, roundResponse))
         ? speechRepeatRounds + 1 : 0;
+      unproductiveRounds = nextUnproductiveRounds(unproductiveRounds, { worldMoved, results: toolResults });
       recentRoundSpeech = [...recentRoundSpeech, roundResponse].slice(-SPEECH_REPEAT_WINDOW);
       // THE SUPERVISOR'S EVIDENCE (L1): what this round did, bounded to the
       // window the detectors read. Productive = the world moved (an
@@ -442,15 +439,12 @@ export const runToolRounds = async ({
           ? `${JSON.stringify(baseExchange)}${sight.note ? `\n\n${sight.note}` : ''}`
           : `${roundResponse}\n\n${followUp}${sight.note ? `\n\n${sight.note}` : ''}`,
       }));
-      // THE SPEECH-LOOP GUARD closes on its own evidence: two rounds of
-      // identical words with no world movement. A held-call spin is NOT this
-      // guard's business anymore (#531, 2026-09-20): each held call carries
-      // its redirect in the result, and the turn runs on.
-      if (speechRepeatRounds >= 2) {
-        log.warn('rounds repeating the same speech without progress', {
-          name: companionName, round: round + 1, speechRepeatRounds,
+      if (speechRepeatRounds >= 2 || isSilentSpinStalled(unproductiveRounds)) {
+        const silentSpin = speechRepeatRounds < 2;
+        log.warn(silentSpin ? 'silent-spin tool loop stalled without progress' : 'rounds repeating the same speech without progress', {
+          name: companionName, round: round + 1, speechRepeatRounds, unproductiveRounds,
         });
-        await closeWithNote(SPEECH_LOOP_CLOSE);
+        await closeWithNote(silentSpin ? SILENT_SPIN_CLOSE : SPEECH_LOOP_CLOSE);
         break;
       }
       // THE FOLD (working-context.js): past the platform's one boundary, aged

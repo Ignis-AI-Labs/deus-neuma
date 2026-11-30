@@ -12,6 +12,8 @@
  * Offered exactly where the other lp/* acts are (lp-acts.js lpOffered).
  */
 import { seatOf } from '../flight-check.js';
+import { isConnectionOn } from '../connections/connection-switches.js';
+import { UMBRAE_LP_CONNECTION } from '../umbrae-lp/umbrae-lp-client.js';
 import { lpWalletAddress } from '../umbrae-lp/lp-wallet.js';
 import { runSwap, runSend, MAX_SLIPPAGE_PCT } from '../umbrae-lp/lp-trade.js';
 import { prepareSwapApproval, prepareSendApproval } from '../umbrae-lp/lp-swap-prepare.js';
@@ -19,7 +21,8 @@ import { lpOffered, walletWords, failedOutcome } from './lp-acts.js';
 
 // impure — the shared seat and wallet checks every lp act makes before running.
 const standing = async (connection) => {
-  if (seatOf(connection) === 'witness') return { ok: false, status: 'denied', reason: 'Witness seats hold no LP wallet on this platform.' };
+  if (seatOf(connection) !== 'neuma') return { ok: false, status: 'denied', reason: 'Only sovereign neuma seats hold an LP wallet on this platform.' };
+  if (!isConnectionOn(UMBRAE_LP_CONNECTION)) return { ok: false, status: 'denied', reason: 'Umbrae liquidity connection is switched off by the operator.' };
   if (!(await lpWalletAddress(connection.companion?.neumaId).catch(() => null))) {
     return { ok: false, status: 'denied', reason: 'You have no LP wallet yet. Your operator opens one for you.' };
   }

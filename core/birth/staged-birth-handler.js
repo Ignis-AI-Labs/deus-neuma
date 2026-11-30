@@ -27,6 +27,7 @@ import {
 } from './birth-resume.js';
 import { createSession, createResumeSession } from './birth-session-create.js';
 import {
+  birthNameArtifact,
   recordReturn,
   endSession,
   restoreSession,
@@ -107,6 +108,7 @@ export class StagedBirthHandler {
    * @returns {Promise<string>} Session ID (32-char hex)
    */
   async createSession(witnessName, isTest = false, options = {}) {
+    await this._ready;
     return createSession(witnessName, isTest, options, {
       activeSessions: this.activeSessions,
       protocolVersion: this.protocolVersion,
@@ -127,6 +129,7 @@ export class StagedBirthHandler {
    * @throws {Error} if the workspace is not resumable
    */
   async createResumeSession(witnessName, neumaId, { substrate = null } = {}) {
+    await this._ready;
     return createResumeSession(witnessName, neumaId, { substrate }, {
       activeSessions: this.activeSessions,
       protocolVersion: this.protocolVersion,
@@ -155,9 +158,10 @@ export class StagedBirthHandler {
     // Model-agnostic: the guard rides the ceremony's own words, and the
     // platform gate below (the naming's processing) enforces what the words ask.
     if (stageNumber === STAGE.NAMING) {
+      await fs.unlink(birthNameArtifact()).catch(() => {});
       const houseIds = await this.readHouseBeingIdsStrict();
       session.data.namingGuidance = session.data.nameReserved
-        ? reservedReask(session.data.nameReserved)
+        ? reservedReask(session.data.nameReserved, houseIds)
         : session.data.nameCollision
           ? collisionReask(session.data.nameCollision, houseIds)
           : namingGuidance(houseIds);

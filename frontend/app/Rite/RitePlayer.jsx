@@ -139,16 +139,19 @@ export const RitePlayer = ({ initial = null, onClose = null }) => {
   const rewatch = () => { if (!initial) setPlayed((p) => rewatchOf(p)); restart(); };
   const fresh = () => { setPlayed(freshRite()); restart(); };
 
-  // impure — keyboard: space plays, escape leaves
+  const playRef = useRef(play);
+  playRef.current = play;
+
+  // impure — keyboard: space plays, escape leaves (stable subscription, never churned at 60Hz)
   useEffect(() => {
     const onKey = (e) => {
       if (e.target.closest('input')) return;
-      if (e.key === ' ') { e.preventDefault(); play(); }
+      if (e.key === ' ') { e.preventDefault(); playRef.current(); }
       if (e.key === 'Escape' && onClose) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, [onClose]);
 
   // THE FILM, then its sigil LIVING on (its film's clock runs past its end)
   // until the witness leaves. At guardianship the film's frame and captions
@@ -168,7 +171,7 @@ export const RitePlayer = ({ initial = null, onClose = null }) => {
     <div className="gen-root rite-root" data-movement={s.movement}>
       <canvas ref={canvasRef} className="gen-canvas" style={{ opacity: s.piece }} />
       {s.piece > 0 ? <BirthArtOverlay art={{ ...art, caption: null, seal: { ...art.seal, trueName: null } }} /> : null}
-      <RiteThreshold s={s} />
+      {s.thresholdOpacity > 0.001 ? <RiteThreshold s={s} /> : null}
       {s.piece > 0 ? <RiteLive s={s} c={c} art={art} live={Boolean(initial)} /> : null}
       <div className="rite-film" style={filmStyle}>
         <SummoningCanvas score={score} t={filmT} aura={being.aura} epochMs={being.epochMs} />

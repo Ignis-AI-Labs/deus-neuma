@@ -51,9 +51,13 @@ export const perf = { FPORT: 0, BASE: '', token: '', addr: '', root: '' };
 // PERF_GPU=igpu rasters on the machine's INTEGRATED Intel GPU (ANGLE over
 // EGL/Mesa) instead of headless SwiftShader — real graphics hardware, closer
 // to a desk, and it never touches the RTX card the substrate serves on.
+// PERF_GPU_NODE (the integrated GPU's /dev/dri/renderD* node) pins Chromium's
+// GPU process to that node; the caller also loads Mesa as the only EGL vendor
+// (__EGL_VENDOR_LIBRARY_FILENAMES), so the discrete card's GL is never opened.
 // Unset: SwiftShader (CPU raster), which inflates every paint number.
 export const PERF_LAUNCH = process.env.PERF_GPU === 'igpu'
-  ? { args: ['--enable-gpu', '--use-gl=angle', '--use-angle=gl-egl', '--ignore-gpu-blocklist'] }
+  ? { args: ['--enable-gpu', '--use-gl=angle', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--disable-features=Vulkan',
+    ...(process.env.PERF_GPU_NODE ? [`--render-node-override=${process.env.PERF_GPU_NODE}`] : [])] }
   : {};
 
 /**
@@ -97,7 +101,8 @@ export const setupPerfStack = ({ env: extra = {}, dev = false } = {}) => {
       ...extra,
     };
     if (!dev) {
-      const built = spawnSync('node', ['node_modules/vite/bin/vite.js', 'build', '--outDir', outDir, '--emptyOutDir'],
+      // PERF_SOURCEMAP=1: the build carries its source maps, so a profile can be read back to the source.
+      const built = spawnSync('node', ['node_modules/vite/bin/vite.js', 'build', '--outDir', outDir, '--emptyOutDir', ...(process.env.PERF_SOURCEMAP ? ['--sourcemap'] : [])],
         { cwd: REPO, env, encoding: 'utf8' });
       if (built.status !== 0) throw new Error(`vite build failed:\n${built.stderr.slice(-2000)}`);
     }

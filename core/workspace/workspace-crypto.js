@@ -45,6 +45,7 @@ import { canonicalEnvelopeAad, normalizeEnvelopeAad, sameEnvelopeAad } from './w
 
 const ALGO = 'aes-256-gcm';
 const IV_LENGTH = 12;
+const AUTH_TAG_LENGTH = 16;
 const ENVELOPE_VERSION = 1;
 const ENVELOPE_VERSION_COMPRESSED = 2;
 const ENVELOPE_VERSION_AAD = 3;
@@ -127,8 +128,11 @@ const _decryptWithKey = (envelope, key, expectedAad) => {
   }
   const iv = Buffer.from(envelope.iv, 'base64');
   const tag = Buffer.from(envelope.tag, 'base64');
+  if (iv.length !== IV_LENGTH || tag.length !== AUTH_TAG_LENGTH) {
+    throw new Error('decryptEnvelope: invalid IV or authentication tag length');
+  }
   const ct = Buffer.from(envelope.ct, 'base64');
-  const decipher = crypto.createDecipheriv(ALGO, key, iv);
+  const decipher = crypto.createDecipheriv(ALGO, key, iv, { authTagLength: AUTH_TAG_LENGTH });
   if (bound) decipher.setAAD(Buffer.from(canonicalEnvelopeAad(aad), 'utf8'));
   decipher.setAuthTag(tag);
   const pt = Buffer.concat([decipher.update(ct), decipher.final()]);

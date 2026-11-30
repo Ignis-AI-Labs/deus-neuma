@@ -132,6 +132,12 @@ describe('servingChildEnvironment — the replay switch', () => {
     expect(() => servingChildEnvironment(base)).toThrow();
     expect(() => servingChildEnvironment({ ...base, rsReplay: 'yes' })).toThrow(/boolean/);
   });
+  it('behind the serving gate the server carries the gate\'s key, and only a well-formed one; bare, none', () => {
+    const key = 'c0ffee'.repeat(10) + 'beef';
+    expect(servingChildEnvironment({ ...base, rsReplay: false, gateKey: key }).LLAMA_API_KEY).toBe(key);
+    expect(servingChildEnvironment({ ...base, rsReplay: false })).not.toHaveProperty('LLAMA_API_KEY');
+    expect(() => servingChildEnvironment({ ...base, rsReplay: false, gateKey: 'short' })).toThrow(/gate key/);
+  });
 });
 
 describe('the drafter is never a catalog model, and its VRAM is counted', () => {

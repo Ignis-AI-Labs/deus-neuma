@@ -191,7 +191,9 @@ const _withSession = (credentials, { signal, write = false } = {}, work) => new 
     // A read opens the inbox read-only; only the label work (write) opens it to change.
     const examine = await exec(write ? 'SELECT INBOX' : 'EXAMINE INBOX');
     if (!examine.ok) return finish({ ok: false, detail: `could not open INBOX: ${examine.status.slice(0, 120)}` });
-    const result = await work(exec);
+    const uvLine = examine.responses.find((r) => /\[UIDVALIDITY (\d+)\]/i.test(r.text));
+    const uidValidity = uvLine ? parseInt(uvLine.text.match(/\[UIDVALIDITY (\d+)\]/i)[1], 10) : null;
+    const result = await work(exec, { uidValidity });
     await exec('LOGOUT').catch(() => {});
     return finish(result);
   });
@@ -206,15 +208,18 @@ const _withSession = (credentials, { signal, write = false } = {}, work) => new 
  *   |{ok: false, detail: string}>}
  */
 // impure — network
-export const listInbox = (credentials, { limit, signal, max = INBOX_MAX_MESSAGES } = {}) => {
+export const listInbox = (credentials, { limit, signal, max = INBOX_MAX_MESSAGES, sinceUid = null } = {}) => {
   // `max`: a scan for missed leads reads further back than a look at the inbox (envelopes only, never bodies).
   const take = Math.min(Math.max(parseInt(limit, 10) || 10, 1), Math.min(Math.max(max, 1), SCAN_MAX_MESSAGES));
-  return _withSession(credentials, { signal }, async (exec) => {
+  return _withSession(credentials, { signal }, async (exec, { uidValidity = null } = {}) => {
     const search = await exec('UID SEARCH ALL');
     if (!search.ok) return { ok: false, detail: `inbox search failed: ${search.status.slice(0, 120)}` };
     const uids = parseSearchUids(search.responses);
-    if (uids.length === 0) return { ok: true, total: 0, messages: [] };
-    const wanted = uids.slice(-take);
+    if (uids.length === 0) return { ok: true, total: 0, uidValidity, messages: [] };
+    // When draining from a saved lastUid, take the OLDEST unseen batch first so large reply/bounce bursts never skip messages.
+    const unseen = Number.isInteger(sinceUid) && sinceUid > 0 ? uids.filter((u) => u > sinceUid) : null;
+    const wanted = unseen ? unseen.slice(0, take) : uids.slice(-take);
+    if (!wanted.length) return { ok: true, total: uids.length, uidValidity, messages: [] };
     const fetch = await exec(
       `UID FETCH ${wanted.join(',')} (FLAGS BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID)])`,
     );
@@ -222,7 +227,7 @@ export const listInbox = (credentials, { limit, signal, max = INBOX_MAX_MESSAGES
     const messages = parseFetchItems(fetch.responses)
       .map(({ uid, seen, payload }) => ({ uid, seen, ...parseEnvelope(payload) }))
       .sort((a, b) => b.uid - a.uid);
-    return { ok: true, total: uids.length, messages };
+    return { ok: true, total: uids.length, uidValidity, messages };
   });
 };
 

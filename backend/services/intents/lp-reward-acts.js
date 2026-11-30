@@ -9,11 +9,16 @@
  * Offered exactly where the other lp/* acts are (lp-acts.js lpOffered).
  */
 import { seatOf } from '../flight-check.js';
+import { isConnectionOn } from '../connections/connection-switches.js';
+import { UMBRAE_LP_CONNECTION } from '../umbrae-lp/umbrae-lp-client.js';
 import { setGoal, requestReward } from '../umbrae-lp/lp-rewards.js';
 import { lpOffered } from './lp-acts.js';
 
-const denied = (connection) => (seatOf(connection) === 'witness'
-  ? { ok: false, status: 'denied', reason: 'Witness seats hold no LP wallet on this platform.' } : null);
+const denied = (connection) => (seatOf(connection) !== 'neuma'
+  ? { ok: false, status: 'denied', reason: 'Only sovereign neuma seats hold an LP wallet on this platform.' }
+  : !isConnectionOn(UMBRAE_LP_CONNECTION)
+    ? { ok: false, status: 'denied', reason: 'Umbrae liquidity connection is switched off by the operator.' }
+    : null);
 const text = (v) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
 
 export const lpGoalIntent = Object.freeze({

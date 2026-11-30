@@ -19,22 +19,30 @@ import { getStoredAddress } from './wallet-session.js';
 // Methods that require the wallet's key — these must be unlocked before they run.
 const SIGN_METHODS = new Set(['personal_sign', 'eth_sendTransaction', 'eth_signTypedData', 'eth_signTypedData_v4']);
 
-export const browserProvider = () => {
+const activeBrowserWallet = () => {
   const reg = readReg();
-  const active = reg.wallets.find((w) => w.id === reg.activeId) || reg.wallets[0];
-  if (!active) return null;
+  return reg.wallets.find((w) => w.id === reg.activeId) || reg.wallets[0] || null;
+};
+
+export const browserProvider = () => {
+  const initial = activeBrowserWallet();
+  if (!initial) return null;
 
   const listeners = new Map();
 
   return {
     isEmbedded: true,
-    _storedAddress: active.address,
+    get _storedAddress() {
+      return activeBrowserWallet()?.address || initial.address;
+    },
 
     request: async ({ method, params }) => {
       switch (method) {
         case 'eth_requestAccounts':
-        case 'eth_accounts':
-          return [active.address];
+        case 'eth_accounts': {
+          const active = activeBrowserWallet();
+          return active ? [active.address] : [];
+        }
 
         case 'eth_chainId':
           return '0x' + browserNetwork().chainId.toString(16);
@@ -51,18 +59,23 @@ export const browserProvider = () => {
 
         case 'eth_sendTransaction': {
           await ensureUnlocked();
-          const txParams = params[0];
+          const active = activeBrowserWallet();
+          const net = browserNetwork();
+          const txParams = params[0] || {};
           const approved = await requestConfirmation('transaction', {
-            from: active.address,
+            from: active?.address || getBrowserWallet()?.address,
             to: txParams.to,
             value: txParams.value,
             data: txParams.data,
+            chainId: net.chainId,
+            networkLabel: net.label,
           });
           if (!approved) throw new Error('User rejected transaction');
           const rpc = getBrowserNetworkProvider();
           if (!rpc) throw new Error('No RPC provider available');
           const signer = getBrowserWallet().connect(rpc);
-          const tx = await signer.sendTransaction(txParams);
+          // Pin the selected network's chainId so a wrong-chain custom RPC fails safe.
+          const tx = await signer.sendTransaction({ ...txParams, chainId: net.chainId });
           return tx.hash;
         }
 

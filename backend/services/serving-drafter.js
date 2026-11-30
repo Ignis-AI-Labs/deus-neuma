@@ -16,8 +16,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-/** Draft tokens per step: the drafter's block of 8 minus the verified one. */
-export const DFLASH_DRAFT_N_MAX = 7;
+/**
+ * Draft tokens per step: 6 draft + 1 current = 7 verify rows, staying inside
+ * CUDA's MMVQ kernel (rows <= 7) instead of crossing the rows > 7 cliff into
+ * slower MMQ (measured on RTX PRO 6000 Blackwell: 127.22 vs 120.83 tok/s, +5.3%
+ * overall / +22.6% prose, 100% lossless target distribution).
+ */
+export const DFLASH_DRAFT_N_MAX = 6;
 const REPLAY_MARKER = Buffer.from('LLAMA_RS_REPLAY');
 const LIB_READ_MAX = 64 * 1024 * 1024;
 const LIBLLAMA = /^libllama\.so(\.\d+)*$/;

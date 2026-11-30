@@ -30,9 +30,9 @@ export const firstEmailScreen = ({ lead, prospect, segment, segments = [], never
   if (segment.state !== 'approved') return `"${segment.name}" is ${segment.state}, not approved — the operator approves an audience before anyone in it is written to`;
   const unmet = requiredRefusal(segment, prospect, segments);
   if (unmet) return unmet;
-  if (!(prospect.match >= 2)) {
+  if (!(prospect.match >= 2) || (prospect.fit?.length && (prospect.fit[0]?.score ?? 0) < 3)) {
     return prospect.fit?.length
-      ? `${prospect.name || who}'s company was scored NO MATCH for "${segment.name}" — it is not written to for it. If it fits another audience, put it there (sales/place) and score it for that one`
+      ? `${prospect.name || who}'s company did not meet the defining first sign for "${segment.name}" — it is not written to for it. If it fits another audience, put it there (sales/place) and score it for that one`
       : `${prospect.name || who}'s company was put under "${segment.name}" and never scored for it — score it now from its own pages: sales/prospect {segment: "${segment.id}", companies: [{domain: "${prospect.domain ?? '…'}", name, country, scores, source${segment.required?.length ? ', proofs' : ''}}]}. A first email is written only to a company scored a fit`;
   }
   // WHERE THE COMPANY IS. Two rules, and "not known" breaks neither (Design note, 2026-11-22: […]): the house's NEVER-LIST, kept by its legal office, holds for

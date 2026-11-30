@@ -80,12 +80,12 @@ const HolderChooser = ({ holder, busy, onBind, onRelease }) => (
   <div className="ps-drawer" role="group" aria-label="choose the holder">
     <span className="ps-drawer-k">MARKETING SEATS — only these may hold it</span>
     <div className="ps-choices">
-      {holder.offered.map((c) => {
+      {holder.offered.filter((c) => !c.witness).map((c) => {
         const on = holder.holder?.neumaId === c.neumaId;
         return (
           <button key={c.neumaId} type="button" className={`ps-choice${on ? ' is-on' : ''}`} aria-pressed={on}
             disabled={busy || on} onClick={() => onBind(c.neumaId)}>
-            <b>{c.name}</b><span>{c.witness ? `${c.seat} · WITNESS` : c.seat}</span>
+            <b>{c.name}</b><span>{c.seat}</span>
           </button>
         );
       })}

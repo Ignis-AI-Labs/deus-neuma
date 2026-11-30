@@ -52,7 +52,8 @@ export const normalizePatch = (raw = {}) => {
   return patch;
 };
 
-const mediaEqual = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
+const mediaKey = (list) => JSON.stringify((list || []).map((m) => ({ path: m?.path ?? '', alt: String(m?.alt || '') })));
+const mediaEqual = (a, b) => mediaKey(a) === mediaKey(b);
 
 /**
  * The decision behind every edit (pure): what would change, what each field

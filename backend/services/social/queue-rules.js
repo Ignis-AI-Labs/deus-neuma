@@ -31,7 +31,7 @@ const QUEUE_TEXT_MAX = 4000;
 export const duePosts = (entries, nowMs) => {
   const byId = new Map((entries || []).map((e) => [e.id, e]));
   return entries.filter((e) => {
-    if (e.status !== 'approved') return false;
+    if (e.status !== 'approved' || e.placeholder) return false;
     // THE REPLY CLOCK LAW (ruling, 2026-08-06): a reply is never the scheduler's
     // to send — approval itself fires it (claimReplyForSend on the approval
     // call). An `approved` reply here is a pre-law legacy entry; the tick's

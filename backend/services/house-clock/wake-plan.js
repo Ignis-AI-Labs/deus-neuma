@@ -48,7 +48,7 @@ const PLAN_ID = /^plan-[a-f0-9]{12}$/;
 const planFile = (wallet, id) => path.join(clockDir(wallet), 'plans', `${id}.json`);
 
 const ungroupedStanding = (runs, lead, cap) => {
-  const n = runs.filter((r) => r.lead === lead).length;
+  const n = runs.filter((r) => (typeof r.lead === 'string' ? r.lead : r.lead?.neumaId) === lead).length;
   return { id: null, name: 'runs outside an open programme', goal: '', n, of: cap, left: Math.max(0, cap - n) };
 };
 
@@ -74,7 +74,8 @@ export const planRouting = ({ charter, lead, officer, steps, strayWorkspace = nu
   // An approved workspace becomes every member's write root: only the operator widens the house's reach.
   if (strayWorkspace) return { to: 'operator', why: `the plan names a workspace outside the house's ground (${strayWorkspace})` };
   if (officer !== lead) return { to: 'optio' };
-  if (steps.some((s) => s.neumaId === officer)) return { to: 'operator', why: 'the plan gives the Optio steps of her own, and the Optio never approves her own work' };
+  // CoS may include its own assembly/review step in a multi-member plan; only solo self-only plans pause for operator review.
+  if (steps.every((s) => s.neumaId === officer)) return { to: 'operator', why: 'the plan assigns every step to the Optio alone — the operator approves solo Optio work' };
   return { to: 'charter' };
 };
 

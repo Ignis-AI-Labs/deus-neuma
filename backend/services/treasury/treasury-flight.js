@@ -58,7 +58,8 @@ export const treasuryMarks = ({ officer, officerName, lanes, capEth, rawSigningR
   const loose = lanes.filter((l) => l.thresholdEth > 0);
   const recipients = lanes.reduce((n, l) => n + l.allowlistCount, 0);
   const orphans = lanes.flatMap((l) => l.records
-    .filter((r) => r.status === 'executing' && nowMs - Date.parse(r.approvalStartedAt || r.requestedAt) > ORPHAN_AFTER_MS)
+    .filter((r) => r.status === 'uncertain'
+      || (r.status === 'executing' && nowMs - Date.parse(r.approvalStartedAt || r.requestedAt) > ORPHAN_AFTER_MS))
     .map((r) => ({ lane: l, record: r })));
   const pending = lanes.reduce((n, l) => n + l.records.filter((r) => r.status === 'pending').length, 0);
   const bare = lanes.filter((l) => l.custody === 'bare');

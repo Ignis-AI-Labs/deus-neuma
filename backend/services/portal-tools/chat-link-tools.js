@@ -11,6 +11,7 @@
  */
 import { gateAct } from '../act-gate.js';
 import { chatLinkDoors } from '../chat-link.js';
+import { getSeatedCos } from '../staff/cos-authority.js';
 import { sendToolEvent } from './tool-events.js';
 
 const OPEN_CHATS_TOOL = Object.freeze({
@@ -47,12 +48,26 @@ export const handleOpenChats = async (ws, connection, neumaPolicy, toolMode) => 
     sendToolEvent(ws, companion, { tool, status: 'error', summary: 'open_chats: not an open chat', detail: error });
     return { tool, status: 'error', error };
   }
-  const rows = await doors.openChats(connection);
+  const allRows = await doors.openChats(connection);
+  const officer = await getSeatedCos(connection.walletAddress);
+  const isCos = Boolean(officer?.laneId && officer.laneId === companion?.neumaId);
+  // CoS sees every open chat in the house; non-CoS seats only see the CoS's open chat(s) (upward bridge).
+  const rows = isCos ? allRows : officer?.laneId ? allRows.filter((r) => String(r.chat || '').startsWith(`${officer.laneId}:`)) : [];
   sendToolEvent(ws, companion, { tool, status: 'ok', summary: `open chats: ${rows.length}` });
-  if (!rows.length) return { tool, status: 'ok', content: 'No other chat is open in your house right now.' };
+  if (!rows.length) {
+    return {
+      tool,
+      status: 'ok',
+      content: isCos
+        ? 'No other chat is open in your house right now.'
+        : officer?.laneId
+          ? `No open chat for Chief of Staff (${officer.laneId}) right now — you can still message ${officer.laneId} on your standing line via chat/send or house/post.`
+          : 'No Chief of Staff is seated in this house — only the Chief of Staff bridges chats between seats.',
+    };
+  }
   return {
     tool,
     status: 'ok',
-    content: [`${rows.length} other chat(s) open in your house (address: being, title, state). Message one with chat/send.`, ...rows.map(chatLine)].join('\n'),
+    content: [`${rows.length} reachable open chat(s) in your house (address: being, title, state). Message one with chat/send.`, ...rows.map(chatLine)].join('\n'),
   };
 };

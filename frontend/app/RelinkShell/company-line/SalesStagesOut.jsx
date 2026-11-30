@@ -11,7 +11,7 @@ import { getLeadMail } from '../../../services/revenue-client.js';
 import { Outbox } from './Outbox.jsx';
 import { rowStatus, sourceWords } from './people-view.js';
 import { UPKEEP_WORDS } from './lead-engine-view.js';
-import { draftsIn, readyRows, sentRows, replyRows, closedRows, saidLabel, callWords, pipelineOf, messagesOf, channelOf, answerOf, isAutoReply, ALL } from './sales-pipeline-view.js';
+import { draftsIn, readyRows, restingRows, sentRows, replyRows, closedRows, saidLabel, callWords, pipelineOf, messagesOf, channelOf, answerOf, isAutoReply, ALL } from './sales-pipeline-view.js';
 import { foundByWords } from './sales-sources-view.js';
 
 const day = (at) => (at ? String(at).slice(0, 10) : '—');
@@ -41,13 +41,13 @@ const outCount = (engine, l) => messagesOf(engine, l).filter((m) => m.way === 'o
 const lastOut = (engine, l) => [...messagesOf(engine, l)].reverse().find((m) => m.way === 'out')?.at ?? null;
 
 /** EMAILS — the outbox for the campaign in view; and what is still to be written, which is the seat's. */
-export const EmailsStage = ({ engine, view, busy, onSend, onReturn, onEdit, onDelete, sending = null, onStop, onClear, onCheck = null, onConfirm = null, onSendAnyway = null }) => {
-  const toWrite = pipelineOf({ engine, view }).find((s) => s.id === 'emails').lines[0];
+export const EmailsStage = ({ engine, view, busy, onSend, onReturn, onEdit, onDelete, sending = null, onStop, onClear, onCheck = null, onConfirm = null, onSendAnyway = null, onCountry = null }) => {
+  const toWrite = `${Number(pipelineOf({ engine, view }).find((s) => s.id === 'emails').toWrite).toLocaleString('en-US')} TO WRITE`;
   return (
     <>
       <SendPace engine={engine} />
       <p className="spl-note label-data" data-emails-to-write="">{toWrite} — YOUR SALES MEMBER WRITES THEM AND STAGES EACH HERE</p>
-      <Outbox outbox={engine.outbox ? { ...engine.outbox, drafts: draftsIn(engine, view) } : null} leads={engine.leads ?? []} busy={busy} onSend={onSend} onReturn={onReturn} onEdit={onEdit} onDelete={onDelete} sending={sending} onStop={onStop} onClear={onClear} checks={engine.checks ?? {}} checkers={engine.checkers ?? []} onCheck={onCheck} onConfirm={onConfirm} onSendAnyway={onSendAnyway} />
+      <Outbox outbox={engine.outbox ? { ...engine.outbox, drafts: draftsIn(engine, view) } : null} leads={engine.leads ?? []} busy={busy} onSend={onSend} onReturn={onReturn} onEdit={onEdit} onDelete={onDelete} sending={sending} onStop={onStop} onClear={onClear} checks={engine.checks ?? {}} checkers={engine.checkers ?? []} onCheck={onCheck} onConfirm={onConfirm} onSendAnyway={onSendAnyway} onCountry={onCountry} />
     </>
   );
 };
@@ -200,12 +200,28 @@ export const ReadyStage = ({ engine, view }) => (
         { head: 'ADDRESS', cell: (l) => l.contact, exact: true },
         { head: 'KIND', cell: (l) => (l.general ? 'GENERAL MAILBOX' : 'NAMED PERSON'), tone: (l) => (l.general ? 'dim' : 'on') },
         { head: 'CONFIRMED', cell: (l) => (l.check?.status === 'valid' ? `VALID · ${String(l.check.checker ?? '').toUpperCase()}` : l.check ? String(l.check.status).toUpperCase() : 'NOT CHECKED'), tone: (l) => (l.check?.status === 'valid' ? 'on' : 'alert') },
-        { head: 'COUNTRY', cell: (l) => (l.origin?.countryOpen ? 'TO FIND' : l.origin?.country ?? '—'), tone: (l) => (l.origin?.countryOpen ? 'alert' : undefined) },
+        { head: 'COUNTRY', cell: (l) => (l.origin?.countryOpen ? 'TO CHECK' : l.origin?.country ?? '—'), tone: (l) => (l.origin?.countryOpen ? 'alert' : undefined) },
         ...campaignColumn(view),
         { head: 'AUDIENCE', cell: (l) => l.origin?.audience ?? '—' },
         { head: 'FOUND BY', cell: (l) => foundByWords(l) },
         { head: 'FILED', cell: (l) => day(l.updatedAt), sort: (l) => String(l.updatedAt ?? '') },
+        { head: 'NEXT', cell: (l) => (l.rests ? `BY HAND — ${l.rests.words}` : 'A LEAD RUN WRITES IT'), tone: (l) => (l.rests ? 'alert' : 'dim') },
       ]} />
-    <p className="spl-note label-data">THESE ARE DONE BEING FOUND AND CHECKED. NEXT FOR EACH: YOUR SALES MEMBER WRITES ITS RESEARCH AND ITS FIRST EMAIL, WHICH THEN WAITS FOR YOU UNDER EMAILS. A LEAD MARKED COUNTRY TO FIND IS KEPT, AND NO EMAIL IS WRITTEN TO IT UNTIL ITS COUNTRY IS KNOWN.</p>
+    {restingRows(engine, view).length ? (
+      <Fold id="ready-at-rest" title="AT REST — NO RUN WRITES TO THESE" stats={[`${restingRows(engine, view).filter((l) => l.why === 'NOT A MATCH').length} NOT A MATCH`, `${restingRows(engine, view).filter((l) => l.why === 'NO ADDRESS').length} NO ADDRESS`]} level={2}>
+        <Sheet label="leads at rest, each with why" rows={restingRows(engine, view)} rowKey={(l) => l.id} rowName={(l) => l.name || l.contact} rowAttrs={(l) => ({ 'data-lead-id': l.id, 'data-rests': l.rests.why })}
+          detail={(l) => <Thread engine={engine} lead={l} />} detailLabel={(l) => `what is on record with ${l.name || l.contact}`}
+          columns={[
+            { head: 'PERSON', cell: (l) => l.name || l.contact },
+            { head: 'ADDRESS', cell: (l) => l.contact || '—', exact: true },
+            { head: 'RESTS', cell: (l) => l.why, tone: () => 'dim' },
+            { head: 'WHY', cell: (l) => l.rests.words },
+            ...campaignColumn(view),
+            { head: 'AUDIENCE', cell: (l) => l.origin?.audience ?? '—' },
+          ]} />
+        <p className="spl-note label-data">NOT A MATCH: ITS OWN PAGE WAS READ AND IT IS NOT WHO THIS CAMPAIGN WRITES TO, SO NO EMAIL IS OWED. NO ADDRESS: NOTHING CONFIRMS ITS ADDRESS AND ITS OWN PAGES PUBLISH NONE; ITS PAGES ARE READ AGAIN IN TWO WEEKS. NEITHER COUNTS AS WORK LEFT.</p>
+      </Fold>
+    ) : null}
+    <p className="spl-note label-data">THESE ARE DONE BEING FOUND AND CHECKED. NEXT FOR EACH: YOUR SALES MEMBER WRITES ITS RESEARCH AND ITS FIRST EMAIL, WHICH THEN WAITS FOR YOU UNDER EMAILS. A LEAD MARKED COUNTRY TO CHECK STILL GETS ITS EMAIL WRITTEN; THE EMAIL WAITS AT SEND UNTIL ITS COUNTRY IS ON RECORD, SO NOTHING GOES TO A PLACE ON YOUR NEVER-LIST.</p>
   </>
 );

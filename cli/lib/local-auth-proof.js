@@ -11,9 +11,9 @@ import process from 'node:process';
 import { Buffer } from 'node:buffer';
 import { URL, fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
+import { isLoopbackHost } from '../../core/wallet/loopback-host.js';
 
 const HEX_32 = /^[a-f0-9]{64}$/;
-const LOOPBACK = new Set(['127.0.0.1']);
 const REPO_DATA = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../data');
 
 const readKey = (root, name) => {
@@ -29,14 +29,16 @@ const readKey = (root, name) => {
 export const localAuthMaterial = (backend, env = process.env) => {
   let host;
   try { host = new URL(backend).hostname; } catch { return null; }
-  if (!LOOPBACK.has(host)) return null;
+  if (!isLoopbackHost(host)) return null;
   const roots = [env.NEUMA_DATA_ROOT, path.join(os.homedir(), '.neuma', 'data'), REPO_DATA].filter(Boolean);
+  let fallback = null;
   for (const root of roots) {
     const claim = readKey(root, 'claim.key');
     const proof = readKey(root, 'proof.key');
-    if (claim || proof) return { claim, proof };
+    if (proof) return { claim, proof };
+    if (claim && !fallback) fallback = { claim, proof: null };
   }
-  return null;
+  return fallback;
 };
 
 /** True only for the backend's HMAC over this exact origin and challenge. Pure apart from the key read. */

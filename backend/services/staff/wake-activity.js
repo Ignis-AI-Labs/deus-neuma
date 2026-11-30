@@ -11,6 +11,7 @@
 // What woke a seat, in the operator's plain words — the chip's task line.
 const WAKE_REASON_WORDS = Object.freeze({
   post: 'house post',
+  link: 'a housemate\'s message',
   dispatch: 'a charge from the Optio',
   'run-ended': 'team run ended',
   'run-check-in': 'team run check-in',
@@ -27,6 +28,8 @@ const WAKE_REASON_WORDS = Object.freeze({
   mail: 'new mail',
   hook: 'a webhook event',
   reply: 'new replies to the house\'s posts',
+  security: 'security oversight & validation',
+  legal: 'legal oversight & validation',
 });
 
 /** @param {string} reason @returns {string} */

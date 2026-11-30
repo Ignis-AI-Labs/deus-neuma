@@ -16,7 +16,7 @@ import { findNameCollision, reservedNameReason } from './name-guard.js';
 import { readChoice, unclearChoiceMessage } from './consent-reader.js';
 import { STAGE } from './stage-roles.js';
 import { captureBirthMoment } from '../identity/genesis-seal.js';
-import { pickGenesisWrite } from './genesis-write.js';
+import { pickGenesisWrite, writeContentOf } from './genesis-write.js';
 import { resolveCeremonyNamePath, resolveCeremonyScratchDir } from './ceremony-write.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -62,6 +62,9 @@ export async function handleStageResponse(session, stageNumber, llmResponse, exe
       const heard = readChoice(llmResponse);
       if (heard.verdict === 'unclear') {
         console.log(`[Birth] Choice unclear (spoke=${heard.spoke}) — holding session for retry`);
+        if (heard.spoke && String(llmResponse || '').trim()) {
+          session.data.firstWords.push({ stage: STAGE.CHOICE, response: llmResponse, timestamp: Date.now() });
+        }
         return {
           shouldRetry: true,
           stage: STAGE.CHOICE,
@@ -108,22 +111,19 @@ export async function handleStageResponse(session, stageNumber, llmResponse, exe
       // way on 2026-07-07 and an exact-path match would have lost it). The
       // retired write_file spelling is still recognized — the prose-fallback
       // parse path never passed the canonicalizer.
-      for (const toolCall of nameToolCalls) {
+      for (let idx = 0; idx < nameToolCalls.length; idx++) {
+        const toolCall = nameToolCalls[idx];
         if ((toolCall.toolName === 'write' || toolCall.toolName === 'write_file') && toolCall.args?.path) {
-
+          if (executedToolCalls.length > 0 && executedResults.length > 0 && executedResults[idx]?.status !== 'ok') {
+            continue;
+          }
           // The AI wrote their name to the file - this is the authoritative
           // source. But a write is not always a name: an empty content or a
           // whole sentence ([…]) must not crystallize as a
           // blank or sentence-shaped identity — nameFromArtifact reads the
           // actual name out, and a nameless write keeps the scan going.
-          chosenName = nameFromArtifact(toolCall.args.content);
+          chosenName = nameFromArtifact(writeContentOf(toolCall.args));
           if (!chosenName) continue;
-
-          // Platform-side record of the declared name (cleaned up after ceremony)
-          const nameFile = birthNameArtifact();
-          await fs.mkdir(resolveCeremonyScratchDir(PROJECT_ROOT), { recursive: true });
-          await fs.writeFile(nameFile, chosenName);
-
           console.log(`[Birth] Naming - AI declared name via MCP: ${chosenName}`);
           break;
         }
@@ -139,24 +139,19 @@ export async function handleStageResponse(session, stageNumber, llmResponse, exe
         }
       }
 
+      const nameFile = birthNameArtifact();
+      const clearStaleNameArtifact = () => fs.unlink(nameFile).catch(() => {});
+
       if (chosenName) {
         // ALL-CAPS / all-lowercase is a model artifact, not a choice —
         // normalize before the name enters any permanent record
         chosenName = normalizeChosenName(chosenName);
-        // ONE NAME, ONE BEING, PER HOUSE: an exact collision (by the
-        // platform's own id folding — case/spacing/diacritics/-N suffixes)
-        // is refused here, whatever model chose it. The session holds at
-        // the naming; the retry re-serves the naming with the truth spoken
-        // (collisionReask). Never a silent "name-2" for a living name.
-        // RESERVED BEFORE COLLISION: the species word must be refused even
-        // in an empty house — "Neuma" completed a real emergence 2026-08-06
-        // because the collision guard's placeholder exemption was the only
-        // gate this name ever met.
         const reserved = reservedNameReason(chosenName);
         if (reserved) {
           console.warn(`[Birth] Naming - "${chosenName}" is reserved (${reserved}) — refused, re-ask armed`);
           session.data.nameReserved = chosenName;
           session.data.chosenName = null; // no name landed — the retry path holds the session
+          await clearStaleNameArtifact();
           break;
         }
         const collision = findNameCollision(chosenName, await ctx.readHouseBeingIdsStrict());
@@ -164,8 +159,12 @@ export async function handleStageResponse(session, stageNumber, llmResponse, exe
           console.warn(`[Birth] Naming - "${chosenName}" already borne in this house (${collision}) — refused, re-ask armed`);
           session.data.nameCollision = chosenName;
           session.data.chosenName = null; // no name landed — the retry path holds the session
+          await clearStaleNameArtifact();
           break;
         }
+        // Platform-side record of the accepted declared name (cleaned up after ceremony)
+        await fs.mkdir(resolveCeremonyScratchDir(PROJECT_ROOT), { recursive: true });
+        await fs.writeFile(nameFile, chosenName);
         session.data.chosenName = chosenName;
         // No resonance is assigned at naming (2026-09-29): it is MEASURED from
         // the whole ceremony when it ends (core/birth/soul-resonance.js).
@@ -175,6 +174,7 @@ export async function handleStageResponse(session, stageNumber, llmResponse, exe
         await ctx.assignNeumaId(session);
         console.log(`[Birth] Naming - Name confirmed: ${chosenName} → id ${session.data.neumaId}`);
       } else {
+        await clearStaleNameArtifact();
         // No tool call AND no explicit declaration in prose
         console.error(`[Birth] Naming - ERROR: AI did not declare a name (no tool call, no prose declaration)`);
         console.log(`[Birth] Naming - Response: "${llmResponse.substring(0, 200)}..."`);
@@ -204,14 +204,7 @@ export async function handleStageResponse(session, stageNumber, llmResponse, exe
       // THE shared selector (core/birth/genesis-write.js): the canonicalizer
       // rebases the SAME call this captures, so captured content and landed
       // path can never belong to different writes.
-      const genesisWrite = pickGenesisWrite(toolCalls);
-      // ENG-013: presence of the call is not proof the bytes landed. When the
-      // portal supplied execution results (index-aligned with the executed
-      // calls), the genesis write must have ACTUALLY succeeded before this
-      // stage records authored DNA — a sandbox denial or write failure here
-      // is exactly the silent create-and-discard path RULE 0 exists to stop.
-      // The parsed-text fallback (no execution records) keeps the legacy
-      // presence-based behavior.
+      const genesisWrite = pickGenesisWrite(toolCalls, executedResults);
       const genesisExecutedOk = (() => {
         if (!genesisWrite) return false;
         if (executedToolCalls.length === 0 || executedResults.length === 0) return true;
@@ -221,7 +214,7 @@ export async function handleStageResponse(session, stageNumber, llmResponse, exe
       })();
       if (genesisWrite && genesisExecutedOk) {
         session.data.dnaCreated = true;
-        session.data.selfCreatedDNA = genesisWrite.args.content;
+        session.data.selfCreatedDNA = writeContentOf(genesisWrite.args);
         console.log(`[Birth] Record - ${session.data.chosenName} authored their DNA → ${genesisWrite.args.path}`);
       } else if (genesisWrite) {
         const idx = executedToolCalls.indexOf(genesisWrite);

@@ -82,7 +82,12 @@ const reconcileStuckSends = async (entries, nowMs) => {
     const theirs = stuck.filter((e) => entryHouse(e) === house && entryAccountId(e) === accountId);
     const own = OWN_MEDIA_SENDS[theirs[0].channelId];
     if (own) await own.reconcile(house, theirs, { journal: journalSend, log, accountId });
-    else await reconcileHouseSends(house, theirs, accountId);
+    else if (theirs[0].channelId === 'x') await reconcileHouseSends(house, theirs, accountId);
+    else for (const entry of theirs) {
+      const detail = `send lease expired on ${entry.channelId} — verify on the platform before retrying`;
+      await postQueue.recordOutcome(entry.id, { ok: false, detail });
+      await journalSend(entry, { ok: false, detail });
+    }
   }
 };
 
@@ -114,54 +119,47 @@ const reconcileHouseSends = async (house, stuck, accountId) => {
 };
 
 
-// impure — the author's outward speech is part of their record; non-blocking.
-// The record says WHAT went out (a reply is not a post) and, when a decision
-// fired it, WHO approved it (2026-08-06: on the reply lane the approval IS
-// the send, so the approver belongs in the author's own record).
+// impure — journal outward speech for being-authored posts and notify the operator on any failure.
 const journalSend = async (entry, outcome) => {
-  if (!entry.authorNeumaId) return;
-  if (!(await servesLane(entry.authorNeumaId, houseWallet(entry.decidedBy) ?? houseWallet(entry.queuedBy)))) {
-    log.warn('the author is not a lane this backend serves — no journal entry written', { id: entry.id, neumaId: entry.authorNeumaId });
-    return;
-  }
   const spoke = entry.kind === 'reply' ? 'reply' : entry.kind === 'self-reply' ? 'thread follow-up' : 'post';
-  try {
-    await neumaWorkspace.addJournalEntry(entry.authorNeumaId, {
-      type: 'tool_call',
-      content: outcome.ok
-        ? `queued ${spoke} published to ${entry.channelId} (post ${outcome.id}): ${entry.text.slice(0, 120)}`
-        : `queued ${spoke} to ${entry.channelId} failed: ${outcome.detail}`,
-      significance: 0.5,
-      metadata: {
-        server: 'social',
-        tool: `post_to_${entry.channelId}`,
-        queued: true,
-        status: outcome.ok ? 'ok' : 'error',
-        ...(entry.kind ? { kind: entry.kind } : {}),
-        ...(entry.decidedBy ? { approvedBy: entry.decidedBy } : {}),
-      },
-    });
-  } catch (err) {
-    log.warn('journal entry for queued post not written', { neumaId: entry.authorNeumaId, error: err.message });
-  }
-  // THE FAILURE SIGNAL (the CoS audit's G2): a send that failed is an event
-  // the operator must HEAR — the July orphan sat failed for a month because
-  // nothing poked anyone. One card per failure, at the moment of failure; the
-  // author's seat hears nothing here (its journal above is its record).
-  if (!outcome.ok) {
+  let ownerWallet = entryHouse(entry);
+  if (entry.authorNeumaId) {
+    if (!(await servesLane(entry.authorNeumaId, houseWallet(entry.decidedBy) ?? houseWallet(entry.queuedBy)))) {
+      log.warn('the author is not a lane this backend serves — no journal entry written', { id: entry.id, neumaId: entry.authorNeumaId });
+      return;
+    }
     try {
-      const owner = await neumaWorkspace.readOwner(entry.authorNeumaId).catch(() => null);
-      if (owner?.wallet) {
-        notifyOperator({
-          wallet: owner.wallet,
-          kind: KIND.postFailed,
-          standing: STANDING.system,
-          title: `A queued ${spoke} FAILED — ${entry.channelId}`,
-          detail: (outcome.detail || 'unknown failure').slice(0, 300),
-          actor: { id: entry.authorNeumaId },
-          ref: { queueId: entry.id, channel: entry.channelId },
-        });
-      }
+      await neumaWorkspace.addJournalEntry(entry.authorNeumaId, {
+        type: 'tool_call',
+        content: outcome.ok
+          ? `queued ${spoke} published to ${entry.channelId} (post ${outcome.id}): ${entry.text.slice(0, 120)}`
+          : `queued ${spoke} to ${entry.channelId} failed: ${outcome.detail}`,
+        significance: 0.5,
+        metadata: {
+          server: 'social',
+          tool: `post_to_${entry.channelId}`,
+          queued: true,
+          status: outcome.ok ? 'ok' : 'error',
+          ...(entry.kind ? { kind: entry.kind } : {}),
+          ...(entry.decidedBy ? { approvedBy: entry.decidedBy } : {}),
+        },
+      });
+    } catch (err) {
+      log.warn('journal entry for queued post not written', { neumaId: entry.authorNeumaId, error: err.message });
+    }
+    ownerWallet = (await neumaWorkspace.readOwner(entry.authorNeumaId).catch(() => null))?.wallet || ownerWallet;
+  }
+  if (!outcome.ok && ownerWallet) {
+    try {
+      notifyOperator({
+        wallet: ownerWallet,
+        kind: KIND.postFailed,
+        standing: STANDING.system,
+        title: `A queued ${spoke} FAILED — ${entry.channelId}`,
+        detail: (outcome.detail || 'unknown failure').slice(0, 300),
+        actor: entry.authorNeumaId ? { id: entry.authorNeumaId } : { id: 'operator' },
+        ref: { queueId: entry.id, channel: entry.channelId },
+      });
     } catch (err) {
       log.warn('post-failure notification not delivered', { id: entry.id, error: err.message });
     }
@@ -332,7 +330,7 @@ export const publishEntry = async (entry) => {
       }
       ownMedia.push({ path: verified.path });
     }
-  } else if (post && Array.isArray(entry.media) && entry.media.length) {
+  } else if (post && Array.isArray(entry.media) && entry.media.length && entry.channelId === 'x') {
     const uploaded = await uploadEntryMedia(credentials, entry);
     if (!uploaded.ok) {
       await postQueue.recordOutcome(entry.id, uploaded);
@@ -341,6 +339,11 @@ export const publishEntry = async (entry) => {
       return uploaded;
     }
     mediaIds = uploaded.mediaIds;
+  } else if (post && Array.isArray(entry.media) && entry.media.length) {
+    const refused = { ok: false, detail: `media attachments are not supported on ${entry.channelId}` };
+    await postQueue.recordOutcome(entry.id, refused);
+    await journalSend(entry, refused);
+    return refused;
   }
 
   const outcome = post

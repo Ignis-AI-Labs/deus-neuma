@@ -8,7 +8,7 @@ import { createWriteChain } from '../write-chain.js';
 import { appendJsonLine, readJsonLines } from '../jsonl-append.js';
 import { companyPath, listCompanies } from '../company-line/company-store.js';
 import { foldBooks } from './books-shape.js';
-import { claimReceipt } from '../money-in/receipt-consumption.js';
+import { claimReceipt, releaseReceiptClaim } from '../money-in/receipt-consumption.js';
 
 const serialize = createWriteChain();
 const fileOf = (wallet, id) => companyPath(wallet, id, 'books.jsonl');
@@ -41,8 +41,10 @@ export const bookEntry = (wallet, id, entry) => serialize(async () => {
 
 /** Void a live entry with why. */
 export const voidEntry = (wallet, id, entryId, { reason, by, at }) => serialize(async () => {
-  if (!(await readBooks(wallet, id)).entries.some((e) => e.id === entryId)) return { ok: false, reason: `no live entry "${entryId}" in these books` };
+  const target = (await readBooks(wallet, id)).entries.find((e) => e.id === entryId);
+  if (!target) return { ok: false, reason: `no live entry "${entryId}" in these books` };
   await appendJsonLine(fileOf(wallet, id), { type: 'voided', id: entryId, reason, by, at });
+  if (target.receipt?.ref) await releaseReceiptClaim(wallet, target.receipt, 'book');
   return { ok: true };
 });
 

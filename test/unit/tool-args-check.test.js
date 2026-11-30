@@ -17,10 +17,10 @@ describe('a call that fits runs exactly as written', () => {
     expect(fitToolArgs(EDIT, args)).toEqual({ args, problems: [] });
   });
 
-  it('no schema, no properties, or arguments that are not an object: nothing to read against', () => {
+  it('no schema or no properties passes through; non-object arguments against an object schema are refused', () => {
     expect(fitToolArgs(undefined, { a: 1 })).toEqual({ args: { a: 1 }, problems: [] });
     expect(fitToolArgs({ type: 'object' }, { a: 1 })).toEqual({ args: { a: 1 }, problems: [] });
-    expect(fitToolArgs(READ, 'a.md')).toEqual({ args: 'a.md', problems: [] });
+    expect(fitToolArgs(READ, 'a.md')).toEqual({ args: 'a.md', problems: ['arguments must be an object, not string'] });
   });
 });
 

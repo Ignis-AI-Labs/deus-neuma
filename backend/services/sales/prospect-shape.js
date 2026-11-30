@@ -35,7 +35,11 @@ const scoresFor = (criteria, given, label, required) => {
   const problems = [];
   const scores = [];
   for (const criterion of criteria) {
-    const hit = given.find((g) => clean(g?.criterion, 160).toLowerCase() === criterion.toLowerCase());
+    // The seat's name for a sign is matched as written, then by its letters alone, then as the one sign it begins
+    // (a shortened name used to refuse a whole filing: 2026-11-25, sixty scores filed twice).
+    const bare = (v) => clean(v, 160).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+    const starts = (g) => bare(g?.criterion).length >= 8 && bare(criterion).startsWith(bare(g.criterion)) && criteria.filter((c) => bare(c).startsWith(bare(g.criterion))).length === 1;
+    const hit = given.find((g) => clean(g?.criterion, 160).toLowerCase() === criterion.toLowerCase()) ?? given.find((g) => bare(g?.criterion) === bare(criterion)) ?? given.find(starts);
     if (!hit) {
       if (required) problems.push(`${label} "${criterion}" has no score`);
       continue;
@@ -124,6 +128,16 @@ export const makeProspect = (f) => {
   });
 };
 
+const dedupePeople = (list) => {
+  const seen = new Set();
+  return list.filter((p) => {
+    const key = p?.email ? `e:${String(p.email).toLowerCase()}` : `n:${String(p?.name ?? '').toLowerCase()}|${String(p?.role ?? '').toLowerCase()}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
 /** Fold the event log into the prospects, oldest first, each with its stage. pure. */
 export const foldProspects = (events) => {
   const byId = new Map();
@@ -132,15 +146,25 @@ export const foldProspects = (events) => {
     const prior = byId.get(e?.id);
     if (e?.type === 'dropped' && prior) byId.set(e.id, { ...prior, stage: 'dropped', dropReason: e.reason, droppedAt: e.at });
     // A person read after the company was scored (the address is often found last) joins its people.
-    if (e?.type === 'people' && prior && Array.isArray(e.people)) byId.set(e.id, { ...prior, people: [...prior.people, ...e.people] });
+    if (e?.type === 'people' && prior && Array.isArray(e.people)) byId.set(e.id, { ...prior, people: dedupePeople([...prior.people, ...e.people]) });
     // Proofs filed after the company was scored (sales/prove): an audience that gained a required sign.
     if (e?.type === 'proved' && prior && Array.isArray(e.proofs)) byId.set(e.id, { ...prior, proofs: e.proofs });
     // A placed lead's company scored after it was placed (sales-store.js addProspects): its record takes the scores
     // and keeps its lead, its audience and its place on the ledger.
     if (e?.type === 'scored' && prior && e.prospect) {
       const { fit, misfit, match, proofs, failedRequired, belongsTo, description, country, size, people, source } = e.prospect;
-      byId.set(e.id, { ...prior, fit, misfit, match, description: description ?? prior.description, country: country ?? prior.country, size: size ?? prior.size, source, people: [...prior.people, ...(people ?? [])], ...(proofs ? { proofs } : {}), ...(failedRequired ? { failedRequired, belongsTo } : {}), scoredAt: e.at });
+      const next = { ...prior, fit, misfit, match, description: description ?? prior.description, country: country ?? prior.country, size: size ?? prior.size, source, people: dedupePeople([...prior.people, ...(people ?? [])]), ...(proofs ? { proofs } : {}), ...(e.validated ? { validated: true } : {}), scoredAt: e.at };
+      delete next.failedRequired;
+      delete next.belongsTo;
+      delete next.placed;
+      if (failedRequired) {
+        next.failedRequired = failedRequired;
+        if (belongsTo) next.belongsTo = belongsTo;
+      }
+      byId.set(e.id, next);
     }
+    // A run looked for someone to write to at this fit and found no address (lead-run-people.js): when, why, and where it can be reached by hand.
+    if (e?.type === 'sought' && prior) byId.set(e.id, { ...prior, sought: { at: e.at, why: e.why ?? null, reach: e.reach ?? null, asked: e.asked !== false } });
     if (e?.type === 'promoted' && prior) byId.set(e.id, { ...prior, stage: 'promoted', leadId: e.leadId, promotedAt: e.at });
     if (e?.type === 'listed' && Array.isArray(e.ids)) {
       for (const id of e.ids) if (byId.has(id)) byId.set(id, { ...byId.get(id), listApproved: true, listedAt: e.at });
@@ -176,7 +200,8 @@ export const poolRefusal = (prospect, pool, suppressedDomain) => {
 // Country-code domains used worldwide as generic names: they say nothing about where a company is.
 // (.fi and .ag are how "finance" and "aggregator" are spelt across DeFi — moonwell.fi is not in Finland, jup.ag not in Antigua:
 // the sales bench, 2026-11-22, found a Base lending protocol skipped as a company in a country the audience does not write to.)
-const GENERIC_TLDS = new Set(['io', 'ai', 'co', 'me', 'tv', 'cc', 'gg', 'ly', 'so', 'to', 'fm', 'sh', 'ws', 'is', 'it', 'gl', 'im', 'la', 'vc', 'fi', 'ag', 'st', 'ac', 'am', 'id', 'xyz']);
+// (.cx reads "customer experience" and .eu is no country: a live run, 2026-11-27, refused nine people at siena.cx as […] — Christmas Island — and a fund at .eu as outside the audience's countries.)
+const GENERIC_TLDS = new Set(['io', 'ai', 'co', 'me', 'tv', 'cc', 'gg', 'ly', 'so', 'to', 'fm', 'sh', 'ws', 'is', 'it', 'gl', 'im', 'la', 'vc', 'fi', 'ag', 'st', 'ac', 'am', 'id', 'xyz', 'cx', 'eu', 'bz', 'nu', 'pw', 'tk', 'ms', 'gd', 'mu', 'sc']);
 
 /** The country an email address's domain names, as an ISO code, or null when it names none. pure. */
 export const countryOfAddress = (email) => {

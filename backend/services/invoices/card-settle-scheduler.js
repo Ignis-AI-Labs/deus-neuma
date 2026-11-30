@@ -16,7 +16,10 @@ export const cardSettleTick = async () => {
   running = true;
   try {
     const paid = [];
-    for (const house of await listHouses().catch(() => [])) paid.push(...(await settleCardInvoices(house)).paid);
+    for (const house of await listHouses().catch(() => [])) {
+      const settled = await settleCardInvoices(house).catch((err) => { log.warn('card-invoice settle failed for house', { house, error: err.message }); return { paid: [] }; });
+      paid.push(...(settled.paid ?? []));
+    }
     return { paid };
   } finally {
     running = false;

@@ -4,7 +4,7 @@ import { describe, test, expect } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { stableFingerprints, changedSections, recordSectionDrift } from '../../backend/services/section-drift.js';
+import { stableFingerprints, changedSections, recordSectionDrift, headStateOf } from '../../backend/services/section-drift.js';
 
 const sections = (silo) => [
   { id: 'identity', text: 'You are Keir.' },
@@ -16,6 +16,34 @@ const sections = (silo) => [
 describe('section drift', () => {
   test('only the stable head is fingerprinted — PRESENT MOMENT and after ride the turn', () => {
     expect([...stableFingerprints(sections('a')).keys()]).toEqual(['identity', 'silo']);
+  });
+
+  test('says where a turn\'s head stands: first sight, same or moved in its chat, or against the being\'s last chat', () => {
+    const a = stableFingerprints(sections('a'));
+    const b = stableFingerprints(sections('b'));
+    expect(headStateOf(undefined, undefined, a)).toBe('first-sight');
+    expect(headStateOf(a, a, a)).toBe('same');
+    expect(headStateOf(a, b, b)).toBe('moved');
+    expect(headStateOf(undefined, a, a)).toBe('new-chat-same');
+    expect(headStateOf(undefined, a, b)).toBe('new-chat-moved');
+  });
+
+  test('recordSectionDrift answers the head\'s state turn by turn', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'section-drift-state-'));
+    const prior = process.env.NEUMA_DATA_ROOT;
+    process.env.NEUMA_DATA_ROOT = root;
+    try {
+      const chat = { companion: { neumaId: 'lane-hs' }, sessionId: 'chat-hs' };
+      expect(recordSectionDrift(chat, sections('one'))).toBe('first-sight');
+      expect(recordSectionDrift(chat, sections('one'))).toBe('same');
+      expect(recordSectionDrift(chat, sections('two'))).toBe('moved');
+      expect(recordSectionDrift({ ...chat, sessionId: 'chat-hs-2' }, sections('two'))).toBe('new-chat-same');
+    } finally {
+      if (prior === undefined) delete process.env.NEUMA_DATA_ROOT;
+      else process.env.NEUMA_DATA_ROOT = prior;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await fs.rm(root, { recursive: true, force: true });
+    }
   });
 
   test('names exactly the section that moved, and nothing when none did', () => {

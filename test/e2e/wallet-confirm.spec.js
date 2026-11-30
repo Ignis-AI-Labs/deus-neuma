@@ -186,30 +186,50 @@ test('Recovery Kit reveal and replacement require trusted confirmation', async (
   const file = path.join(dir, 'secrets.json');
   const mainPath = path.join(REPO, 'electron/key-lock/key-lock-main.cjs');
   const corePath = path.join(REPO, 'electron/key-lock/key-lock-core.cjs');
-  const drive = async (approve) => {
-    await app.evaluate(async ({ BrowserWindow }) => {
+  // P6-10: Recovery Kit reveal & replacement show the code ONLY in the trusted
+  // window (returning { ok: true, shown: true } and NEVER returning `code` to
+  // the renderer). We read the displayed code from the trusted secret window
+  // itself before clicking DONE to verify the replacement actually rotated disk.
+  const driveGateThenSecret = async (approve) => {
+    const waitWin = async (predicate) => app.evaluate(async ({ BrowserWindow }, kind) => {
       const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-      for (let i = 0; i < 120; i += 1) {
-        if (BrowserWindow.getAllWindows().some((win) => win.getTitle() === 'NEUMA Wallet' && !win.isDestroyed())) return;
+      for (let i = 0; i < 160; i += 1) {
+        const win = BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'NEUMA Wallet' && !w.isDestroyed());
+        if (win) {
+          const tag = await win.webContents.executeJavaScript('document.getElementById("kindTag")?.textContent || ""').catch(() => '');
+          if ((kind === 'secret' && tag === 'SECRET') || (kind === 'gate' && tag !== 'SECRET')) return true;
+        }
         await wait(50);
       }
-      throw new Error('trusted Recovery Kit confirmation did not open');
-    });
+      throw new Error(`trusted ${kind} window did not open`);
+    }, predicate);
+    await waitWin('gate');
     await app.evaluate(async ({ BrowserWindow }, approved) => {
       const win = BrowserWindow.getAllWindows().find((entry) => entry.getTitle() === 'NEUMA Wallet' && !entry.isDestroyed());
       if (!win) throw new Error('trusted window missing');
       await win.webContents.executeJavaScript(`document.getElementById(${JSON.stringify(approved ? 'confirm' : 'reject')}).click()`);
     }, approve);
+    if (!approve) return null;
+    await waitWin('secret');
+    return app.evaluate(async ({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows().find((entry) => entry.getTitle() === 'NEUMA Wallet' && !entry.isDestroyed());
+      if (!win) throw new Error('trusted secret window missing');
+      const shownCode = await win.webContents.executeJavaScript('(document.getElementById("body")?.textContent || "").trim()');
+      await win.webContents.executeJavaScript('document.getElementById("confirm").click()');
+      return shownCode;
+    });
   };
   const reveal = async (approve) => {
-    const result = page.evaluate(() => window.neuma.keyLock.revealKit());
-    await drive(approve);
-    return result;
+    const resultPromise = page.evaluate(() => window.neuma.keyLock.revealKit());
+    const shownCode = await driveGateThenSecret(approve);
+    const result = await resultPromise;
+    return { result, shownCode };
   };
   const replace = async (approve) => {
-    const result = page.evaluate(() => window.neuma.keyLock.newKit());
-    await drive(approve);
-    return result;
+    const resultPromise = page.evaluate(() => window.neuma.keyLock.newKit());
+    const shownCode = await driveGateThenSecret(approve);
+    const result = await resultPromise;
+    return { result, shownCode };
   };
   try {
     const opened = await app.evaluate(async ({ app: electronApp, safeStorage }, args) => {
@@ -232,15 +252,17 @@ test('Recovery Kit reveal and replacement require trusted confirmation', async (
       return;
     }
 
-    expect(await reveal(false)).toMatchObject({ ok: false, error: 'Reveal cancelled.' });
+    expect((await reveal(false)).result).toMatchObject({ ok: false, error: 'Reveal cancelled.' });
     const first = await reveal(true);
-    expect(first.ok).toBe(true);
-    expect(first.code).toMatch(/^([A-Z2-7]{4}-){7}[A-Z2-7]{4}$/);
-    expect(await replace(false)).toMatchObject({ ok: false, error: 'Replacement cancelled.' });
-    expect((await reveal(true)).code).toBe(first.code);
+    expect(first.result).toEqual({ ok: true, shown: true });
+    expect(first.result.code).toBeUndefined();
+    expect(first.shownCode).toMatch(/^([A-Z2-7]{4}-){7}[A-Z2-7]{4}$/);
+    expect((await replace(false)).result).toMatchObject({ ok: false, error: 'Replacement cancelled.' });
+    expect((await reveal(true)).shownCode).toBe(first.shownCode);
     const second = await replace(true);
-    expect(second.ok).toBe(true);
-    expect(second.code).not.toBe(first.code);
+    expect(second.result).toEqual({ ok: true, shown: true });
+    expect(second.result.code).toBeUndefined();
+    expect(second.shownCode).not.toBe(first.shownCode);
 
     const verdict = await app.evaluate(async (_electron, args) => {
       const requireMain = process.getBuiltinModule('module').createRequire(args.corePath);
@@ -249,7 +271,7 @@ test('Recovery Kit reveal and replacement require trusted confirmation', async (
       const record = JSON.parse(fsMain.readFileSync(args.file, 'utf8'));
       const opens = (code) => { try { core.openWithCode(record.recovery, code); return true; } catch { return false; } };
       return { oldOpens: opens(args.oldCode), newOpens: opens(args.newCode) };
-    }, { file, corePath, oldCode: first.code, newCode: second.code });
+    }, { file, corePath, oldCode: first.shownCode, newCode: second.shownCode });
     expect(verdict).toEqual({ oldOpens: false, newOpens: true });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

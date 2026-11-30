@@ -57,15 +57,25 @@ const normalizeCode = (typed) => String(typed || '').toUpperCase()
 // pure — GCM seal / open of a UTF-8 string under a 32-byte key
 const gcmSeal = (plain, key) => {
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv, { authTagLength: 16 });
   const ct = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
   return { iv: b64(iv), tag: b64(cipher.getAuthTag()), ct: b64(ct) };
 };
 const gcmOpen = (box, key) => {
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, unb64(box.iv));
-  decipher.setAuthTag(unb64(box.tag));
+  const iv = unb64(box.iv);
+  const tag = unb64(box.tag);
+  if (iv.length !== 12 || tag.length !== 16) throw new Error('key-lock: invalid IV or authentication tag length');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv, { authTagLength: 16 });
+  decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(unb64(box.ct)), decipher.final()]).toString('utf8');
 };
+
+const isPow2 = (n) => Number.isInteger(n) && n >= 16_384 && n <= (1 << 20) && (n & (n - 1)) === 0;
+const validWrapParams = (wrap) => wrap && wrap.kdf === 'scrypt'
+  && isPow2(wrap.N)
+  && Number.isInteger(wrap.r) && wrap.r >= 1 && wrap.r <= 16
+  && Number.isInteger(wrap.p) && wrap.p >= 1 && wrap.p <= 4
+  && typeof wrap.salt === 'string' && unb64(wrap.salt).length === 16;
 
 /** impure (randomness, scrypt) — the keys sealed under a Recovery Kit code. */
 const sealWithCode = (keys, code) => {
@@ -81,10 +91,10 @@ const sealWithCode = (keys, code) => {
 
 /** Pure (scrypt) — the keys back from a recovery wrap; throws on a wrong code or a tampered wrap. */
 const openWithCode = (wrap, code) => {
-  if (!wrap || wrap.kdf !== 'scrypt' || wrap.N !== SCRYPT_DEFAULTS.N || wrap.r !== SCRYPT_DEFAULTS.r || wrap.p !== SCRYPT_DEFAULTS.p) {
+  if (!validWrapParams(wrap)) {
     throw new Error('key-lock: unrecognised recovery wrap');
   }
-  const key = deriveKey(normalizeCode(code), unb64(wrap.salt), { ...SCRYPT_DEFAULTS });
+  const key = deriveKey(normalizeCode(code), unb64(wrap.salt), { N: wrap.N, r: wrap.r, p: wrap.p, dkLen: 32 });
   try {
     return validKeys(JSON.parse(gcmOpen(wrap, key)));
   } catch {

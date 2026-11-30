@@ -27,16 +27,23 @@ const isStrong = (backend) => !WEAK_BACKENDS.has(String(backend || ''));
 // A record that is gone while its copy (`<file>.bak`, written with every record) is there is read
 // from the copy: a deleted key file is not a fresh install.
 const readStored = (file) => {
+  let firstError = null;
   for (const candidate of [file, `${file}.bak`]) {
     let text;
     try {
       text = fs.readFileSync(candidate, 'utf8');
     } catch (err) {
       if (err.code === 'ENOENT') continue;
-      throw err;
+      if (!firstError) firstError = err;
+      continue;
     }
-    return JSON.parse(text);
+    try {
+      return JSON.parse(text);
+    } catch (err) {
+      if (!firstError) firstError = err;
+    }
   }
+  if (firstError) throw firstError;
   return null;
 };
 

@@ -204,7 +204,10 @@ export const requestWebOnce = (url, addrs, { userAgent = DEFAULT_UA, signal, hea
     },
   }, (res) => resolve({ res }));
   req.on('timeout', () => req.destroy(new Error(`no answer within ${TIMEOUT_MS / 1000}s`)));
-  req.on('error', (err) => resolve({ error: err.message }));
+  // A connection tried at several addresses fails as an AggregateError whose message is EMPTY: an empty error read as
+  // no error, and the caller then read a response that never came (found 2026-11-25: six companies' sites crashed the
+  // sales reader with […]).
+  req.on('error', (err) => resolve({ error: err.message || err.code || 'the connection failed' }));
   req.end();
 });
 

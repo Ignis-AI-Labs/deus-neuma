@@ -40,25 +40,42 @@ const unb64 = (str) => Buffer.from(str, 'base64');
 // pure — derive a key from password + salt via scrypt (deterministic, CPU-heavy)
 const deriveKey = (password, salt, params = SCRYPT_DEFAULTS) => {
   const { N, r, p, dkLen } = params;
-  return crypto.scryptSync(Buffer.from(password, 'utf8'), salt, dkLen, { N, r, p, maxmem: SCRYPT_MAXMEM });
+  const pwBuf = Buffer.from(password, 'utf8');
+  try {
+    return crypto.scryptSync(pwBuf, salt, dkLen, { N, r, p, maxmem: SCRYPT_MAXMEM });
+  } finally {
+    pwBuf.fill(0);
+  }
 };
 
 // pure — AES-256-GCM seal; returns ciphertext WITH the 16-byte auth tag appended
 const seal = (plaintext, key, iv) => {
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const body = Buffer.concat([cipher.update(Buffer.from(plaintext, 'utf8')), cipher.final()]);
-  return Buffer.concat([body, cipher.getAuthTag()]);
+  if (iv.length !== GCM_IV_BYTES) throw new Error('vault: IV must be 12 bytes');
+  const plainBuf = Buffer.from(plaintext, 'utf8');
+  try {
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv, { authTagLength: GCM_TAG_BYTES });
+    const body = Buffer.concat([cipher.update(plainBuf), cipher.final()]);
+    return Buffer.concat([body, cipher.getAuthTag()]);
+  } finally {
+    plainBuf.fill(0);
+  }
 };
 
 // pure — AES-256-GCM open; expects ciphertext WITH the trailing auth tag.
 // Throws on a wrong key or any tampering (GCM authentication failure).
 const open = (ctWithTag, key, iv) => {
+  if (iv.length !== GCM_IV_BYTES) throw new Error('vault: IV must be 12 bytes');
   if (ctWithTag.length < GCM_TAG_BYTES) throw new Error('vault: ciphertext too short');
   const tag = ctWithTag.subarray(ctWithTag.length - GCM_TAG_BYTES);
   const body = ctWithTag.subarray(0, ctWithTag.length - GCM_TAG_BYTES);
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv, { authTagLength: GCM_TAG_BYTES });
   decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8');
+  const plainBuf = Buffer.concat([decipher.update(body), decipher.final()]);
+  try {
+    return plainBuf.toString('utf8');
+  } finally {
+    plainBuf.fill(0);
+  }
 };
 
 const validatePayload = (payload) => {
@@ -129,6 +146,7 @@ const validateKdfParams = (kdf, p) => {
 
 // pure — open a v1 envelope, returning the decrypted payload object
 const openV1 = (envelope, password) => {
+  if (envelope.cipher !== 'aes-256-gcm') throw new Error('vault: unsupported cipher');
   const { kdfParams } = envelope;
   validateKdfParams(envelope.kdf, kdfParams);
   const salt = unb64(kdfParams.salt);

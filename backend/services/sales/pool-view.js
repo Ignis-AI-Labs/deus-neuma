@@ -88,6 +88,7 @@ export const poolLine = (c, held = new Map()) => {
       : `site ALIVE${c.siteRead.description ? `: "${String(c.siteRead.description).slice(0, 140)}"` : ''}${c.siteRead.emails?.length ? `, publishes ${c.siteRead.emails.map((e) => e.email).slice(0, 3).join(', ')}` : ''}`;
   return [
     `[${c.id}] ${c.name}`, c.domain,
+    c.source ? `from ${c.source}` : null,
     c.size ? `${c.size} people` : 'size unknown',
     c.hunterEmails ? heldWords(c.hunterEmails) : null,
     'trafficRank' in c ? (c.trafficRank ? `traffic #${Number(c.trafficRank).toLocaleString('en-US')}` : 'NO TRAFFIC') : null,

@@ -62,7 +62,7 @@ const createRpcStore = ({ walletDir, outerSeal }) => {
   };
 
   const set = (url) => {
-    if (!(outerSeal && outerSeal.available)) {
+    if (!(outerSeal && outerSeal.available && outerSeal.strong !== false)) {
       return { ok: false, error: 'Secure storage (OS keychain) is unavailable on this machine — a private RPC cannot be stored safely here.' };
     }
     const v = validateRpcUrl(url);

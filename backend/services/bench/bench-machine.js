@@ -2,7 +2,7 @@
  * bench-machine — IS THE MACHINE CLEAR? The operator (2026-09-25): […]
  *
  * The harness refuses a run while any vitest/playwright process lives
- * (benchmarks/runtime/benchmark-runner.js assertTestProcessesClear, verified
+ * (the benchmark runner's `assertTestProcessesClear`, verified
  * 2026-09-25) — but only AFTER the arm spawned, so the desk used to learn it
  * as a bare "1 FAILED". This module runs the harness's OWN probe, the same
  * pgrep pattern byte for byte, so the desk's verdict and the harness's can

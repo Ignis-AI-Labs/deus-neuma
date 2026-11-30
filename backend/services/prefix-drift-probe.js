@@ -21,9 +21,16 @@ import { getDataRoot } from './data-root.js';
 
 const RECENT = 4;
 const FILE_MAX_BYTES = 2 * 1024 * 1024;
-const recent = [];
+const recentByLane = { interactive: [], oneshot: [] };
 
 const digest = (value) => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value ?? null)).digest('hex').slice(0, 16);
+
+/** Pure — classify whether a request is an interactive chat turn or a stateless one-shot probe. */
+export const prefixLaneOf = (body) => (
+  (Array.isArray(body?.tools) && body.tools.length > 0) || (Array.isArray(body?.messages) && body.messages.length > 3)
+    ? 'interactive'
+    : 'oneshot'
+);
 
 /**
  * Pure — a request body as its render-order units.
@@ -73,6 +80,8 @@ const appendLine = async (line) => {
  */
 export const recordPrefixDrift = (body) => {
   try {
+    const lane = prefixLaneOf(body);
+    const recent = recentByLane[lane];
     const units = prefixUnits(body);
     const best = recent
       .map((prev) => prefixDrift(prev, units))
@@ -81,6 +90,7 @@ export const recordPrefixDrift = (body) => {
     recent.length = Math.min(recent.length, RECENT);
     appendLine(JSON.stringify({
       at: new Date().toISOString(),
+      lane,
       tools: (body?.tools || []).length,
       messages: (body?.messages || []).length,
       ...(best ? { drift: best } : { drift: 'first request' }),

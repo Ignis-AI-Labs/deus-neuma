@@ -8,7 +8,7 @@
  * cited. A company that is not found is NOT thereby proven not to exist: the index holds only the
  * registers the operator loaded, and it says which.
  */
-import { searchRegistry, registryStats, entityLine, REGISTERS } from '../registry/registry-index.js';
+import { searchRegistry, registryStats, registryLoaded, entityLine, REGISTERS } from '../registry/registry-index.js';
 
 const invalid = (reason) => ({ ok: false, status: 'invalid', reason });
 const held = (stats) => Object.entries(stats.registers).map(([id, r]) => `${REGISTERS[id]?.name ?? id} (${r.entities.toLocaleString('en-US')} entities, loaded ${String(r.loadedAt ?? '').slice(0, 10) || 'on an unknown day'})`).join('; ');
@@ -18,8 +18,9 @@ export const registryLookupIntent = Object.freeze({
   policyTool: 'registry.lookup',
   fieldsForPrompt: '{name?, number?, country?, limit?}',
   descriptionForPrompt: 'Look a company up in the official registers held on this machine (free, local, nothing leaves): name (every word must be in its registered name) or number (its exact company number or LEI), optionally country (a two-letter code or the country\'s name). Each answer says which register it stands in, its number, its standing (active, dissolved, …), its legal form, its registered address, the date it was formed, and the address of its public record, which you cite. Use it before you rely on a company being real, when you check who a counterparty is, and when a contract, an invoice or an email names a company. Not found means not in the registers loaded here, never that the company does not exist: say which registers you checked.',
-  // Offered to every member once a register is loaded: a local read, nothing leaves, nothing is spent.
-  availableFor: () => (registryStats().loaded ? {} : null),
+  // Offered to every member once a register is loaded: a local read, nothing leaves, nothing is spent. Asked before
+  // every turn, so it finds one row (registryLoaded); the counts are read only when the act is used.
+  availableFor: () => (registryLoaded() ? {} : null),
   validate: async (payload) => {
     const name = String(payload?.name ?? '').trim();
     const number = String(payload?.number ?? '').trim();

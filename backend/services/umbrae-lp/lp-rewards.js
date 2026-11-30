@@ -19,11 +19,12 @@ import path from 'node:path';
 import neumaWorkspace from '../../../core/workspace/neuma-workspace.js';
 import { KIND } from '../../../core/runtime/notification-record.js';
 import { signalWake } from '../house-clock/wake-signal.js';
-import { lpWalletAddress } from './lp-wallet.js';
+import { lpFundsAddress } from '../agent-vault/vault-store.js';
 import { readHoldings } from './lp-holdings.js';
 import { readPositions } from './lp-view.js';
 import { bookTick } from './lp-book.js';
 import { runSend } from './lp-trade.js';
+import { lpBase } from './lp-base.js';
 import { tellLpOwner } from './lp-report.js';
 import { withRewardLock } from './lp-reward-lock.js';
 import { proveLpReceipt } from './lp-receipt-proof.js';
@@ -45,7 +46,7 @@ const writeGoals = (neumaId, goals) => neumaWorkspace._writeJSON(file(neumaId), 
 
 // impure — the book's figures now (holdings and positions read fresh).
 const figuresNow = async (neumaId) => {
-  const address = await lpWalletAddress(neumaId);
+  const address = await lpFundsAddress(neumaId);
   if (!address) return null;
   const [holdings, held] = await Promise.all([readHoldings(address).catch(() => null), readPositions(neumaId).catch(() => ({}))]);
   if (!holdings) return null;
@@ -59,7 +60,7 @@ const figuresNow = async (neumaId) => {
  * @param {string} neumaId
  * @param {{what?: string, costUsd?: number|string, why?: string, drop?: string}} ask
  */
-export const setGoal = async (neumaId, { what, costUsd, why, drop } = {}) => {
+export const setGoal = (neumaId, { what, costUsd, why, drop } = {}) => withRewardLock(file(neumaId), async () => {
   const goals = await readGoals(neumaId);
   if (drop) {
     const goal = goals.find((g) => g.id === drop && g.status === 'working');
@@ -80,7 +81,7 @@ export const setGoal = async (neumaId, { what, costUsd, why, drop } = {}) => {
   await writeGoals(neumaId, [...goals, goal]);
   await neumaWorkspace.audit(neumaId, 'LP_GOAL_SET', { id: goal.id, what: w, costUsd: cost });
   return Object.freeze({ ok: true, goal });
-};
+});
 
 /**
  * Ask the operator for a goal's reward. Only what the member earned pays for
@@ -89,23 +90,31 @@ export const setGoal = async (neumaId, { what, costUsd, why, drop } = {}) => {
  * @param {string} goalId
  */
 export const requestReward = async (neumaId, goalId) => {
-  const goals = await readGoals(neumaId);
-  const goal = goals.find((g) => g.id === goalId);
-  if (!goal || goal.status !== 'working') return refuse('No goal of yours that is still being worked toward has that id.');
+  const preCheck = (await readGoals(neumaId)).find((g) => g.id === goalId);
+  if (!preCheck || preCheck.status !== 'working') return refuse('No goal of yours that is still being worked toward has that id.');
+  // Fetch live on-chain figures OUTSIDE the reward lock, then re-read & mutate UNDER the lock so
+  // concurrent answerReward updates on sibling goals are never overwritten by a stale snapshot.
   const figures = await figuresNow(neumaId);
   if (!figures) return refuse('Your LP wallet could not be read right now; ask again in a moment.');
-  if (figures.freeUsd < goal.costUsd) return refuse(`You have earned $${figures.freeUsd.toFixed(2)} free to spend; "${goal.what}" costs $${goal.costUsd.toFixed(2)}. Keep earning.`);
-  if (figures.usdcHeld < goal.costUsd) return refuse(`A reward is paid in USDC and your wallet holds ${figures.usdcHeld.toFixed(2)} USDC; swap into USDC first (lp/swap).`);
-  goal.status = 'requested';
-  goal.requestedAt = new Date().toISOString();
-  await writeGoals(neumaId, goals);
-  await neumaWorkspace.audit(neumaId, 'LP_REWARD_REQUESTED', { id: goal.id, costUsd: goal.costUsd });
+  const updated = await withRewardLock(file(neumaId), async () => {
+    const goals = await readGoals(neumaId);
+    const goal = goals.find((g) => g.id === goalId);
+    if (!goal || goal.status !== 'working') return refuse('No goal of yours that is still being worked toward has that id.');
+    if (figures.freeUsd < goal.costUsd) return refuse(`You have earned $${figures.freeUsd.toFixed(2)} free to spend; "${goal.what}" costs $${goal.costUsd.toFixed(2)}. Keep earning.`);
+    if (figures.usdcHeld < goal.costUsd) return refuse(`A reward is paid in USDC and your wallet holds ${figures.usdcHeld.toFixed(2)} USDC; swap into USDC first (lp/swap).`);
+    goal.status = 'requested';
+    goal.requestedAt = new Date().toISOString();
+    await writeGoals(neumaId, goals);
+    return Object.freeze({ ok: true, goal, figures });
+  });
+  if (!updated.ok) return updated;
+  await neumaWorkspace.audit(neumaId, 'LP_REWARD_REQUESTED', { id: updated.goal.id, costUsd: updated.goal.costUsd });
   await tellLpOwner(neumaId, (name) => ({
     kind: KIND.lpReward,
-    title: `${name} earned its reward: ${goal.what} ($${goal.costUsd.toFixed(2)})`,
-    detail: `Earned ${figures.earnedUsd >= 0 ? '+' : '−'}$${Math.abs(figures.earnedUsd).toFixed(2)}. APPROVE pays $${goal.costUsd.toFixed(2)} USDC from its LP wallet to you. WALLET › LIQUIDITY.`,
+    title: `${name} earned its reward: ${updated.goal.what} ($${updated.goal.costUsd.toFixed(2)})`,
+    detail: `Earned ${figures.earnedUsd >= 0 ? '+' : '−'}$${Math.abs(figures.earnedUsd).toFixed(2)}. APPROVE pays $${updated.goal.costUsd.toFixed(2)} USDC from its LP wallet to you. WALLET › LIQUIDITY.`,
   }));
-  return Object.freeze({ ok: true, goal, figures });
+  return updated;
 };
 
 /**
@@ -129,14 +138,16 @@ const answerRewardLocked = async (neumaId, goalId, answer, { note, provider, rec
   }
   if (!['approved', 'declined'].includes(answer)) return refuse('The answer is approved, declined or delivered.');
   if (goal?.status === 'paying' && goal.paymentUncertain && goal.txHash) {
-    if (answer !== 'approved' || !provider) return refuse('The reward payment is still unresolved. Reconcile its transaction before answering again.', { uncertain: true, txHash: goal.txHash });
-    const receipt = await provider.send('eth_getTransactionReceipt', [goal.txHash]).catch(() => null);
+    if (answer !== 'approved') return refuse('The reward payment is still unresolved. Reconcile its transaction before answering again.', { uncertain: true, txHash: goal.txHash });
+    const rpc = provider ?? await lpBase().catch(() => null);
+    if (!rpc) return refuse('The reward payment is still unresolved. Reconcile its transaction before answering again.', { uncertain: true, txHash: goal.txHash });
+    const receipt = await rpc.send('eth_getTransactionReceipt', [goal.txHash]).catch(() => null);
     if (receipt && Number(receipt.status) === 0) {
       Object.assign(goal, { status: 'requested', paymentUncertain: false });
       await writeGoals(neumaId, goals);
       return refuse('The reward payment reverted. It can be approved again.');
     }
-    const proof = receipt ? await proveLpReceipt({ primary: provider, secondary: receiptProvider, minConfirmations: receiptConfirmations, timeoutMs: 0, hash: goal.txHash }) : { ok: false };
+    const proof = receipt ? await proveLpReceipt({ primary: rpc, secondary: receiptProvider, minConfirmations: receiptConfirmations, timeoutMs: 0, hash: goal.txHash }) : { ok: false };
     if (!proof.ok) return refuse('The reward payment is still unresolved. Reconcile its transaction before answering again.', { uncertain: true, txHash: goal.txHash });
     Object.assign(goal, { status: 'paid', paidAt: new Date().toISOString(), paymentUncertain: false, ...(said ? { note: said } : {}) });
     await writeGoals(neumaId, goals);

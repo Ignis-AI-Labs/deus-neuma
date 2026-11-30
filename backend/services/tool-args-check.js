@@ -80,7 +80,11 @@ const coerce = (type, v, prop) => {
     if ((type === 'number' && /^-?\d+(\.\d+)?$/.test(s)) || (type === 'integer' && /^-?\d+$/.test(s))) return Number(s);
     if (type === 'boolean' && /^(true|false)$/i.test(s)) return s.toLowerCase() === 'true';
     if ((type === 'array' && s.startsWith('[')) || (type === 'object' && s.startsWith('{'))) {
-      try { const parsed = JSON.parse(s); return fits(type, parsed) ? parsed : undefined; } catch { return undefined; }
+      try {
+        const parsed = JSON.parse(s);
+        if (unreadableIn(parsed, '', 0)) return undefined;
+        return fits(type, parsed) ? parsed : undefined;
+      } catch { return undefined; }
     }
   }
   if (type === 'string' && (typeof v === 'number' || typeof v === 'boolean')) return String(v);
@@ -108,8 +112,8 @@ const meantAs = (key, props, args) => {
   return near.length >= 1 ? { name: near[0], repair: false } : null;
 };
 
-// pure, but for the problems list it fills — one value against its schema; returns the value as read
-const checkValue = (prop, value, where, problems, depth) => {
+// pure, but for the problems/repairs lists it fills — one value against its schema; returns the value as read
+const checkValue = (prop, value, where, problems, repairs, depth) => {
   const types = typesOf(prop);
   let v = value;
   if (types.length > 0 && !types.some((t) => fits(t, v))) {
@@ -118,21 +122,29 @@ const checkValue = (prop, value, where, problems, depth) => {
       problems.push(`${where} must be ${types.join(' or ')}, not ${typeOfValue(v)}`);
       return v;
     }
+    repairs.push(`coerce:${where}:${typeOfValue(v)}->${typeOfValue(read)}`);
     v = read;
+  }
+  if (typeof v === 'number') {
+    if (typeof prop?.minimum === 'number' && v < prop.minimum) problems.push(`${where} must be >= ${prop.minimum}`);
+    if (typeof prop?.maximum === 'number' && v > prop.maximum) problems.push(`${where} must be <= ${prop.maximum}`);
   }
   if (Array.isArray(prop?.enum) && !prop.enum.includes(v)) {
     const same = typeof v === 'string' ? prop.enum.find((e) => typeof e === 'string' && e.toLowerCase() === v.toLowerCase()) : undefined;
     if (same === undefined) problems.push(`${where} must be one of ${prop.enum.map((e) => JSON.stringify(e)).join(', ')}`);
-    else v = same;
+    else {
+      repairs.push(`enum:${where}:${v}->${same}`);
+      v = same;
+    }
   }
   if (depth >= MAX_DEPTH) return v;
-  if (Array.isArray(v) && plain(prop?.items)) return v.map((item, i) => checkValue(prop.items, item, `${where}[${i}]`, problems, depth + 1));
-  if (plain(v) && plain(prop?.properties)) return checkObject(prop, v, where, problems, depth + 1);
+  if (Array.isArray(v) && plain(prop?.items)) return v.map((item, i) => checkValue(prop.items, item, `${where}[${i}]`, problems, repairs, depth + 1));
+  if (plain(v) && plain(prop?.properties)) return checkObject(prop, v, where, problems, repairs, depth + 1);
   return v;
 };
 
-// pure, but for the problems list it fills — an object against an object schema; returns the repaired copy
-function checkObject(schema, args, where, problems, depth) {
+// pure, but for the problems/repairs lists it fills — an object against an object schema; returns the repaired copy
+function checkObject(schema, args, where, problems, repairs, depth) {
   const props = schema.properties;
   const before = problems.length;
   const out = {};
@@ -143,8 +155,10 @@ function checkObject(schema, args, where, problems, depth) {
   }
   for (const key of unknown) {
     const meant = meantAs(key, props, out);
-    if (meant?.repair) out[meant.name] = args[key];
-    else if (meant) problems.push(`${at(where, key)} is not a field — did you mean ${at(where, meant.name)}?`);
+    if (meant?.repair) {
+      out[meant.name] = args[key];
+      repairs.push(`rename:${at(where, key)}->${at(where, meant.name)}`);
+    } else if (meant) problems.push(`${at(where, key)} is not a field — did you mean ${at(where, meant.name)}?`);
     else if (schema.additionalProperties === false) problems.push(`${at(where, key)} is not a field`);
     else out[key] = args[key];
   }
@@ -152,26 +166,40 @@ function checkObject(schema, args, where, problems, depth) {
     if (unset(out, name) && !unknown.some((k) => meantAs(k, props, out)?.name === name)) problems.push(`${at(where, name)} is required`);
   }
   for (const [key, value] of Object.entries(out)) {
-    if (Object.hasOwn(props, key)) out[key] = checkValue(props[key], value, at(where, key), problems, depth);
+    if (Object.hasOwn(props, key)) out[key] = checkValue(props[key], value, at(where, key), problems, repairs, depth);
   }
   // a nested object that did not fit is shown whole, once per shape (edits[] takes {oldText, newText})
   if (where && problems.length > before) problems.push(`${where.replace(/\[\d+\]/g, '[]')} takes ${signatureOf(schema)}`);
   return out;
 }
 
+const withRepairs = (args, problems, repairs) => {
+  const result = { args, problems };
+  Object.defineProperty(result, 'repairs', { value: repairs, enumerable: false });
+  return result;
+};
+
 /**
  * pure — a call's arguments read against the schema the model was shown.
  * @param {object|undefined} inputSchema the tool's advertised schema
  * @param {*} args the call's arguments
- * @returns {{args: *, problems: string[]}} the repaired arguments, and what does not fit (empty = runs)
+ * @returns {{args: *, problems: string[], repairs: string[]}} the repaired arguments, problems (empty = runs), and non-enumerable silent repairs list
  */
 export const fitToolArgs = (inputSchema, args) => {
   const unreadable = unreadableIn(args, '', 0);
-  if (unreadable) return { args, problems: [unreadable] };
-  if (!plain(inputSchema) || !plain(inputSchema.properties) || !plain(args)) return { args, problems: [] };
+  if (unreadable) return withRepairs(args, [unreadable], []);
+  if (!plain(inputSchema) || !plain(inputSchema.properties)) return withRepairs(args, [], []);
+  if (args === null || args === undefined) {
+    const problems = [];
+    const repairs = [];
+    const repaired = checkObject(inputSchema, {}, '', problems, repairs, 0);
+    return withRepairs(repaired, [...new Set(problems)], repairs);
+  }
+  if (!plain(args)) return withRepairs(args, [`arguments must be an object, not ${typeOfValue(args)}`], []);
   const problems = [];
-  const repaired = checkObject(inputSchema, args, '', problems, 0);
-  return { args: repaired, problems: [...new Set(problems)] };
+  const repairs = [];
+  const repaired = checkObject(inputSchema, args, '', problems, repairs, 0);
+  return withRepairs(repaired, [...new Set(problems)], repairs);
 };
 
 /**

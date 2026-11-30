@@ -7,9 +7,11 @@
 (function () {
   'use strict';
   var settled = false;
+  var armed = true;
   function done(ok) {
     if (settled) return;
-    settled = true;
+    if (ok === true && !armed) return;
+    if (ok !== true) settled = true;
     try { window.neumaConfirm.resolve(ok === true); } catch (e) { /* window tearing down */ }
   }
   function txt(el, s) { el.textContent = s == null ? '' : String(s); }
@@ -39,13 +41,26 @@
     if (typeof theme.head === 'string' && /^#[0-9a-fA-F]{6}$/.test(theme.head)) {
       s.setProperty('--heading', theme.head);
     }
+    // Semantic alert is never user-themed, but switches between the two
+    // fixed high-contrast registers so warnings stay legible on light presets.
+    function lum(hex) {
+      var parts = [1, 3, 5].map(function (i) {
+        var c = parseInt(hex.slice(i, i + 2), 16) / 255;
+        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+      });
+      return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2];
+    }
+    var panelLum = lum(theme.panel);
+    var crDark = (Math.max(0.223, panelLum) + 0.05) / (Math.min(0.223, panelLum) + 0.05);
+    var crLight = (Math.max(0.064, panelLum) + 0.05) / (Math.min(0.064, panelLum) + 0.05);
+    s.setProperty('--alert', crLight > crDark ? '#8F1600' : '#FF5533');
   }
 
   function render(v) {
     if (!v) { done(false); return; }
     applyTheme(v.theme);
     if (v.tone === 'alert') document.body.classList.add('tone-alert');
-    txt(document.getElementById('kindTag'), v.kind === 'gate' ? 'CONFIRM' : 'SIGNATURE REQUEST');
+    txt(document.getElementById('kindTag'), v.kind === 'secret' ? 'SECRET' : v.kind === 'gate' ? 'CONFIRM' : 'SIGNATURE REQUEST');
     txt(document.getElementById('headingText'), v.heading || 'CONFIRM');
     var intro = document.getElementById('intro');
     if (v.intro) txt(intro, v.intro); else intro.hidden = true;
@@ -73,8 +88,9 @@
     // The arming delay: main refuses an approval before it has passed, so the
     // button says so by standing disabled until then.
     if (typeof v.armMs === 'number' && v.armMs > 0) {
+      armed = false;
       confirm.disabled = true;
-      setTimeout(function () { confirm.disabled = false; }, v.armMs + 150);
+      setTimeout(function () { armed = true; confirm.disabled = false; }, v.armMs + 250);
     }
   }
 

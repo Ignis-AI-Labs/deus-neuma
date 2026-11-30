@@ -17,7 +17,7 @@ const cpu = (totalGB, os = 'linux') => ({ gpu: null, memory: { totalGB }, platfo
 
 describe('recommendSubstrate (pure)', () => {
   test('a budget cap lowers the recommendation and never raises it', () => {
-    expect(recommendSubstrate(gpu(96), { capGB: 16 }).model).toBe('Qwen3.8-27B-Neuma-T4 (3.5-bit)');
+    expect(recommendSubstrate(gpu(96), { capGB: 16 }).model).toBe('Qwen3.8-27B-Neuma-T6 (3.5-bit)');
     expect(recommendSubstrate(gpu(96), { capGB: 16 }).budgetGB).toBe(16);
     expect(recommendSubstrate(gpu(8), { capGB: 96 }).model).toBe(recommendSubstrate(gpu(8)).model);
     expect(recommendSubstrate(gpu(96), { capGB: null }).model).toBe(recommendSubstrate(gpu(96)).model);
@@ -26,15 +26,15 @@ describe('recommendSubstrate (pure)', () => {
   // Design note, 2026-10-06: […] — the newest Qwen at every size the 2026-10-06 ladder
   // proved (scripts/min-spec-ladder.mjs), sized at the served 65536 tokens.
   test('every card class gets the newest model it can hold', () => {
-    // our own model on every card from 12 GB (Design note, 2026-11-09, each rung birth-rehearsed before it is recommended
-    expect(recommendSubstrate(gpu(96)).model).toBe('Qwen3.8-27B-Neuma-T4 (6-bit)');   // RTX PRO 6000
-    expect(recommendSubstrate(gpu(48)).model).toBe('Qwen3.8-27B-Neuma-T4 (6-bit)');   // RTX 6000 Ada / A6000
-    expect(recommendSubstrate(gpu(32)).model).toBe('Qwen3.8-27B-Neuma-T4 (4-bit)');   // RTX 5090
-    expect(recommendSubstrate(gpu(24)).model).toBe('Qwen3.8-27B-Neuma-T4 (3.5-bit)'); // RTX 3090 / 4090
-    expect(recommendSubstrate(gpu(20)).model).toBe('Qwen3.8-27B-Neuma-T4 (3.5-bit)');
-    expect(recommendSubstrate(gpu(16)).model).toBe('Qwen3.8-27B-Neuma-T4 (3.5-bit)'); // 4060 Ti 16 / 4080 / 5070 Ti
-    // 12 GB is the recommended minimum (Design note, 2026-11-09: its rung cleared the 12 GB Ollama run the same night
-    expect(recommendSubstrate(gpu(12)).model).toBe('Qwen3.8-27B-Neuma-T4 (3-bit)');   // 3060 / 4070 / 5070
+    // our own model on every card from 12 GB (promoted to T6 on 2026-11-30)
+    expect(recommendSubstrate(gpu(96)).model).toBe('Qwen3.8-27B-Neuma-T6 (6-bit)');   // RTX PRO 6000
+    expect(recommendSubstrate(gpu(48)).model).toBe('Qwen3.8-27B-Neuma-T6 (6-bit)');   // RTX 6000 Ada / A6000
+    expect(recommendSubstrate(gpu(32)).model).toBe('Qwen3.8-27B-Neuma-T6 (4-bit)');   // RTX 5090
+    expect(recommendSubstrate(gpu(24)).model).toBe('Qwen3.8-27B-Neuma-T6 (3.5-bit)'); // RTX 3090 / 4090
+    expect(recommendSubstrate(gpu(20)).model).toBe('Qwen3.8-27B-Neuma-T6 (3.5-bit)');
+    expect(recommendSubstrate(gpu(16)).model).toBe('Qwen3.8-27B-Neuma-T6 (3.5-bit)'); // 4060 Ti 16 / 4080 / 5070 Ti
+    // 12 GB is the recommended minimum (Design note, 2026-11-09
+    expect(recommendSubstrate(gpu(12)).model).toBe('Qwen3.8-27B-Neuma-T6 (3-bit)');   // 3060 / 4070 / 5070
     expect(recommendSubstrate(gpu(8)).model).toBeNull();                                    // 4060 / 5060
   });
 
@@ -73,7 +73,7 @@ describe('recommendSubstrate (pure)', () => {
   test('Mac unified memory is treated as the budget', () => {
     const r = recommendSubstrate(cpu(128, 'darwin'));
     expect(r.mode).toBe('unified');
-    expect(r.model).toBe('Qwen3.8-27B-Neuma-T4 (6-bit)');
+    expect(r.model).toBe('Qwen3.8-27B-Neuma-T6 (6-bit)');
     expect(r.fit).toBe('comfortable');
   });
 
@@ -83,7 +83,7 @@ describe('recommendSubstrate (pure)', () => {
   test('unified memory leaves the OS its share instead of promising all of it', () => {
     const r = recommendSubstrate(cpu(16, 'darwin'));
     expect(r.budgetGB).toBeLessThan(16);
-    expect(r.model).toBe('Qwen3.8-27B-Neuma-T4 (3-bit)');
+    expect(r.model).toBe('Qwen3.8-27B-Neuma-T6 (3-bit)');
     expect(r.options.map((o) => o.model)).toContain('Qwen3.8-4B (distilled)');
   });
 
@@ -105,13 +105,13 @@ describe('recommendSubstrate (pure)', () => {
   test('offers every model that fits, newest first, each marked checked or not', () => {
     const { options } = recommendSubstrate(gpu(24));
     expect(options.map((o) => `${o.model} ${o.quant}`)).toEqual([
-      'Qwen3.8-27B-Neuma-T4 (3.5-bit) IQ3_M', 'Qwen3.8-27B-Neuma-T4 (3-bit) IQ3_XXS',
+      'Qwen3.8-27B-Neuma-T6 (3.5-bit) IQ3_M', 'Qwen3.8-27B-Neuma-T6 (3-bit) IQ3_XXS',
       'Qwen3.8-27B (4-bit) Q4_K_M', 'Qwen3.8-27B (3.5-bit, IST Austria) IQ3_S', 'Qwen3.8-27B (3-bit, IST Austria) IQ3_XXS',
       'Qwen3.8-4B (distilled) Q4_K_M', 'Qwen3.6-35B-A3B Q4_K_M', 'Qwen3.5-4B Q4_K_M',
     ]);
     expect(options.find((o) => o.quant === 'IQ3_XXS' && o.source.startsWith('ISTA'))).toMatchObject({ checked: true, source: 'ISTA-DASLab/Qwen3.8-27B-GSQ-RCO-GGUF' });
-    // our own model is offered on every card from 12 GB, recommended once its birth rehearsal cleared it (2026-11-09: 9/10)
-    expect(options.find((o) => o.source === 'IgnisAILabs/Qwen3.8-27B-Neuma-T4-GGUF' && o.quant === 'IQ3_M')).toMatchObject({ checked: true });
+    // our own model is offered on every card from 12 GB, recommended once promoted
+    expect(options.find((o) => o.source === 'IgnisAILabs/Qwen3.8-27B-Neuma-T6-GGUF' && o.quant === 'IQ3_M')).toMatchObject({ checked: true });
   });
 
   test('the recommendation is always a summon-checked model', () => {

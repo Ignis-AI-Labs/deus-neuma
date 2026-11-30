@@ -106,6 +106,7 @@ export const toolFailureSummary = (toolName, args, error) => `${toolSummary(tool
 // Structured action events drive the frontend's tool chips. Display
 // channel only — session records keep the full response text untouched.
 export const sendToolEvent = (ws, companion, event) => {
+  if (!ws || typeof ws.send !== 'function') return;
   ws.send(JSON.stringify({
     type: 'tool:usage',
     companion: companion?.name || 'unknown',

@@ -17,14 +17,54 @@ const filesUnder = (root, current = root, out = []) => {
 };
 
 const BUILT = /^(?:node_modules|dist)\//;
+// electron-builder's fileTransformer.js (cleanupPackageJson) strips these metadata keys from
+// package.json files when packing into asar/unpacked and re-serializes with 2-space indent.
+const IGNORED_PKG_KEYS = new Set([
+  'dist', 'gitHead', 'build', 'jspm', 'ava', 'xo', 'nyc', 'eslintConfig',
+  'contributors', 'bundleDependencies', 'tags', 'scripts', 'keywords',
+]);
+
+/** Deterministic byte output of electron-builder's cleanupPackageJson over a clean package.json. Pure. */
+export const cleanedPackageJsonBytes = (rawBytes, isMain = false) => {
+  try {
+    const data = JSON.parse(rawBytes.toString('utf8'));
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return rawBytes;
+    const deps = data.dependencies;
+    const removeBabel = deps != null && typeof deps === 'object'
+      && !Object.getOwnPropertyNames(deps).some((k) => k.startsWith('babel'));
+    let changed = false;
+    for (const prop of Object.getOwnPropertyNames(data)) {
+      if (prop[0] === '_'
+        || IGNORED_PKG_KEYS.has(prop)
+        || (isMain && prop === 'devDependencies')
+        || (!isMain && prop === 'bugs')
+        || (removeBabel && prop === 'babel')) {
+        delete data[prop];
+        changed = true;
+      }
+    }
+    return changed ? Buffer.from(JSON.stringify(data, null, 2)) : rawBytes;
+  } catch {
+    return rawBytes;
+  }
+};
+
+const isDependencyPackageJson = (name) => name.startsWith('node_modules/') && name.endsWith('/package.json');
 
 /** Compare an app to public source blobs and the clean checkout it was built from. impure (filesystem). */
-export const appContentProblems = ({ appRoot, referenceRoot, publicBlobs }) => {
+export const appContentProblems = ({ appRoot, referenceRoot, publicBlobs, publicMainPackageJson = null }) => {
   const problems = [];
   for (const name of filesUnder(appRoot)) {
     const bytes = fs.readFileSync(path.join(appRoot, name));
     if (publicBlobs[name]) {
-      if (gitBlobSha(bytes) !== publicBlobs[name]) problems.push(`${name}: content is not the public Git blob`);
+      if (gitBlobSha(bytes) === publicBlobs[name]) continue;
+      if (name === 'package.json') {
+        const rawMain = publicMainPackageJson
+          ?? (fs.existsSync(path.join(referenceRoot, name)) ? fs.readFileSync(path.join(referenceRoot, name)) : null);
+        if (rawMain && gitBlobSha(rawMain) === publicBlobs[name]
+          && sha256Bytes(bytes) === sha256Bytes(cleanedPackageJsonBytes(rawMain, true))) continue;
+      }
+      problems.push(`${name}: content is not the public Git blob`);
       continue;
     }
     if (!BUILT.test(name) && name !== 'build/release-notes.md') {
@@ -32,8 +72,14 @@ export const appContentProblems = ({ appRoot, referenceRoot, publicBlobs }) => {
       continue;
     }
     const reference = path.join(referenceRoot, name);
-    if (!fs.existsSync(reference)) problems.push(`${name}: absent from the clean build inputs`);
-    else if (sha256Bytes(bytes) !== sha256Bytes(fs.readFileSync(reference))) problems.push(`${name}: content differs from the clean build inputs`);
+    if (!fs.existsSync(reference)) {
+      problems.push(`${name}: absent from the clean build inputs`);
+      continue;
+    }
+    const refBytes = fs.readFileSync(reference);
+    if (sha256Bytes(bytes) === sha256Bytes(refBytes)) continue;
+    if (isDependencyPackageJson(name) && sha256Bytes(bytes) === sha256Bytes(cleanedPackageJsonBytes(refBytes, false))) continue;
+    problems.push(`${name}: content differs from the clean build inputs`);
   }
   return problems;
 };

@@ -20,25 +20,20 @@ import { ethers } from 'ethers';
 import neumaWorkspace from '../../../core/workspace/neuma-workspace.js';
 import { UMBRAE_ROUTER } from '../../../core/wallet/trade-policy.js';
 import { lpBase } from './lp-base.js';
-import { signLpTransaction } from './lp-signer.js';
 import { lpSigner } from './lp-wallet.js';
 import { houseRecipients, resolveRecipient } from './lp-house.js';
 import { bookAct } from './lp-book.js';
 import { aggregatorQuote, aggregatorBuild } from './lp-aggregator.js';
 import { KYBER_ROUTER } from '../../../core/wallet/aggregator-policy.js';
 import { classifyLpTransaction, checkLpIntent } from '../../../core/wallet/lp-tx-policy.js';
-import { guardLpExecution, recordLpBroadcast, settleLpExecution } from './lp-executions.js';
 import { swapOutputFromReceipt } from '../../../core/wallet/swap-receipt.js';
-import { proveLpReceipt, independentReceiptProvider } from './lp-receipt-proof.js';
+import { independentReceiptProvider } from './lp-receipt-proof.js';
 import { reserveCapitalAssets } from './lp-capital-controls.js';
-import { broadcastLpTransaction, prepareLpBroadcast } from './lp-broadcast.js';
 import { readAgentVault } from '../agent-vault/vault-store.js';
 import { PINNED_TOKENS } from './lp-tokens.js';
 import { readPools, tokenBook, tokensNamed } from './lp-pool-tokens.js';
 import { independentSwapFloor } from './lp-swap-floor.js';
-import { createLogger } from '../logger.js';
-
-const log = createLogger('LpTrade');
+import { signAndSend } from './lp-tx-executor.js';
 
 const ROUTER = new ethers.Interface([
   'function getDetailedSwapQuote(uint256 amountIn, address[] path, uint16[] binSteps, address[] pools) view returns (uint256 amountOut, uint256 consumedAmountIn, uint256[] feesPerHop, uint256 priceImpact, uint256[] amountsPerHop, uint24[] activeBinsPerPair, bool liquidityExhausted)',
@@ -100,67 +95,6 @@ const secondQuote = async (ctx, best, amountIn) => {
     return refuse('Two Base nodes disagree about what this swap would pay, so nothing was signed. Check the Base node address saved in Settings.');
   }
   return { ok: true, best: { ...best, amountOut: larger } };
-};
-
-// impure — the receipt, asked for directly until it comes (or null after timeoutMs). Not ethers'
-// waitForTransaction: it waits for a NEXT block past a block number it may hold from its own
-// 250 ms cache, and a node that mines only on demand never makes one.
-const receiptOf = async (provider, hash, timeoutMs = 120000) => {
-  for (const until = Date.now() + timeoutMs; Date.now() < until;) {
-    const receipt = await provider.send('eth_getTransactionReceipt', [hash]).catch(() => null);
-    if (receipt) return receipt;
-    await new Promise((resolve) => { setTimeout(resolve, 500); });
-  }
-  return null;
-};
-
-const receiptEvidence = (ctx) => ({
-  secondary: ctx.second ?? undefined,
-  minConfirmations: ctx.receiptConfirmations,
-  timeoutMs: ctx.receiptTimeoutMs ?? 120000,
-});
-
-// impure — sign through the rule, broadcast through our Base node, wait for the receipt.
-const signAndSend = async (ctx, tx, asked, maxApprove) => {
-  const guardedTx = { ...tx, chainId: 8453 };
-  const ready = await prepareLpBroadcast({ neumaId: ctx.neumaId });
-  if (!ready.ok) return refuse(ready.reason);
-  const guard = await guardLpExecution({ neumaId: ctx.neumaId, tx: guardedTx, asked, provider: ctx.provider, ...receiptEvidence(ctx) });
-  if (!guard.ok) return guard;
-  const signed = await signLpTransaction({ signer: ctx.signer, provider: ctx.provider, second: ctx.second, tx: guardedTx, asked, maxApprove, tokens: ctx.tokens, recipients: ctx.recipients, vault: ctx.vault });
-  if (!signed.ok) return signed;
-  const recorded = await recordLpBroadcast({ neumaId: ctx.neumaId, actionHash: guard.actionHash, signed });
-  if (!recorded.ok) return recorded;
-  const mark = (state) => settleLpExecution({ neumaId: ctx.neumaId, actionHash: guard.actionHash, state }).catch((error) => {
-    log.error('LP execution settlement was not written', { neumaId: ctx.neumaId, state, error: error.message });
-  });
-  try {
-    const sent = await broadcastLpTransaction({ neumaId: ctx.neumaId, signed, provider: ctx.provider, second: ctx.second });
-    if (!sent.ok) {
-      const uncertain = sent.sent !== false;
-      await mark(uncertain ? 'unknown' : 'aborted');
-      return refuse(sent.reason, { txHash: signed.hash, ...(uncertain ? { uncertain: true } : {}) });
-    }
-    const receipt = await receiptOf(ctx.provider, signed.hash, ctx.receiptTimeoutMs ?? 120000);
-    if (!receipt) {
-      await mark('unknown');
-      return refuse('Base has not confirmed the transaction after two minutes; it may still land. Reconcile its hash before trying again.', { txHash: signed.hash, uncertain: true });
-    }
-    if (Number(receipt.status) !== 1) {
-      await mark('reverted');
-      return refuse('Base ran the transaction and it failed. Nothing moved.', { txHash: signed.hash });
-    }
-    const proof = await proveLpReceipt({ primary: ctx.provider, hash: signed.hash, ...receiptEvidence(ctx) });
-    if (!proof.ok) {
-      await mark('unknown');
-      return refuse('The transaction has not been independently confirmed yet. Reconcile its hash before trying again.', { txHash: signed.hash, uncertain: true });
-    }
-    await mark('confirmed');
-    return { ok: true, txHash: signed.hash, receipt: proof.receipt };
-  } catch (err) {
-    await mark('unknown');
-    return refuse(`The transaction outcome is unknown: ${err.shortMessage || err.message}`, { txHash: signed.hash, uncertain: true });
-  }
 };
 
 // impure — a confirmed swap stays confirmed even when its allowance cleanup reports a failure.
@@ -303,8 +237,6 @@ const swapWith = async (ctx, neumaId, { tokenIn, tokenOut, amount, slippagePct =
     const verdict = classifyLpTransaction({ ...road.tx, chainId: 8453 }, { wallet, tokens: ctx.tokens, recipients: ctx.recipients });
     const fits = verdict.ok ? checkLpIntent(verdict, { kind: 'swap', tokenIn: from, tokenOut: to, amountIn: amountIn.toString(), amountOutMin: amountOutMin.toString() }) : verdict;
     if (!fits.ok) return refuse(`KyberSwap's swap was refused before anything was signed: ${fits.reason}`);
-    const simulated = await aggregatorSimulation(ctx, road.tx, wallet, amountOutMin);
-    if (!simulated.ok) return simulated;
   } else {
     const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
     road = {
@@ -313,14 +245,28 @@ const swapWith = async (ctx, neumaId, { tokenIn, tokenOut, amount, slippagePct =
     };
   }
 
+  const [allowance] = await call(ctx.provider, from, ERC20, 'allowance', [wallet, road.spender]);
+  // When allowance already covers amountIn, simulate BEFORE reserving capital or touching the chain.
+  // On a 0-allowance wallet, simulate right after the exact-amount approve and revoke on refusal.
+  if (viaAgg && allowance >= amountIn) {
+    const simulated = await aggregatorSimulation(ctx, road.tx, wallet, amountOutMin);
+    if (!simulated.ok) return simulated;
+  }
+
   const admitted = await reserveCapitalAssets(neumaId, [{ token: from, amount: amountIn, decimals: Number(decimalsIn) }]);
   if (!admitted.ok) return admitted;
   const txHashes = [];
-  const [allowance] = await call(ctx.provider, from, ERC20, 'allowance', [wallet, road.spender]);
   if (allowance < amountIn) {
     const approved = await signAndSend(ctx, { to: from, data: ERC20.encodeFunctionData('approve', [road.spender, amountIn]) }, { kind: 'approval', spender: road.spender, token: from }, { [from]: amountIn.toString() });
     if (!approved.ok) return approved;
     txHashes.push(approved.txHash);
+    if (viaAgg) {
+      const simulated = await aggregatorSimulation(ctx, road.tx, wallet, amountOutMin);
+      if (!simulated.ok) {
+        const approvalCleanup = await cleanupAllowance(ctx, from, road.spender);
+        return Object.freeze({ ...simulated, txHashes: [...txHashes, ...approvalCleanup.txHashes], approvalCleanup });
+      }
+    }
   }
   const swapped = await signAndSend(ctx, road.tx, { kind: 'swap', tokenIn: from, tokenOut: to, amountIn: amountIn.toString(), amountOutMin: amountOutMin.toString() });
   if (!swapped.ok) {

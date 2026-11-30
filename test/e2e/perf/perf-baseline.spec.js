@@ -3,7 +3,7 @@
 // measured from the click to settled content and then left to sit.
 //
 // Per app it records, from the browser's own counters:
-//   openMs     click → the window is on screen
+//   openMs     the launcher tile's press → the app's window is on screen (null: no window)
 //   settledMs  click → the open's own calls (started within 2s) done for
 //              400ms, and no LOADING/READING… word in the window
 //              (background pollers that start later do not hold it open)
@@ -24,7 +24,7 @@ import fs from 'fs';
 import path from 'path';
 import { setupPerfStack, initPerfSession, perf, REPO, PERF_LAUNCH } from '../helpers/perf-harness.js';
 import { passDeskGates } from '../helpers/desk-gates.js';
-import { openDockApp } from '../helpers/dock.js';
+import { openLauncher } from '../helpers/dock.js';
 
 setupPerfStack();
 test.use({ viewport: { width: 1600, height: 900 }, launchOptions: PERF_LAUNCH });
@@ -58,20 +58,22 @@ const frames = (page, ms) => page.evaluate((span) => new Promise((resolve) => {
 
 // Case-sensitive whole word: an advisory titled "Auto-Loading" is content.
 const STILL_LOADING = /(^|[\s«(])(LOADING|READING)(…|\.\.\.)?(?=$|[\s»)])/m;
-const titles = (page) => page.locator('.fwin .fwin-bar-title').allInnerTexts();
+const titles = (page) => page.locator('.fwin:not(.is-leaving) .fwin-bar-title').allInnerTexts();
+const focusedTitle = (page) => page.locator('.fwin.is-focused:not(.is-leaving) .fwin-bar-title').first().innerText({ timeout: 100 }).catch(() => null);
 
-const labelsOf = async (page) => {
-  const labels = new Set();
-  for (const t of await page.locator('.dock-app').allInnerTexts()) labels.add(t.trim());
-  for (const s of await page.locator('.dock-section').all()) {
-    await s.click();
-    for (const t of await page.locator('.dock-menu-item').allInnerTexts()) labels.add(t.trim());
-    const fly = page.locator('.dock-menu-fly');
-    for (let i = 0; i < await fly.count(); i++) {
-      await fly.nth(i).click();
-      for (const t of await page.locator('.dock-menu-flyout .dock-menu-item').allInnerTexts()) labels.add(t.trim());
-    }
+// impure — every window on the desk closed (the stream window a fresh desk opens with included).
+const clearDesk = async (page) => {
+  for (let i = 0; i < 16 && await page.locator('.fwin:not(.is-leaving)').count(); i++) {
+    await page.locator('.fwin:not(.is-leaving)').first().getByRole('button', { name: 'Close window' }).click({ timeout: 2000 }).catch(() => {});
+    await page.waitForTimeout(450);
   }
+};
+
+// Every app the launcher offers (THE TASKBAR, docs/work/os-taskbar-launcher.md: the dock's section menus are
+// retired; every app is a launcher tile, its title the label a person reads).
+const labelsOf = async (page) => {
+  await openLauncher(page);
+  const labels = new Set((await page.locator('.launcher-tile').evaluateAll((tiles) => tiles.map((t) => t.getAttribute('title') || ''))).map((t) => t.trim()));
   await page.keyboard.press('Escape');
   return [...labels].filter((l) => l && !SKIP.has(l));
 };
@@ -90,7 +92,7 @@ test('baseline: every dock app, opened alone, then left to sit', async ({ page }
   await installObservers(page);
   await initPerfSession(page);
   await page.goto(`http://localhost:${perf.FPORT}/`);
-  await page.locator('.dock').waitFor({ timeout: 30000 });
+  await page.locator('.taskbar').waitFor({ timeout: 30000 });
   await passDeskGates(page, 5000);
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Performance.enable');
@@ -117,31 +119,43 @@ test('baseline: every dock app, opened alone, then left to sit', async ({ page }
   const results = [];
   for (const label of labels) {
     /* eslint-disable no-await-in-loop -- one window at a time, by design */
+    // Alone: the desk is emptied first, so an app with a window opens its own (an app already open would only be
+    // focused), and it is opened the way a person does — its launcher tile — timed from the press.
+    await clearDesk(page);
     const before = new Set(await titles(page));
+    await openLauncher(page);
     await page.evaluate(() => { window.__lt.length = 0; });
     m0 = await readMetrics(cdp); n0 = log.length;
     const t0 = Date.now();
-    try { await openDockApp(page, label); } catch (e) { results.push({ label, error: String(e.message).slice(0, 120) }); continue; }
-    // The new window is the title that was not there before. An app that
-    // opens no window (FILES is the Explorer PANEL) is measured on the page.
+    try { await page.locator(`.launcher-tile[title="${label}"]`).first().click({ timeout: 5000 }); } catch (e) { results.push({ label, error: String(e.message).slice(0, 120) }); await page.keyboard.press('Escape'); continue; }
+    // The app's window is the title that was not there before, or the window the press focused. An app that opens
+    // no window (FILES is the Explorer PANEL) is measured on the page, with no open time.
+    // The open is still working while a call it started (within 2 s of the press) is in flight; for a panel the
+    // calls are watched while the ruler looks for a window, so its settle is timed from the press too.
+    const openBusy = () => [...inflight.values()].some((st) => st >= t0 && st <= t0 + 2000);
     let title = null;
+    let quietSince = t0;
     while (!title && Date.now() - t0 < 3000) {
-      title = (await titles(page)).find((t) => !before.has(t)) ?? null;
-      if (!title) await page.waitForTimeout(20);
+      title = (await titles(page)).find((t) => !before.has(t)) ?? await focusedTitle(page);
+      if (!title) {
+        if (openBusy()) quietSince = Date.now();
+        await page.waitForTimeout(20);
+      }
     }
-    const openMs = Date.now() - t0;
+    const openMs = title ? Date.now() - t0 : null;
+    if (title) quietSince = Date.now();
     const surface = title
       ? page.locator('.fwin').filter({ has: page.locator('.fwin-bar-title', { hasText: title }) }).first()
       : page.locator('.relink');
-    let quietSince = Date.now();
     while (Date.now() - t0 < 10000) {
-      const busy = [...inflight.values()].some((st) => st >= t0 && st <= t0 + 2000);
-      const loading = await surface.innerText().then((t) => STILL_LOADING.test(t), () => false);
+      const busy = openBusy();
+      // A window that renamed itself (MARKETING at a platform) is no longer found by its first title: never wait on it.
+      const loading = await surface.innerText({ timeout: 250 }).then((t) => STILL_LOADING.test(t), () => false);
       if (busy || loading) quietSince = Date.now();
       else if (Date.now() - quietSince >= 400) break;
       await page.waitForTimeout(50);
     }
-    const settledMs = Math.max(openMs, quietSince - t0);
+    const settledMs = Math.max(openMs ?? 0, quietSince - t0);
     const main = deltaMs(m0, await readMetrics(cdp));
     const lt = await page.evaluate(() => window.__lt.slice());
     const api = log.slice(n0).map((r) => ({ path: r.path, ms: r.ms, failed: r.failed }));
@@ -157,13 +171,11 @@ test('baseline: every dock app, opened alone, then left to sit', async ({ page }
       api: { count: api.length, slowest: api.sort((a, b) => b.ms - a.ms).slice(0, 3) },
       idle,
     });
-    // Back to the desk as found: close the window this open made (or toggle
-    // the panel shut again).
-    if (title) {
-      await surface.getByRole('button', { name: 'Close window' }).click().catch(() => {});
-      await page.waitForTimeout(450);
-    } else {
-      await openDockApp(page, label).catch(() => {});
+    // Back to the desk as found: an app with no window is pressed again (the panel toggles shut); a window is
+    // closed by the next app's clearDesk.
+    if (!title) {
+      await openLauncher(page);
+      await page.locator(`.launcher-tile[title="${label}"]`).first().click({ timeout: 5000 }).catch(() => {});
       await page.waitForTimeout(300);
     }
     await page.keyboard.press('Escape');

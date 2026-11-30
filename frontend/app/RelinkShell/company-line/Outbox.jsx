@@ -7,13 +7,14 @@
 import { useState } from 'react';
 import { Fold } from '../fold/Fold.jsx';
 import { Sheet } from '../sheet/Sheet.jsx';
-import { outboxStats, waitingDrafts, draftFor, wordCount, editReady, sendingView, SEND_STATE_WORDS, checkOf, checkCell, missingCheckers, wantsConfirming, isConfirmedLive } from './outbox-view.js';
+import { outboxStats, waitingDrafts, draftFor, countryOfDraft, wordCount, editReady, sendingView, SEND_STATE_WORDS, checkOf, checkCell, missingCheckers, wantsConfirming, isConfirmedLive } from './outbox-view.js';
 import { emailedBefore, emailKind, EMAIL_KINDS } from './sales-pipeline-view.js';
 
 // unconfirmed: its address was not confirmed live by any database — a first email to it is refused at send unless the
 // operator SENDS IT ANYWAY (pressed twice), knowing it may bounce (2026-11-19, a stored "verified" that hard-bounced).
-const Email = ({ draft, busy, onSend, onReturn, onEdit, onDelete = null, unconfirmed = false, onSendAnyway = null }) => {
+const Email = ({ draft, busy, onSend, onReturn, onEdit, onDelete = null, unconfirmed = false, onSendAnyway = null, country = null, onCountry = null }) => {
   const [edit, setEdit] = useState(null); // {subject, text} while the operator changes the words
+  const [where, setWhere] = useState(''); // the country the operator puts on record, two letters
   const [note, setNote] = useState('');
   const [sure, setSure] = useState(false); // DELETE asks twice
   const [risk, setRisk] = useState(false); // SEND ANYWAY asks twice
@@ -37,6 +38,17 @@ const Email = ({ draft, busy, onSend, onReturn, onEdit, onDelete = null, unconfi
       <pre className="cline-out-text" data-outbox-text="">{draft.text}</pre>
       {draft.footer ? <pre className="cline-out-text cline-out-footer" data-outbox-footer="" title="Added under every sales email: the way to stop them, and where your company receives post. The mail program's own unsubscribe button works too.">{draft.footer}</pre> : null}
       {draft.promise ? <p className="cline-move-t">IT PROMISES: {draft.promise}</p> : null}
+      {country?.open ? (
+        <div className="cline-open" data-country-hold={draft.id}>
+          <span className="cline-move-t">COUNTRY TO CHECK — ITS COMPANY'S PAGES STATE NO COUNTRY. SEND HOLDS THIS EMAIL UNTIL YOU LOOK DEEPER AND PUT ITS COUNTRY ON RECORD, SO NOTHING GOES TO A PLACE ON YOUR NEVER-LIST.</span>
+          {onCountry ? (
+            <>
+              <input className="cline-input spl-run-n" maxLength={2} aria-label={`Country of the company the email to ${draft.to.join(', ')} goes to, two letters (US, GB, SG)`} placeholder="US" disabled={busy} value={where} onChange={(e) => setWhere(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))} />
+              <button type="button" className="sec-scan label-data" disabled={busy || where.length !== 2} aria-label={`PUT ITS COUNTRY ON RECORD — ${where || 'two letters'} for the email to ${draft.to.join(', ')}`} onClick={() => onCountry(country.leadId, where)}>PUT ITS COUNTRY ON RECORD</button>
+            </>
+          ) : null}
+        </div>
+      ) : null}
       <div className="cline-open">
         <button type="button" className="sec-scan label-data" disabled={busy} aria-label={`SEND THIS ONE — to ${draft.to.join(', ')}`} onClick={() => onSend([draft.id])}>SEND THIS ONE</button>
         <button type="button" className="sec-scan label-data" disabled={busy} aria-label={`EDIT the email to ${draft.to.join(', ')}`} onClick={() => setEdit({ subject: draft.subject, text: draft.text })}>EDIT</button>
@@ -89,7 +101,7 @@ const Sending = ({ sending, leads, onStop, onClear }) => {
 
 /** @param {{outbox: ?{review: boolean, drafts: object[]}, leads: object[], names?: object, busy: boolean, onSend: Function, onReturn: Function, onEdit: Function, sending?: ?object, onStop?: Function, onClear?: Function, checks?: object, checkers?: string[], onCheck?: Function}} props
  *  checkers: the address-checking databases attached (Hunter, Tomba, Apollo) */
-export const Outbox = ({ outbox, leads = [], busy: idle, onSend, onReturn, onEdit, onDelete = null, sending = null, onStop = () => {}, onClear = () => {}, checks = {}, checkers = [], onCheck = null, onConfirm = null, onSendAnyway = null }) => {
+export const Outbox = ({ outbox, leads = [], busy: idle, onSend, onReturn, onEdit, onDelete = null, sending = null, onStop = () => {}, onClear = () => {}, checks = {}, checkers = [], onCheck = null, onConfirm = null, onSendAnyway = null, onCountry = null }) => {
   const [sureAll, setSureAll] = useState(false); // DELETE CHECKED asks twice
   const [ticked, setTicked] = useState([]);
   // While a batch is on its way, nothing else in the outbox is pressed, and its emails stand in the batch, not below.
@@ -121,6 +133,10 @@ export const Outbox = ({ outbox, leads = [], busy: idle, onSend, onReturn, onEdi
     { head: 'TO', cell: (d) => d.to.join(', '), exact: true },
     // An email to someone not on the lead list belongs to no campaign: said in alert, never a bare dash.
     { head: 'CAMPAIGN', cell: (d) => (onList(d) ? draftFor(d, leads).campaign : 'NOT ON THE LEAD LIST'), tone: (d) => (onList(d) ? null : 'alert'), title: (d) => (onList(d) ? draftFor(d, leads).audience : 'This address is not a lead: move its company\'s lead to this person, or file them, so the email belongs to a campaign') },
+    // COUNTRY TO CHECK: its company states no country, and SEND holds it until one is on record (country-hold.js).
+    { head: 'COUNTRY', sort: (d) => (countryOfDraft(d, leads)?.open ? 0 : 1), cell: (d) => { const c = countryOfDraft(d, leads); return c?.open ? 'TO CHECK' : c?.country ?? null; },
+      tone: (d) => (countryOfDraft(d, leads)?.open ? 'alert' : null), attrs: (d) => (countryOfDraft(d, leads)?.open ? { 'data-country-check': '' } : {}),
+      title: (d) => (countryOfDraft(d, leads)?.open ? 'Its company states no country. SEND holds this email until you look deeper and put its country on record.' : undefined) },
     { head: 'SUBJECT', cell: (d) => d.subject, title: (d) => d.subject },
     // EVERY ADDRESS IS CHECKED BEFORE IT IS SENT (Design note, 2026-11-19: what its check said, before the operator presses send.
     { head: 'ADDRESS CHECK', sort: (d) => { const c = checkOf(checks, d); return c ? (c.settled ? -0.5 : ['invalid', 'disposable', 'unknown', 'accept_all', 'webmail', 'valid'].indexOf(c.status)) : -1; },
@@ -172,7 +188,7 @@ export const Outbox = ({ outbox, leads = [], busy: idle, onSend, onReturn, onEdi
             </div>
             <Sheet label="emails waiting for your review" columns={columns} rows={waiting} rowKey={(d) => d.id} rowName={(d) => `the email for ${draftFor(d, leads).name}`}
               rowAttrs={(d) => ({ 'data-outbox-id': d.id })} detailLabel={() => 'read it whole, change it, send it, return it or delete it'}
-              detail={(d) => <Email draft={d} busy={busy} onSend={onSend} onReturn={onReturn} onEdit={onEdit} onDelete={onDelete} unconfirmed={!isConfirmedLive(checkOf(checks, d))} onSendAnyway={onSendAnyway} />} />
+              detail={(d) => <Email draft={d} busy={busy} onSend={onSend} onReturn={onReturn} onEdit={onEdit} onDelete={onDelete} unconfirmed={!isConfirmedLive(checkOf(checks, d))} onSendAnyway={onSendAnyway} country={countryOfDraft(d, leads)} onCountry={onCountry} />} />
           </>
         ) : running ? null : <p className="cline-move-t" data-outbox-empty="">NO EMAIL WAITS FOR YOU</p>}
       </Fold>

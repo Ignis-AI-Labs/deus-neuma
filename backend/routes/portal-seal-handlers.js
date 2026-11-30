@@ -13,7 +13,7 @@ import {
   prepareBirthSeal, buildSealTx, confirmBirthSeal, writeOnchainSealRecord,
 } from '../services/birth-seal-flow.js';
 import {
-  markSealSent, clearSealSent, recheckSentSeal, recoverSealFromChain,
+  markSealSent, clearSealSent, readSealSent, recheckSentSeal, recoverSealFromChain,
 } from '../services/birth-seal-recovery.js';
 import { cacheDecryptedKey } from './neuma-auth-routes.js';
 import {
@@ -249,6 +249,22 @@ export const birthSealSign = async (connection, message) => {
   const pending = connection.pendingSeal;
   if (!pending || pending.neumaId !== message.neumaId) {
     ws.send(JSON.stringify({ type: 'birth:seal_error', code: 'NO_PENDING', message: 'No seal awaiting a signature' }));
+    return;
+  }
+  const sent = await readSealSent(pending.neumaId).catch(() => null);
+  if (sent) {
+    ws.send(JSON.stringify({
+      type: 'birth:seal_error', code: 'PENDING_TX',
+      message: `A seal transaction (${sent.txHash}) is already awaiting confirmation for this being.`,
+    }));
+    return;
+  }
+  if (!offerStillSealable(pending.bundle)) {
+    connection.pendingSeal = null;
+    ws.send(JSON.stringify({
+      type: 'birth:seal_error', code: 'EXPIRED',
+      message: 'This seal offer has expired. Request a fresh offer to seal.',
+    }));
     return;
   }
   const built = buildSealTx({

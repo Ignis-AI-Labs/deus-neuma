@@ -33,6 +33,7 @@ import socialRetryRouter from './social-retry-routes.js';
 import { tiktokApproval } from '../services/social/tiktok-approval.js';
 import { replyCandidatesOf, replyInboxRows } from '../services/social/reply-candidates.js';
 import { runFlightTests } from '../services/social/flight-test.js';
+import { guardOperatorMedia } from '../services/social/operator-media-guard.js';
 import { firstAccountId } from '../services/social/account-shape.js';
 import { readChannelBoard } from '../services/social/channel-board.js';
 import { withCardFreshness } from '../services/branding/card-provenance.js';
@@ -203,7 +204,7 @@ router.put('/queue/:id/approve', async (req, res) => {
       // A decision's answer is never cacheable — refusals included.
       res.set('Cache-Control', 'private, no-store');
       const claimed = await postQueue.claimReplyForSend(req.params.id, {
-        decidedBy: req.walletAddress, textSeen: req.body?.textSeen,
+        decidedBy: req.walletAddress, textSeen: req.body?.textSeen, mediaSeen: req.body?.mediaSeen,
       });
       if (!claimed.ok) return res.status(409).json({ error: claimed.error });
       if (claimed.entry.status === 'withdrawn') {
@@ -301,16 +302,15 @@ router.put('/queue/:id/reject', async (req, res) => {
   }
 });
 
-// Edit a staged post IN PLACE (#208) — draft or approved only; the approval
-// law lives in the store (new words or images renew the decision, a
-// schedule-only edit preserves it), so REST and the being-tools can never
-// drift apart. Never cancel-and-restage: the entry keeps its id and its
-// history, and the patch's previous values land in its revision trail.
+// Edit a staged post IN PLACE (#208) — draft or approved only.
 router.put('/queue/:id', async (req, res) => {
   const { text, scheduledFor, campaignId, pillar, media } = req.body || {};
   try {
+    const existing = (await postQueue.load()).find((e) => e.id === req.params.id);
+    const guarded = await guardOperatorMedia(req.walletAddress, existing?.channelId, media);
+    if (!guarded.ok) return res.status(400).json({ error: guarded.error });
     const result = await postQueue.update(req.params.id,
-      { text, scheduledFor, campaignId, pillar, media },
+      { text, scheduledFor, campaignId, pillar, media: guarded.media },
       { by: req.walletAddress });
     if (!result.ok) return res.status(409).json({ error: result.error });
     log.info('Post updated', { id: req.params.id, wallet: req.walletAddress });
@@ -321,15 +321,14 @@ router.put('/queue/:id', async (req, res) => {
   }
 });
 
-// The same edit, many entries at once: each is decided INDEPENDENTLY and the
-// answer names every id with its own verdict — never a silent failure, never
-// all-or-nothing (one bad patch must not block a calendar of good ones).
+// Bulk edit: each entry decided independently.
 router.post('/queue/bulk-update', async (req, res) => {
   const updates = req.body?.updates;
   if (!Array.isArray(updates) || !updates.length) {
     return res.status(400).json({ error: 'Body must carry a non-empty updates list' });
   }
   try {
+    const entries = await postQueue.load();
     const results = [];
     for (const u of updates) {
       const id = typeof u?.id === 'string' ? u.id : '';
@@ -338,9 +337,9 @@ router.post('/queue/bulk-update', async (req, res) => {
         continue;
       }
       const { text, scheduledFor, campaignId, pillar, media } = u;
-      const r = await postQueue.update(id,
-        { text, scheduledFor, campaignId, pillar, media },
-        { by: req.walletAddress });
+      const guarded = await guardOperatorMedia(req.walletAddress, entries.find((e) => e.id === id)?.channelId, media);
+      if (!guarded.ok) { results.push({ id, ok: false, error: guarded.error }); continue; }
+      const r = await postQueue.update(id, { text, scheduledFor, campaignId, pillar, media: guarded.media }, { by: req.walletAddress });
       results.push(r.ok ? { id, ok: true } : { id, ok: false, error: r.error });
     }
     log.info('Queue bulk update', {
@@ -420,6 +419,9 @@ router.put('/:channelId/binding', async (req, res) => {
   } catch (error) {
     if (error.message === 'Invalid neumaId') {
       return res.status(400).json({ error: error.message });
+    }
+    if (/cannot hold account custody/.test(error.message)) {
+      return res.status(403).json({ error: error.message });
     }
     log.error('Channel bind failed', { channel: req.channel.id, error: error.message });
     res.status(500).json({ error: 'Failed to bind channel' });

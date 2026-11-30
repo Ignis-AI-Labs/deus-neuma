@@ -123,7 +123,7 @@ const _runLLMStream = async (ws, messages, companionName, voiceDNA, preset, nati
   // become sentences, sentences become ordered audio, and each sentence's
   // words are released by its own voice. Null = VOX off or a silent being —
   // the token stream below is then byte-identical to a voiceless turn.
-  const speech = createSpeechTurn({ ws, companionName, turnVoice: voiceDNA, signal, take });
+  const speech = createSpeechTurn({ ws, companionName, turnVoice: voiceDNA, signal: combinedSignal, take });
 
   // The declared-affect filter rides EVERY visible delta (Campaign 6): a
   // [FEELING: …] line is metadata, not speech — it must never reach the

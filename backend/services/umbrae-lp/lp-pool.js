@@ -14,6 +14,7 @@
 // stays in the pool for good; the member's liquidity then goes in as a
 // position (lp/open), which it can always take back out.
 
+import path from 'node:path';
 import { ethers } from 'ethers';
 import neumaWorkspace from '../../../core/workspace/neuma-workspace.js';
 import { UMBRAE_FACTORY, binIdFor, orientPair } from '../../../core/wallet/pool-policy.js';
@@ -23,13 +24,33 @@ import { callUmbrae } from './umbrae-lp-client.js';
 import { umbraeKeyFor } from './lp-enroll.js';
 import { lpSigner } from './lp-wallet.js';
 import { poolTokens } from './lp-holdings.js';
-import { keyedCaller, signSendWait } from './lp-run.js';
+import { keyedCaller } from './lp-run.js';
+import { signSendWait } from './lp-tx-executor.js';
 import { reserveCapitalAssets } from './lp-capital-controls.js';
 import { readAgentVault } from '../agent-vault/vault-store.js';
 import { bookAct } from './lp-book.js';
 import { independentTokenPrice } from './lp-budget-independent.js';
 import { tokenDecimalsOnChain } from './lp-quotes.js';
-import { resolveToken } from './lp-tokens.js';
+import { resolveToken, tokenLabel } from './lp-tokens.js';
+
+export const MAX_POOLS_PER_DAY = 3;
+const dailyPoolFile = (neumaId) => path.join(neumaWorkspace._path(neumaId), 'config', 'lp-pool-daily.json');
+const utcDay = () => new Date().toISOString().slice(0, 10);
+
+const reserveDailyPoolSlot = async (neumaId, maxPerDay = MAX_POOLS_PER_DAY) => {
+  const file = dailyPoolFile(neumaId);
+  return neumaWorkspace._withFileLock(file, async () => {
+    const today = utcDay();
+    let rec = null;
+    try { rec = await neumaWorkspace._readTrustedJSON(file); } catch (err) { if (err.code !== 'ENOENT') throw err; }
+    const count = rec?.day === today && Number.isSafeInteger(rec.count) ? rec.count : 0;
+    if (count >= maxPerDay) {
+      return refuse(`Daily pool creation cap reached (${maxPerDay} pools/day). Try again tomorrow.`);
+    }
+    await neumaWorkspace._writeJSON(file, { day: today, count: count + 1, updatedAt: new Date().toISOString() });
+    return { ok: true, count: count + 1 };
+  });
+};
 
 const ERC20 = new ethers.Interface(['function balanceOf(address) view returns (uint256)', 'function symbol() view returns (string)', 'function approve(address spender, uint256 amount)']);
 const FACTORY = new ethers.Interface([
@@ -152,6 +173,11 @@ const createOnce = async (neumaId, a, { provider, pollMs = 3000, receiptProvider
     return refuse(`Umbrae will not open it as planned: ${(plan.problems ?? []).map((p) => `${p.code}: ${p.error}`).join(' ') || 'the plan has no price or seed yet'}`, { plan: planWords(plan) });
   }
   const { tokenX, tokenY, baseIsX } = orientPair(a.base, a.quote);
+  const liveTiers = await factoryTiers(base, { tokenX, tokenY });
+  if (!liveTiers) return refuse('Base did not answer for the factory tiers, so nothing was signed.');
+  const liveTier = liveTiers.find((t) => t.binStep === a.binStep && t.baseFee === a.baseFee);
+  if (!liveTier) return refuse(`${a.binStep}·${a.baseFee} is not a tier Umbrae's factory allows.`);
+  if (liveTier.pool) return refuse(`That pair already has a pool at ${a.binStep}·${a.baseFee}: ${liveTier.pool}.`);
   const [dBase, dQuote, baseUsd, quoteUsd] = await Promise.all([
     tokenDecimalsOnChain(base, a.base), tokenDecimalsOnChain(base, a.quote),
     independentTokenPrice(a.base), independentTokenPrice(a.quote),
@@ -175,6 +201,8 @@ const createOnce = async (neumaId, a, { provider, pollMs = 3000, receiptProvider
     { token: a.quote, amount: raw.quote, decimals: dQuote },
   ].filter((asset) => BigInt(asset.amount) > 0n), { maxActionUsd: 20 });
   if (!admitted.ok) return admitted;
+  const poolSlot = await reserveDailyPoolSlot(neumaId);
+  if (!poolSlot.ok) return poolSlot;
   const ctx = { signer, provider: base, keyed, pollMs, neumaId, receiptProvider, receiptConfirmations, vault };
   const txHashes = [];
 
@@ -224,6 +252,7 @@ const createOnce = async (neumaId, a, { provider, pollMs = 3000, receiptProvider
   const completed = await finish(Object.freeze({
     ok: true, pool, name, tokens: { base: a.base, quote: a.quote }, startPrice: price, binStep: a.binStep, baseFee: a.baseFee,
     seed: `${plan.seed.amountBase} ${plan.baseToken.symbol} + ${plan.seed.amountQuote} ${plan.quoteToken.symbol}`,
+    txHashes: [...txHashes],
   }));
   await neumaWorkspace.audit(neumaId, 'LP_ACTION', { type: 'create-pool', pool, name, binStep: a.binStep, baseFee: a.baseFee, startPrice: price, txHashes: completed.txHashes });
   return completed;
@@ -247,7 +276,7 @@ const preflight = async (ask, opts = {}) => {
     const tiers = base ? await factoryTiers(base, orientPair(a.base, a.quote)) : null;
     // A token Umbrae lists by its symbol there; any other by its own symbol on Base, else its address, shortened.
     const own = !book.has(a.base) && base ? await base.send('eth_call', [{ to: a.base, data: ERC20.encodeFunctionData('symbol') }, 'latest']).then((r) => ERC20.decodeFunctionResult('symbol', r)[0]).catch(() => null) : null;
-    const symbol = (t) => book.get(t)?.symbol ?? (t === a.base && typeof own === 'string' && own.trim() ? own.trim().slice(0, 24) : `${t.slice(0, 6)}…${t.slice(-4)}`);
+    const symbol = (t) => book.get(t)?.symbol ?? (t === a.base && typeof own === 'string' && own.trim() ? tokenLabel(ethers.getAddress(t), own.trim().slice(0, 24)) : `${t.slice(0, 6)}…${t.slice(-4)}`);
     if (a.binStep === null) {
       if (!tiers) return refuse('Base did not answer, so the factory\'s tiers were not read. Try again in a moment.');
       return Object.freeze({ ok: true, a, book, tiers, tierList: [

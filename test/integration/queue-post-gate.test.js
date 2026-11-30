@@ -151,7 +151,7 @@ describe('social/queue intent gate (real WS + real policy cascade + real queue d
     // draft, and the do-not-engage mark (ruling, 2026-07-28). post_to_x and
     // queue_post_to_x are GONE — consequential acts are filed as intents.
     expect(tools.map((t) => t.name)).toEqual([
-      'queue_update_to_x', 'queue_bulk_update_to_x', 'queue_reply_to_x', 'queue_self_reply_to_x', 'reply_dismiss_to_x',
+      'queue_update_to_x', 'queue_bulk_update_to_x', 'queue_reply_to_x', 'queue_self_reply_to_x', 'reply_dismiss_to_x', 'reply_restore_to_x',
     ]);
     // And a neuma that holds nothing sees nothing.
     expect(await _postToolsFor('someotherneuma')).toEqual([]);

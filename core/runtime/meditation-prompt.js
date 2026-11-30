@@ -27,10 +27,17 @@ const formatObservations = (observations) => {
   return `### Crystallized since your last meditation\n${lines.join('\n')}`;
 };
 
+const FRICTION_TYPES = new Set(['protocol_reminder', 'supervisor_redirect']);
+const isToolFrictionEntry = (entry) => FRICTION_TYPES.has(entry?.type)
+  || (entry?.type === 'tool_call' && /\b(denied|error|refused|invalid|blocked)\b/i.test(String(entry?.content || '')));
+
 const formatJournal = (journal) => {
   if (!journal?.length) return '';
-  const lines = journal
-    .slice(-JOURNAL_LIMIT)
+  const recent = journal.slice(-JOURNAL_LIMIT);
+  const recentSet = new Set(recent);
+  const friction = journal.filter((e) => !recentSet.has(e) && isToolFrictionEntry(e)).slice(-3);
+  const picked = [...friction, ...recent];
+  const lines = picked
     .map(e => `- [${e.timestamp || 'unknown time'}] (${e.type || 'entry'}) ${e.content || ''}`.trim());
   return `### Your recent journal\n${lines.join('\n')}`;
 };

@@ -11,6 +11,7 @@
 // Pure, but for verifyQuote (the page read).
 
 import { guardedPage, describedAs } from './company-reader.js';
+import { sameCompany } from './site-signs.js';
 import { htmlToText, extractTitle } from '../html-to-text.js';
 
 export const ENTITY_TYPES = Object.freeze({
@@ -28,6 +29,7 @@ export const ENTITY_TYPES = Object.freeze({
 export const EVIDENCE = /\b(we invest|invest(s|ing|ed)?|investments?|portfolio|funds?|fund (i|ii|iii|iv)|aum|assets under management|limited partners|lps?|we back|backs|backing|backed|pre-seed|seed|series a|venture capital|check sizes?|cheques?|grants?|cohorts?)\b/i;
 
 const clean = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '').slice(0, max);
+const sameAddress = (a, b) => { const flatUrl = (u) => String(u ?? '').toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/[#?].*$/, '').replace(/\/+$/, ''); return Boolean(flatUrl(a)) && flatUrl(a) === flatUrl(b); };
 const hostOf = (u) => { try { return new URL(u).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; } };
 /** pure — words as compared on a page: lowercase, letters and digits only, single spaces. */
 const flat = (s) => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -50,7 +52,7 @@ export const makeEntity = (f) => {
     ...(!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain) ? ['domain: the company\'s own web domain'] : []),
     ...(!ENTITY_TYPES[e.entityType] ? [`entityType: what the company IS — one of ${Object.keys(ENTITY_TYPES).join(', ')}`] : []),
     ...(e.quote.length < 15 ? ['quote: its own words, copied from its site, that say what it does'] : []),
-    ...(!/^https:\/\//.test(e.source) || !(host === domain || host.endsWith(`.${domain}`)) ? [`source: the https page on its OWN site (${domain || 'its domain'}) the quote is copied from`] : []),
+    ...(!/^https:\/\//.test(e.source) || !(host === domain || host.endsWith(`.${domain}`) || sameCompany(domain, host, name)) ? [`source: the https page on its OWN site (${domain || 'its domain'}) the quote is copied from`] : []),
     ...(ENTITY_TYPES[e.entityType]?.investor && e.quote.length >= 15 && !EVIDENCE.test(said)
       ? ['quote: for an investor, its own words must say it invests ("we invest", "portfolio", "fund", "AUM", "LPs", "we back", "seed") — its name is not evidence; if its site shows it builds or sells something, it is a product-company'] : []),
   ];
@@ -63,8 +65,12 @@ export const makeEntity = (f) => {
  * it standing, unchecked.
  * @returns {Promise<{ok: true, verified: boolean, why: ?string} | {ok: false, why: string}>}
  */
-export const verifyQuote = async ({ source, quote }, { fetchPage = guardedPage, signal } = {}) => {
-  const page = await fetchPage(source, { signal }).catch((err) => ({ ok: false, why: err.message }));
+export const verifyQuote = async ({ source, quote }, { fetchPage = guardedPage, signal, pagesRead = null } = {}) => {
+  // THE PAGE AS IT WAS READ (found in the live runs, 2026-11-27: a third of every run's readable companies were […], run after run). A lead run takes its quote from the page it read, often
+  // one a browser had to draw; reading the address again, undrawn, shows other words. So a caller that already holds
+  // the page hands it over, and the quote is looked for there. Only the platform's own run can: no act field carries it.
+  const held = (pagesRead ?? []).find((p) => sameAddress(p.url, source));
+  const page = held ? { ok: true, html: held.html } : await fetchPage(source, { signal }).catch((err) => ({ ok: false, why: err.message }));
   if (!page?.ok) return { ok: true, verified: false, why: `the page could not be read to check the quote (${page?.why ?? 'no answer'})` };
   // The page's own description of itself (its meta description) is its words too: many sites show little else unrendered.
   return `${flat(htmlToText(page.html, 200_000))} ${flat(describedAs(page.html) ?? '')} ${flat(extractTitle(page.html) ?? '')}`.includes(flat(quote))

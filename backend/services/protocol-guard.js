@@ -77,6 +77,8 @@ const AUTO_HARD_GATES = Object.freeze(new Set([
   'intents/security.assess',
   'intents/security.escalate',
   'intents/security.circuit-breaker',
+  'intents/security.connection-off',
+  'intents/sales.never-list',
 ]));
 
 /**

@@ -31,9 +31,11 @@ import process from 'node:process';
 import { PEOPLE_PROVIDERS, peopleOfHunter } from './lead-providers.js';
 import { gatherHunterDiscover, DISCOVER_MAX } from './hunter-discover.js';
 import { gatherTombaReveal, gatherApolloCompanies, TOMBA_PAGE, APOLLO_PAGE, PAID_SEARCH_MAX } from './company-search.js';
-import { searchIndex, indexStats, industriesOf, candidateOfCompany, SIZES } from './company-index.js';
+import { searchIndex, indexLoaded, industriesOf, candidateOfCompany, SIZES } from './company-index.js';
 import { sourceText } from './source-text.js';
 import { gatherFromFits, FROM_FITS_MAX } from './fits-discovery.js';
+import { gatherDefiProtocols, gatherDefiChains, gatherYcCompanies, DEFI_PROTOCOLS_MAX, DEFI_CHAINS_MAX, YC_COMPANIES_MAX } from './public-lead-sources.js';
+import { gatherWebSearch, gatherNpiRegistry, gatherSecEdgar, gatherGithubOrgs, WEB_SEARCH_MAX, NPI_REGISTRY_MAX, SEC_EDGAR_MAX, GITHUB_ORGS_MAX } from './market-lead-sources.js';
 import { testEndpoint } from '../test-endpoint-door.js';
 
 export { peopleOfHunter };
@@ -129,6 +131,7 @@ export const candidateLine = (c) => [
 export const protocolsOnBase = (list) => (Array.isArray(list) ? list : [])
   .filter((p) => Array.isArray(p?.chains) && p.chains.includes('Base') && hostOf(p.url) && !NOT_A_TEAM_SITE.test(hostOf(p.url)))
   // A team that lives on Base: at least half of what it holds is there. An exchange is not a protocol team.
+  // Multi-chain protocols with smaller Base share use `defi-protocols` instead so Base-native teams are not crowded out.
   .filter((p) => p.category !== 'CEX' && num(p.chainTvls?.Base) > 0 && num(p.chainTvls.Base) >= 0.5 * num(p.tvl))
   .sort((x, y) => num(y.chainTvls.Base) - num(x.chainTvls.Base))
   .map((p) => ({
@@ -229,7 +232,7 @@ export const INDEX_EMPTY = 'the company index is not loaded on this machine yet 
 export const gatherCompanyIndex = async ({ count = 100, known = { domains: new Set() }, segment = null, query = {} } = {}) => {
   const want = Math.min(Math.max(parseInt(count, 10) || 100, 1), INDEX_GATHER_MAX);
   try {
-    if (!indexStats().loaded) return { candidates: [], looked: 0, stopped: INDEX_EMPTY };
+    if (!indexLoaded()) return { candidates: [], looked: 0, stopped: INDEX_EMPTY };
     const countries = query.countries?.length ? query.countries : segment?.countries ?? [];
     const badSize = (query.sizes ?? []).find((s) => !SIZES.includes(s));
     if (badSize) return { candidates: [], looked: 0, stopped: `"${badSize}" is not a size the index knows — sizes are: ${SIZES.join(', ')}` };
@@ -250,6 +253,13 @@ export const gatherCompanyIndex = async ({ count = 100, known = { domains: new S
  */
 export const LEAD_SOURCES = Object.freeze({
   'base-protocols': Object.freeze({ kind: 'companies', key: null, label: 'DeFi protocols on Base (DefiLlama, free)', list: true, max: PROTOCOLS_GATHER_MAX, gather: gatherBaseProtocols }),
+  'defi-protocols': Object.freeze({ kind: 'companies', key: null, label: 'DeFi protocols across all chains (DefiLlama, free; filter by chains, categories, minTvl, words/keywords)', list: true, max: DEFI_PROTOCOLS_MAX, gather: gatherDefiProtocols }),
+  'defi-chains': Object.freeze({ kind: 'companies', key: null, label: 'live EVM L1/L2 blockchains with TVL and official sites (DefiLlama + Chainlist, free)', list: true, max: DEFI_CHAINS_MAX, gather: gatherDefiChains }),
+  'yc-companies': Object.freeze({ kind: 'companies', key: null, label: 'active Y Combinator startups with batch/year, tags, industry and size (YC OSS, free; filter by foundedFrom, industries, keywords, sizes)', list: true, max: YC_COMPANIES_MAX, gather: gatherYcCompanies }),
+  'web-search': Object.freeze({ kind: 'companies', key: null, label: 'multi-engine validated web search for any industry, niche, or geography (Exa/SearXNG/Brave/DDG, free; URL-safety & directory filtered)', list: true, max: WEB_SEARCH_MAX, gather: gatherWebSearch }),
+  'npi-registry': Object.freeze({ kind: 'companies', key: null, label: 'official US CMS NPPES healthcare registry with named officials & specialties (.gov, free; filter by taxonomy, state, city)', list: true, max: NPI_REGISTRY_MAX, gather: gatherNpiRegistry }),
+  'sec-edgar': Object.freeze({ kind: 'companies', key: null, label: 'official US SEC EDGAR filings including Form D raises & 10-K public companies (.gov, free; filter by words, forms, foundedFrom)', list: true, max: SEC_EDGAR_MAX, gather: gatherSecEdgar }),
+  'github-orgs': Object.freeze({ kind: 'companies', key: null, label: 'active GitHub open-source, AI, and engineering teams with validated websites (free; filter by words, keywords, language, minStars)', list: true, max: GITHUB_ORGS_MAX, gather: gatherGithubOrgs }),
   'base-tokens': Object.freeze({ kind: 'companies', key: null, label: 'tokens trading on Base (GeckoTerminal, free, about 50 an hour)', list: true, max: TOKENS_GATHER_MAX, gather: gatherBaseTokens }),
   // The companies the house's own CONFIRMED fits name on their portfolio, backers, partners and ecosystem pages (fits-discovery.js): free, and it never runs out.
   'from-fits': Object.freeze({ kind: 'companies', key: null, fits: true, max: FROM_FITS_MAX, label: 'the companies your own confirmed fits name on their pages (portfolio, backers, partners, ecosystem) — free; from: another audience\'s id reads ITS fits instead (a funds audience\'s portfolios for a projects audience, a projects audience\'s backers for a funds audience)', gather: gatherFromFits }),

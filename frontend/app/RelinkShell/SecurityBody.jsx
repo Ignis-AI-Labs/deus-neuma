@@ -104,7 +104,7 @@ const ThreatDetail = ({ threat, onClose, onReopen, busy }) => {
 export const SecurityBody = ({
   posture, scan, watch, all, entries, detail, busy, error, now,
   onPickThreat, onCloseDetail, onRunScan, onReopenThreat,
-  filters, onFilter, decoys = null,
+  filters, onFilter, decoys = null, networkPanel = null,
 }) => (
   <div className="sec">
     <header className="sec-head">
@@ -157,6 +157,7 @@ export const SecurityBody = ({
     </section>
 
     {decoys}
+    {networkPanel}
 
     <section className="sec-watch">
       <p className="sec-watch-head label-data">THE WATCH</p>

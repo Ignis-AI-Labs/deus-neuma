@@ -197,3 +197,9 @@ designs/
 
 # Machine-local algorithm sync receipt; preserve locally, never publish freshness.
 /data/x-algorithm-sync.json
+
+# Scratch, audit notes, and local browser/sanctions runtime caches — never commit.
+.scratch/
+.audit/
+data/browsers/
+data/sanctions/

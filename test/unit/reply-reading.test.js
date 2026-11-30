@@ -50,6 +50,13 @@ describe('a reply read by fixed rules', () => {
   it('a machine\'s reply: auto — by its subject, or by words no person writes to a stranger', () => {
     expect(says('I am out of the office until Monday with limited access to email.').says).toBe('auto');
     expect(readReply({ subject: 'Automatic reply: Deus Neuma: Local AI, Live', text: 'I am away. Happy to chat when I return.' })).toEqual({ says: 'auto', why: 'Automatic reply: Deus Neuma: Local AI, Live' });
+    // The same notice in the languages leads answer in (two were left unread on the live house, each counted as an answer owed).
+    expect(readReply({ subject: 'Re: Deus Neuma', text: 'Ciao, in questi giorni non sono reperibile, tornerò operativo da lunedì 23 Novembre.' })).toMatchObject({ says: 'auto' });
+    expect(readReply({ subject: 'Re: Deus Neuma', text: '[For English, see below] Estimado emisor: Gracias por su mensaje. Estoy fuera de la oficina hasta el lunes.' })).toMatchObject({ says: 'auto' });
+    expect(readReply({ subject: 'Re: Deus Neuma', text: 'Bonjour, je suis actuellement absent du bureau.' })).toMatchObject({ says: 'auto' });
+    expect(readReply({ subject: 'Re: Deus Neuma', text: 'Ich bin derzeit nicht im Büro und antworte ab Montag.' })).toMatchObject({ says: 'auto' });
+    // A person's own short yes is still a person's to read.
+    expect(readReply({ subject: 'Re: Deus Neuma', text: 'sure' })).toEqual({ says: 'open', why: null });
     expect(readReply({ subject: 'Re: Out of office', text: 'Back on the 3rd.' }).says).toBe('auto');
     expect(says('We have received your message and will respond shortly.').says).toBe('auto');
     // […] opens many a real answer: in the body it decides nothing.

@@ -44,4 +44,22 @@ export {
 export { deriveResidue, residuePhraseOf } from './mind/residue-capture.js';
 export { assembleDepthSet, resolveDepthMode } from './layers/depth.js';
 export { recallProcedure, listProcedures } from './layers/procedural.js';
-export { consolidate, recallSemantic, biography } from './layers/semantic.js';
+export { consolidate, recallSemantic, recallSemanticByStanding, biography } from './layers/semantic.js';
+export {
+  EPISTEMIC_STANDINGS,
+  RECEIPT_METHODS,
+  isStanding,
+  assertStanding,
+  isObjectiveStanding,
+  isSubjectiveStanding,
+  isReceiptMethod,
+  makeGnosisReceipt,
+  validateGnosisReceipt,
+  makeEpistemicMeta,
+  admitEpistemic,
+  promoteClaimToGnosis,
+  refuteEpistemicRecord,
+  standingOf,
+  partitionByStanding,
+  formatEpistemicChannels,
+} from '../epistemic/index.js';

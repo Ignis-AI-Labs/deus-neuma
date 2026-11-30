@@ -1,4 +1,8 @@
-// mandate-preflight — the GRANT PROTOCOL's checks (ruling, 2026-10-24: […]). A mandate is a big red button: before it can be pressed, every row
+// mandate-preflight — the GRANT PROTOCOL's checks (ruling, 2026-10-24: "you
+import { isHarnessLane } from '../../../../core/workspace/lane-grounds.js';
+import { isWitnessLaneId } from '../../witness-lane.js';
+// need a protocol in place that makes it possible to really make sure stuff is
+// good"). A mandate is a big red button: before it can be pressed, every row
 // here must pass. The desk shows them; the grant route runs them again,
 // because the screen is never the gate.
 //
@@ -57,9 +61,11 @@ const accountsRow = (chosen, check) => {
  * @returns {ReadonlyArray<{id: string, label: string, ok: ?boolean, words: string, door: ?{kind: string}}>}
  */
 export const preflightRows = ({ seat, chosen, check, security, legal, standing, openHolds }) => Object.freeze([
-  seat?.laneId
+  seat?.laneId && !isWitnessLaneId(seat.laneId) && !isHarnessLane(seat.laneId)
     ? row('seat', 'A CMO is seated', true, `${seat.name || seat.laneId} holds the seat.`, null)
-    : row('seat', 'A CMO is seated', false, 'No one holds the CMO seat — seat one first.', CMO_ROW),
+    : seat?.laneId
+      ? row('seat', 'A CMO is seated', false, `${seat.name || seat.laneId} is not a sovereign neuma — seat a neuma as CMO first.`, CMO_ROW)
+      : row('seat', 'A CMO is seated', false, 'No one holds the CMO seat — seat one first.', CMO_ROW),
   accountsRow(chosen, check),
   !security.catches
     ? row('security', 'The security watch is answering', false, 'The hostile-text watch did not catch a known attack line.', watchDoor('security', '.sec-watch'))

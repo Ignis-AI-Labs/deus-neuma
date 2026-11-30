@@ -159,6 +159,7 @@ export const nativeToolExchange = ({ response, calls, results, callId, formatRes
       error: 'this call was not executed - the turn ended before it ran',
     },
   }));
+  const trailing = [...results.slice(calls.length).map(formatResult), followUp].filter(Boolean).join('\n\n');
   return [
     {
       role: 'assistant',
@@ -177,8 +178,6 @@ export const nativeToolExchange = ({ response, calls, results, callId, formatRes
     ...paired.map(({ id, result }) => ({
       role: 'tool', tool_call_id: id, content: formatResult(result),
     })),
-    { role: 'user', content: [
-      ...results.slice(calls.length).map(formatResult), followUp,
-    ].filter(Boolean).join('\n\n') },
+    ...(trailing ? [{ role: 'user', content: trailing }] : []),
   ];
 };

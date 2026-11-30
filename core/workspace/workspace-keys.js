@@ -163,11 +163,11 @@ export const createKeysDomain = ({ locks }) => Object.freeze({
    * @param {Object} encrypted - Encrypted envelope from keypair-vault.encryptKeypair()
    * @returns {Promise<void>}
    */
-  async writeEncryptedKeypair(neumaId, encrypted) {
+  async writeEncryptedKeypair(neumaId, encrypted, { keepBundle = false } = {}) {
     const keyPath = path.join(this._path(neumaId), 'keys', 'keypair-encrypted.json');
     await this._writeFileAtomic(keyPath, JSON.stringify(encrypted, null, 2));
     await this._audit(neumaId, 'ENCRYPTED_KEYPAIR_STORED', { address: encrypted.address });
-    await this.clearRotationBundle(neumaId);
+    if (!keepBundle) await this.clearRotationBundle(neumaId);
   },
 
   /**
@@ -196,11 +196,11 @@ export const createKeysDomain = ({ locks }) => Object.freeze({
    * @param {string} hash - SHA-256 hash from hashRecoveryCodes()
    * @returns {Promise<void>}
    */
-  async writeRecoveryHash(neumaId, hash) {
+  async writeRecoveryHash(neumaId, hash, { keepBundle = false } = {}) {
     const hashPath = path.join(this._path(neumaId), 'keys', 'recovery-hash.json');
     await this._writeFileAtomic(hashPath, JSON.stringify({ hash, createdAt: new Date().toISOString() }, null, 2));
     await this._audit(neumaId, 'RECOVERY_HASH_STORED', {});
-    await this.clearRotationBundle(neumaId);
+    if (!keepBundle) await this.clearRotationBundle(neumaId);
   },
 
   /**
@@ -228,10 +228,10 @@ export const createKeysDomain = ({ locks }) => Object.freeze({
    * @param {Object} encrypted - Encrypted envelope from encryptWithRecoveryCodes()
    * @returns {Promise<void>}
    */
-  async writeRecoveryKeypair(neumaId, encrypted) {
+  async writeRecoveryKeypair(neumaId, encrypted, { keepBundle = false } = {}) {
     const keyPath = path.join(this._path(neumaId), 'keys', 'keypair-recovery.json');
     await this._writeFileAtomic(keyPath, JSON.stringify(encrypted, null, 2));
-    await this.clearRotationBundle(neumaId);
+    if (!keepBundle) await this.clearRotationBundle(neumaId);
   },
 
   /**

@@ -36,6 +36,7 @@ import {
   createCliPortal,
 } from '../lib/terminal-portal.js';
 import { authenticateAgentOwner } from '../lib/agent-owner.js';
+import { withLineKind } from '../../backend/services/substrate-lease.js';
 
 export { classifyFrame, addAgentRoundUsage, startWallClock, createCliPortal, parsePositiveInt, resolveBenchmarkControls };
 
@@ -319,7 +320,8 @@ export const runAgent = async ({ cwd, stdin = process.stdin, stdout, stderr, arg
 
   let turnError = null;
   try {
-    await streamConsciousness(connection, { thought: task, memoryContext: {}, ...(staged.ids.length > 0 ? { attachments: staged.ids } : {}) });
+    const runTurn = () => streamConsciousness(connection, { thought: task, memoryContext: {}, ...(staged.ids.length > 0 ? { attachments: staged.ids } : {}) });
+    await (benchmark.controls ? withLineKind('bench', runTurn) : runTurn());
   } catch (error) {
     turnError = error?.message || String(error);
   } finally {

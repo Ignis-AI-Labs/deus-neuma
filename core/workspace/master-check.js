@@ -14,6 +14,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { decryptEnvelope, deriveKeyFromSecret, encryptEnvelope } from './workspace-crypto.js';
 
 const FILE = 'master-check.json';
@@ -44,12 +45,24 @@ export const masterCheckState = (file, secrets) => {
   return 'foreign';
 };
 
-/** Write the check under this master. Never replaces one that is there. */
+/** Write the check under this master atomically. Never replaces one that is there. */
 export const writeMasterCheck = (file, secret) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  let fd = null;
   try {
-    fs.writeFileSync(file, JSON.stringify(encryptEnvelope({ check: 'neuma-master' }, { key: deriveKeyFromSecret(secret) })), { mode: 0o600, flag: 'wx' });
-  } catch (err) {
-    if (err.code !== 'EEXIST') throw err;
+    fd = fs.openSync(tmp, 'wx', 0o600);
+    fs.writeFileSync(fd, JSON.stringify(encryptEnvelope({ check: 'neuma-master' }, { key: deriveKeyFromSecret(secret) })), 'utf8');
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
+    try {
+      fs.linkSync(tmp, file);
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+    }
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+    fs.rmSync(tmp, { force: true });
   }
 };

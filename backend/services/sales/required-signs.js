@@ -21,6 +21,8 @@
 // A company with no proof for a required sign is not scored at all: the filing is refused until it is proved either way.
 // PURE.
 
+import { sameCompany } from './site-signs.js';
+
 const SIGNS_MAX = 4;
 const clean = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '').slice(0, max);
 const same = (a, b) => clean(a, 200).toLowerCase() === clean(b, 200).toLowerCase();
@@ -81,7 +83,7 @@ export const proofsFor = (segment, company, given) => {
     const found = r.evidence.find((w) => new RegExp(`(^| )${w.replace(/\s+/g, ' ')}( |$)`).test(said));
     if (quote.length < 15) problems.push(`REQUIRED "${r.sign}": quote — its own words, copied exactly from its site, that show it`);
     else if (!found) problems.push(`REQUIRED "${r.sign}": the quote must hold ${r.evidence.map((w) => `"${w}"`).join(' or ')} in the company's own words — its name is not evidence. If its site does not say so, it is not met: {sign, met: false, reasoning}`);
-    if (!/^https:\/\//.test(source) || !(host === company.domain || host.endsWith(`.${company.domain}`))) problems.push(`REQUIRED "${r.sign}": source — the https page on its OWN site (${company.domain}) the quote is copied from`);
+    if (!/^https:\/\//.test(source) || !(host === company.domain || host.endsWith(`.${company.domain}`) || sameCompany(company.domain, host, company.name))) problems.push(`REQUIRED "${r.sign}": source — the https page on its OWN site (${company.domain}) the quote is copied from`);
     if (quote.length >= 15 && found) proofs.push(Object.freeze({ sign: r.sign, met: true, quote, source }));
   }
   return { problems, proofs };

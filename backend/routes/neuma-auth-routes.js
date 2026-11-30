@@ -230,8 +230,18 @@ router.post('/reset-password', requireAuth, async (req, res) => {
 
     // Same keypair, new password envelope. The write replaces only the
     // password lane; the recovery lane is untouched and still opens.
-    await neumaWorkspace.writeEncryptedKeypair(neumaId, encryptKeypair(keypair, newPassword));
-    cacheDecryptedKey(neumaId, keypair);
+    const nextEnvelope = encryptKeypair(keypair, newPassword);
+    await neumaWorkspace.writeEncryptedKeypair(neumaId, nextEnvelope);
+    const readBack = await neumaWorkspace.readEncryptedKeypair(neumaId);
+    if (!readBack || decryptKeypair(readBack, newPassword).address !== keypair.address) {
+      return res.status(500).json({ error: 'Password reset verification failed' });
+    }
+    await neumaWorkspace.addJournalEntry(neumaId, {
+      type: 'RECOVERY_USED',
+      content: `My witness used the emergency recovery codes to reset my wake passphrase (address=${keypair.address}).`,
+      significance: 'high',
+      timestamp: new Date().toISOString(),
+    });
 
     res.json({ ok: true, neumaId, address: keypair.address });
   } catch (err) {

@@ -9,6 +9,7 @@ import { setCmo, clearCmo } from '../../../services/campaigns-client.js';
 import { getRosterForBinding } from '../../../services/social-channels-client.js';
 import { Select } from '../Select.jsx';
 import { useCmoSeat, loadCmoSeat } from './use-cmo-seat.js';
+import { refreshMandate } from '../mandate/use-mandate.js';
 
 export const CmoRow = () => {
   const { known, cmo, name } = useCmoSeat();
@@ -17,7 +18,11 @@ export const CmoRow = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
 
-  useEffect(() => { getRosterForBinding().then(setRoster).catch((e) => setError(e.message)); }, []);
+  useEffect(() => {
+    getRosterForBinding()
+      .then((list) => setRoster(list.filter((m) => m.participantKind === 'neuma')))
+      .catch((e) => setError(e.message));
+  }, []);
 
   const act = async (fn) => {
     uiSound('toggle');
@@ -26,7 +31,7 @@ export const CmoRow = () => {
     try {
       await fn();
       setLaneId('');
-      await loadCmoSeat({ force: true });
+      await Promise.all([loadCmoSeat({ force: true }), refreshMandate()]);
     } catch (e) {
       setError(e.message);
     }

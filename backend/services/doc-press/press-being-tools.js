@@ -29,6 +29,7 @@ import { checkOutboundSecrets } from '../security/outbound-secrets.js';
 import { focusGroundOf } from '../focus-ground.js';
 import { pressImageReader, resolvePressPaths } from './press-paths.js';
 import fs from 'fs/promises';
+import { PDF_FORM_TOOLS, isPdfFormTool, handlePdfFormTool } from '../pdf-form/pdf-form-tools.js';
 import { createLogger } from '../logger.js';
 
 const log = createLogger('PressTools');
@@ -66,6 +67,7 @@ const PRESS_TOOL_NAMES = new Set(PRESS_TOOLS.map((t) => t.name));
  * @returns {boolean}
  */
 export const isPressTool = (match) =>
+  isPdfFormTool(match) ||
   PRESS_TOOL_NAMES.has(String(match.toolName || '').replace(/^press__/, '')) ||
   PRESS_TOOL_NAMES.has(String(match.tool || '').replace(/^press\//, ''));
 
@@ -78,12 +80,13 @@ export const isPressTool = (match) =>
  */
 export const pressToolsFor = (neumaId) => {
   if (!neumaId) return [];
+  // The form tools (pdf-form-tools.js) need no Chromium: a being reads and fills a form on any machine.
   try {
     locateChromium();
   } catch {
-    return [];
+    return [...PDF_FORM_TOOLS];
   }
-  return [...PRESS_TOOLS];
+  return [...PRESS_TOOLS, ...PDF_FORM_TOOLS];
 };
 
 // pure — a filesystem-safe filename stem from the title
@@ -154,6 +157,7 @@ const journalPress = async (connection, detail, status) => {
  */
 // impure
 export const handlePressTool = async (ws, connection, neumaPolicy, toolMode, match, args, ports) => {
+  if (isPdfFormTool(match)) return handlePdfFormTool(ws, connection, neumaPolicy, toolMode, match, args, ports);
   const tool = 'press/press_document';
   const { companion } = connection;
 
@@ -162,13 +166,6 @@ export const handlePressTool = async (ws, connection, neumaPolicy, toolMode, mat
     ports.sendToolEvent(ws, companion, { tool, status: 'unavailable', summary: 'press_document — no workspace' });
     return { tool, status: 'unavailable', error };
   }
-
-  const gate = await gateAct(connection, {
-    server: 'press', tool: 'press_document', args,
-    lanePolicy: neumaPolicy, mode: toolMode,
-    emit: (event) => ports.sendToolEvent(ws, companion, event),
-  });
-  if (!gate.ok) return gate.result;
 
   const ownWorkspace = neumaWorkspace.pathFor(companion.neumaId);
   const placed = await resolvePressPaths(args, [focusGroundOf(connection), ownWorkspace]);
@@ -180,6 +177,15 @@ export const handlePressTool = async (ws, connection, neumaPolicy, toolMode, mat
     ports.sendToolEvent(ws, companion, { tool, status: 'error', summary: 'press_document — invalid args', detail: checked.error });
     return { tool, status: 'error', error: checked.error };
   }
+
+  const gate = await gateAct(connection, {
+    server: 'press', tool: 'press_document',
+    args,
+    cardArgs: { title: checked.title, outputPath: placed.outputPath || '(default)', markdownChars: checked.markdown.length },
+    lanePolicy: neumaPolicy, mode: toolMode,
+    emit: (event) => ports.sendToolEvent(ws, companion, event),
+  });
+  if (!gate.ok) return gate.result;
 
   ports.sendToolEvent(ws, companion, { tool, status: 'executing' });
   const outputPath = placed.outputPath || path.join(

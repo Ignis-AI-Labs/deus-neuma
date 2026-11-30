@@ -11,9 +11,17 @@ from pathlib import Path, PurePosixPath
 
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 SAFE_SUFFIXES = (
-    "q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj",
+    "q_proj", "k_proj", "v_proj", "o_proj",
+    "in_proj_qkv", "in_proj_z", "out_proj",
+    "gate_proj", "up_proj", "down_proj",
 )
-ATTENTION_SUFFIXES = ("q_proj", "k_proj", "v_proj", "o_proj")
+# Covers both full-attention projections (q/k/v/o_proj) and Qwen3.8 Gated DeltaNet
+# input/output projections (in_proj_qkv, in_proj_z, out_proj); decay/gate scalars
+# (in_proj_a, in_proj_b) remain intentionally frozen.
+ATTENTION_SUFFIXES = (
+    "q_proj", "k_proj", "v_proj", "o_proj",
+    "in_proj_qkv", "in_proj_z", "out_proj",
+)
 MAX_MANIFEST_BYTES = 256 * 1024
 MAX_SNAPSHOT_FILES = 236
 MAX_SNAPSHOT_BYTES = 80 * 1024**3

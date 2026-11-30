@@ -11,6 +11,14 @@
  * trained window is SHARED room — more chats kept warm, long tasks side by
  * side — capped at every server slot full at that window; one being's window
  * never passes the trained context (model-capabilities.js).
+ *
+ * THE FLOOR (Design note, 2026-11-24, […]): the fit aims for every
+ * slot at a working context (DEFAULT_WORKING_CONTEXT, or the saved
+ * `workingContext`), never past the share. When the share cannot give it, the
+ * server runs only the slots the pool holds warm, so a chat waits its turn
+ * instead of purging another's history: on 11-24 a 184,832-token pool under 6
+ * slots purged 367K tokens of conversation in under an hour. A house that lit
+ * small re-fits at an idle moment once the card frees (serving-refit-watch.js).
  */
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -20,7 +28,7 @@ import { promisify } from 'node:util';
 import { createLogger } from './logger.js';
 import { modelHasMtpHeads, modelTrainContext } from './gguf-mtp.js';
 import { drafterFor, engineSupportsReplay, speculativePlan } from './serving-drafter.js';
-import { SERVING_SERVER_SLOTS, validatedServingLaunchConfig } from './serving-launch-config.js';
+import { SERVING_PARALLEL_SLOTS, SERVING_SERVER_SLOTS, validatedServingLaunchConfig } from './serving-launch-config.js';
 import { readClaim } from './substrate-claim-registry.js';
 import { probeEnvironment } from './agent-terminal-environment.js';
 import { SPILL_POOL, fitTargetMiB, parseMeminfo, ramBudgetMiB, ramShareFrom, spillPlan } from './memory-plan.js';
@@ -37,6 +45,9 @@ export const DEFAULT_VRAM_SHARE = 0.85;
 export const FIT_MARGIN_MIB = 512;
 /** The smallest pool worth serving; below it the model does not fit this card. */
 export const FIT_MIN_CONTEXT = 8192;
+/** The context one working chat keeps warm when the operator names none: the house's chats ran ~27–60K tokens
+ *  on 2026-11-24, so six slots want ~360K of pool before llama.cpp starts purging one for another. */
+export const DEFAULT_WORKING_CONTEXT = 60_000;
 
 /**
  * pure — the operator's share of the GPU from their saved choice, a percent
@@ -47,6 +58,20 @@ export const shareFrom = (saved) => {
   const pct = Number(saved?.sharePct);
   return Number.isFinite(pct) && pct >= 50 && pct <= 95 ? pct / 100 : DEFAULT_VRAM_SHARE;
 };
+
+/** pure — the working context per slot from the saved `workingContext` (8,192–262,144 tokens), else the default. */
+export const workingContextFrom = (saved) => {
+  const tokens = Number(saved?.workingContext);
+  return Number.isSafeInteger(tokens) && tokens >= FIT_MIN_CONTEXT && tokens <= 262_144 ? tokens : DEFAULT_WORKING_CONTEXT;
+};
+
+/** pure — the slots a pool keeps warm: every configured slot at the floor, else one per working context, never none. */
+export const slotsForPool = (pool, workingContext, configuredSlots) =>
+  Math.max(1, Math.min(configuredSlots, Math.floor(pool / workingContext)));
+
+/** pure — how many turns the line runs together on a server holding `serverSlots`: never more than it holds. */
+export const runSlotsFor = (serverSlots) =>
+  Math.min(SERVING_PARALLEL_SLOTS, Number.isSafeInteger(serverSlots) && serverSlots >= 1 ? serverSlots : SERVING_SERVER_SLOTS);
 
 /**
  * pure — the linear memory model of one serving from two projections at
@@ -63,9 +88,12 @@ export const linearProjection = (low, high) => {
  * card now; `extraMiB` is what the server holds that the projection does not
  * (the vision projector, the speculative draft), and `extraPerTokenMiB` the
  * part of it that grows with the pool (the MTP draft's own attention layer).
- * @returns {{fits: boolean, contextLength?: number, ceilingMiB: number, projectedMiB?: number, reason?: string}}
+ * `slots` is what the server may hold; the plan's `slots` are what its pool
+ * keeps warm at `workingContext` each, and `floor` the pool every slot wants.
+ * @returns {{fits: boolean, contextLength?: number, slots?: number, floor: number, ceilingMiB: number, projectedMiB?: number, reason?: string}}
  */
-export const planServingPool = ({ totalMiB, othersMiB, share, projection, extraMiB = 0, extraPerTokenMiB = 0, trainCtx, slots }) => {
+export const planServingPool = ({ totalMiB, othersMiB, share, projection, extraMiB = 0, extraPerTokenMiB = 0, trainCtx, slots, workingContext = DEFAULT_WORKING_CONTEXT }) => {
+  const floor = slots * workingContext;
   const ceilingMiB = Math.floor(totalMiB * share);
   const budgetMiB = ceilingMiB - othersMiB - extraMiB - FIT_MARGIN_MIB;
   const perTokenMiB = projection.perTokenMiB + extraPerTokenMiB;
@@ -73,11 +101,13 @@ export const planServingPool = ({ totalMiB, othersMiB, share, projection, extraM
   const pool = Math.min(fitting, trainCtx * slots);
   const contextLength = pool - (pool % 256);
   if (!(contextLength >= FIT_MIN_CONTEXT)) {
-    return Object.freeze({ fits: false, ceilingMiB, reason: `the model and a ${FIT_MIN_CONTEXT}-token pool need ${Math.ceil(projection.baseMiB + perTokenMiB * FIT_MIN_CONTEXT + extraMiB)} MiB; ${Math.max(0, ceilingMiB - othersMiB)} MiB is free under the share` });
+    return Object.freeze({ fits: false, floor, ceilingMiB, reason: `the model and a ${FIT_MIN_CONTEXT}-token pool need ${Math.ceil(projection.baseMiB + perTokenMiB * FIT_MIN_CONTEXT + extraMiB)} MiB; ${Math.max(0, ceilingMiB - othersMiB)} MiB is free under the share` });
   }
   return Object.freeze({
     fits: true,
     contextLength,
+    slots: slotsForPool(contextLength, workingContext, slots),
+    floor,
     ceilingMiB,
     projectedMiB: Math.ceil(projection.baseMiB + perTokenMiB * contextLength + extraMiB),
   });
@@ -90,10 +120,10 @@ export const planServingPool = ({ totalMiB, othersMiB, share, projection, extraM
  * leave free everything above the operator's ceiling plus what it does not count (the excess: the
  * projector, the draft's own buffers) — counted once more than strictly needed, so the card stays
  * under the share and the spill is a little larger, never the other way round.
- * @returns {{fits: true, spill: true, contextLength: number, ceilingMiB: number, projectedMiB: number,
+ * @returns {{fits: true, spill: true, contextLength: number, slots: number, ceilingMiB: number, projectedMiB: number,
  *   cardMiB: number, ramMiB: number, placement: {fitTargetMiB: number, minCtx: number}}|{fits: false, ceilingMiB: number, reason: string}}
  */
-export const planSpill = ({ totalMiB, othersMiB, share, projection, extraMiB = 0, extraPerTokenMiB = 0, trainCtx, slots, ramBudget }) => {
+export const planSpill = ({ totalMiB, othersMiB, share, projection, extraMiB = 0, extraPerTokenMiB = 0, trainCtx, slots, ramBudget, workingContext = DEFAULT_WORKING_CONTEXT }) => {
   const ceilingMiB = Math.floor(totalMiB * share);
   const pool = Math.min(SPILL_POOL, trainCtx * slots);
   const contextLength = pool - (pool % 256);
@@ -104,6 +134,8 @@ export const planSpill = ({ totalMiB, othersMiB, share, projection, extraMiB = 0
     fits: true,
     spill: true,
     contextLength,
+    slots: slotsForPool(contextLength, workingContext, slots),
+    floor: slots * workingContext,
     ceilingMiB,
     projectedMiB: needMiB,
     cardMiB: spill.cardMiB,
@@ -225,12 +257,14 @@ const calibratedExtraMiB = (launch, speculative) => {
   return Number.isFinite(value) && value >= 0 ? value : null;
 };
 
-/** impure — record what a healthy server really holds beyond the projection (the next fit uses it). */
+/** impure — record what a healthy server really holds beyond the projection (the next fit uses it); returns it, MiB. */
 export const recordServingExcess = (launch, { actualMiB, projectedMiB, speculative }) => {
-  if (!Number.isFinite(actualMiB) || !Number.isFinite(projectedMiB)) return;
+  if (!Number.isFinite(actualMiB) || !Number.isFinite(projectedMiB)) return null;
   const saved = readServingFit();
-  const calibration = { ...saved.calibration, [calibrationKey(launch, speculative)]: { extraMiB: Math.max(0, Math.round(actualMiB - projectedMiB)), at: new Date().toISOString() } };
+  const extraMiB = Math.max(0, Math.round(actualMiB - projectedMiB));
+  const calibration = { ...saved.calibration, [calibrationKey(launch, speculative)]: { extraMiB, at: new Date().toISOString() } };
   writeServingFit({ ...saved, calibration });
+  return extraMiB;
 };
 
 /**
@@ -249,22 +283,39 @@ export const fitServingPool = async (launch, { slots, trainCtx, mtp = false, dra
   const extraMiB = calibrated ?? estimatedExtraMiB({ mmprojMiB, mtp, drafterMiB });
   const extraPerTokenMiB = calibrated === null ? estimatedExtraPerTokenMiB({ mtp }) : 0;
   const saved = readServingFit();
-  const inputs = { totalMiB: gpu.totalMiB, othersMiB: gpu.usedMiB, share: shareFrom(saved), projection, extraMiB, extraPerTokenMiB, trainCtx, slots };
+  const inputs = { totalMiB: gpu.totalMiB, othersMiB: gpu.usedMiB, share: shareFrom(saved), projection, extraMiB, extraPerTokenMiB, trainCtx, slots, workingContext: workingContextFrom(saved) };
+  // what the plan stood on, so a later re-fit can ask the same question of the card as it is then
+  const basis = { projection, extraMiB, extraPerTokenMiB, othersMiB: gpu.usedMiB };
   const plan = planServingPool(inputs);
-  if (plan.fits) return Object.freeze({ ...plan, projection, extraMiB });
+  if (plan.fits) return Object.freeze({ ...plan, ...basis });
   // The card cannot hold it: the rest from system RAM, inside the RAM share (memory-plan.js).
   const ram = readRamMemory();
   if (!ram) return plan;
   const spill = planSpill({ ...inputs, ramBudget: ramBudgetMiB(ram, ramShareFrom(saved)) });
-  return spill.fits ? Object.freeze({ ...spill, projection, extraMiB }) : Object.freeze({ ...plan, reason: `${plan.reason}; ${spill.reason}` });
+  return spill.fits ? Object.freeze({ ...spill, ...basis }) : Object.freeze({ ...plan, reason: `${plan.reason}; ${spill.reason}` });
 };
 
 /** The last fit made on this machine (saved, so any process can report it), or null. */
 export const lastServingFit = () => readServingFit().lastFit ?? null;
 const saveLastFit = (fit) => writeServingFit({ ...readServingFit(), lastFit: fit });
 
+/**
+ * pure — what the last fit's own basis (projection, excess, trained window) gives on the card as it is now:
+ * the pool the next ignition would fit, asked without stopping the server. Null for a fit that saved no basis.
+ * @param {object|null} lastFit - lastServingFit()
+ * @param {{totalMiB: number, othersMiB: number, share: number, workingContext: number, slots: number}} card
+ */
+export const planFromLastFit = (lastFit, { totalMiB, othersMiB, share, workingContext, slots }) => {
+  const projection = lastFit?.projection;
+  if (!(Number.isFinite(projection?.baseMiB) && projection.perTokenMiB > 0 && Number.isFinite(lastFit.extraMiB) && lastFit.trainCtx > 0)) return null;
+  return planServingPool({ totalMiB, othersMiB, share, projection, extraMiB: lastFit.extraMiB, extraPerTokenMiB: lastFit.extraPerTokenMiB ?? 0, trainCtx: lastFit.trainCtx, slots, workingContext });
+};
+
+/** impure — the turns the line runs together on the house's server as last lit on this machine (runSlotsFor). */
+export const servedRunSlots = () => runSlotsFor(lastServingFit()?.slots);
+
 /** impure — the MiB a process holds on the GPU (nvidia-smi), or null. */
-const gpuMiBOfPid = async (pid) => {
+export const gpuMiBOfPid = async (pid) => {
   try {
     const { stdout } = await execFileAsync('nvidia-smi', ['--query-compute-apps=pid,used_memory', '--format=csv,noheader,nounits'], { timeout: 10_000, env: probeEnvironment() });
     const row = stdout.trim().split('\n').map((l) => l.split(',').map((v) => Number(v.trim()))).find(([p]) => p === pid);
@@ -287,8 +338,9 @@ const calibrateWhenServing = (launch, plan, speculative) => {
     const actualMiB = healthy && pid ? await gpuMiBOfPid(pid) : null;
     if (actualMiB) {
       const projectedMiB = plan.projection.baseMiB + plan.projection.perTokenMiB * plan.contextLength;
-      recordServingExcess(launch, { actualMiB, projectedMiB, speculative });
-      saveLastFit({ ...lastServingFit(), actualMiB, measuredAt: new Date().toISOString() });
+      const extraMiB = recordServingExcess(launch, { actualMiB, projectedMiB, speculative });
+      // the next fit plans with this measured excess, so a re-fit predicts it with the same one
+      saveLastFit({ ...lastServingFit(), actualMiB, measuredAt: new Date().toISOString(), extraMiB, extraPerTokenMiB: 0 });
       log.info('serving fit measured', { pool: plan.contextLength, actualMiB, projectedMiB: Math.round(projectedMiB), plannedMiB: plan.projectedMiB });
       return;
     }
@@ -324,21 +376,27 @@ export const fittedLaunch = async (launch) => {
     const plan = trainCtx ? await fitServingPool(launch, { slots: SERVING_SERVER_SLOTS, trainCtx, ...spec }) : null;
     if (!plan?.fits) {
       const reason = plan?.reason ?? 'this machine cannot be measured (no NVIDIA card or llama-fit-params)';
-      saveLastFit({ fitted: false, reason, pool: launch.contextLength, model: launch.model, at: new Date().toISOString() });
+      saveLastFit({ fitted: false, reason, pool: launch.contextLength, slots: launch.slots, model: launch.model, at: new Date().toISOString() });
       log.warn('serving pool not fitted — the configured pool stands', { reason, pool: launch.contextLength });
       return launch;
     }
-    const fit = { pool: plan.contextLength, trainCtx, slots: SERVING_SERVER_SLOTS, ceilingMiB: plan.ceilingMiB, plannedMiB: plan.projectedMiB, sharePct: Math.round(shareFrom(readServingFit()) * 100), model: launch.model, at: new Date().toISOString(),
+    const fit = { pool: plan.contextLength, trainCtx, slots: plan.slots, floor: plan.floor, ceilingMiB: plan.ceilingMiB, plannedMiB: plan.projectedMiB, sharePct: Math.round(shareFrom(readServingFit()) * 100), model: launch.model, at: new Date().toISOString(),
+      othersMiB: plan.othersMiB, projection: { baseMiB: plan.projection.baseMiB, perTokenMiB: plan.projection.perTokenMiB }, extraMiB: plan.extraMiB, extraPerTokenMiB: plan.extraPerTokenMiB,
       ...(plan.spill ? { spill: true, cardMiB: plan.cardMiB, ramMiB: plan.ramMiB, ramSharePct: Math.round(ramShareFrom(readServingFit()) * 100) } : {}) };
     saveLastFit(fit);
+    if (plan.slots < SERVING_SERVER_SLOTS) {
+      log.warn('the pool cannot give every slot its working context — fewer slots, the rest wait their turn', { pool: plan.contextLength, floor: plan.floor, slots: plan.slots, othersMiB: plan.othersMiB });
+    }
+    const fitted = { ...launch, contextLength: plan.contextLength, slots: plan.slots };
     if (plan.spill) {
       // the excess is measured against a whole-card projection; a spilled serving would record nonsense
       log.info('serving spills to system RAM — the card cannot hold it', fit);
-      return validatedServingLaunchConfig({ ...launch, contextLength: plan.contextLength, placement: plan.placement });
+      return validatedServingLaunchConfig({ ...fitted, placement: plan.placement });
     }
     log.info('serving pool fitted to the machine', fit);
-    calibrateWhenServing(launch, plan, spec.speculative);
-    return validatedServingLaunchConfig({ ...launch, contextLength: plan.contextLength, placement: null });
+    // the projection is taken at every configured slot; fewer slots hold less, and that excess would undercount the next full launch
+    if (plan.slots === SERVING_SERVER_SLOTS) calibrateWhenServing(launch, plan, spec.speculative);
+    return validatedServingLaunchConfig({ ...fitted, placement: null });
   } catch (error) {
     log.warn('serving pool fit failed — the configured pool stands', { error: error.message, pool: launch.contextLength });
     return launch;
@@ -346,7 +404,7 @@ export const fittedLaunch = async (launch) => {
 };
 
 /** impure — the pool (-c) a running server was launched with, read from its own argv, or null. */
-const launchedPool = (pid) => {
+export const launchedPool = (pid) => {
   try {
     const argv = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
     const at = argv.indexOf('-c');

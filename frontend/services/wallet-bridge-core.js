@@ -31,6 +31,19 @@ const BRIDGE_TIMEOUT_MS = 5 * 60 * 1000;
  * @returns {Promise<{ token: string, address: string }>}
  */
 // impure — desktop IPC; opens the user's system browser.
+const abortableSleep = (ms, sleepFn, signal) => {
+  if (!signal) return sleepFn(ms);
+  if (signal.aborted) return Promise.reject(Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
+    signal.addEventListener('abort', onAbort, { once: true });
+    sleepFn(ms).then(
+      () => { signal.removeEventListener('abort', onAbort); resolve(); },
+      (err) => { signal.removeEventListener('abort', onAbort); reject(err); },
+    );
+  });
+};
+
 export const connectViaBrowserBridge = async ({
   open = (url) => {
     if (typeof window !== 'undefined' && window.neuma && typeof window.neuma.openExternal === 'function') {
@@ -42,22 +55,36 @@ export const connectViaBrowserBridge = async ({
   onStatus = () => {},
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   deadlineMs = BRIDGE_TIMEOUT_MS,
+  signal = null,
 } = {}) => {
   onStatus('starting');
   if (!window.neuma?.walletBridge) throw new Error('Wallet handoff requires the Neuma desktop app.');
   const { browserCode, pollSecret } = await window.neuma.walletBridge.start();
+  if (signal?.aborted) throw Object.assign(new Error('Cancelled'), { name: 'AbortError' });
 
   onStatus('opening-browser');
   open(`${window.location.origin}/?bridge=${encodeURIComponent(browserCode)}`);
 
   const started = Date.now();
+  let consecutiveErrors = 0;
   onStatus('waiting');
   for (;;) {
+    if (signal?.aborted) throw Object.assign(new Error('Cancelled'), { name: 'AbortError' });
     if (Date.now() - started > deadlineMs) throw new Error('Wallet connection timed out');
-    await sleep(BRIDGE_POLL_INTERVAL_MS);
+    await abortableSleep(BRIDGE_POLL_INTERVAL_MS, sleep, signal);
+    if (signal?.aborted) throw Object.assign(new Error('Cancelled'), { name: 'AbortError' });
     const data = await window.neuma.walletBridge.poll(browserCode, pollSecret);
     if (data.status === 404 || data.status === 410) throw new Error('Wallet connection expired — try again');
-    if (data.error || data.pending) continue;
+    if (data.status && data.status >= 400 && data.status !== 429) {
+      throw new Error(data.error || `Wallet bridge failed (${data.status})`);
+    }
+    if (data.error) {
+      consecutiveErrors += 1;
+      if (consecutiveErrors >= 5) throw new Error(data.error);
+      continue;
+    }
+    consecutiveErrors = 0;
+    if (data.pending) continue;
     if (data.token && data.address) {
       onStatus('connected');
       return { token: data.token, address: data.address };

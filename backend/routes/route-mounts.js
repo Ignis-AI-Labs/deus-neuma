@@ -355,11 +355,12 @@ export const mountApiRoutes = (app) => {
   app.use('/api/v1/model-server', modelServerRouter);
   // The terminal's agent launcher (which CLI agents this machine can spawn)
   app.use('/api/v1/terminal', terminalAgentsRouter);
+  // Specific voice sub-routers mount before /api/v1/voice so parameterized routes (e.g. /engines/:id) cannot shadow them.
+  app.use('/api/v1/voice/engines', voiceEngineRouter);
+  app.use('/api/v1/voice/forge', voiceForgeRouter);
   app.use('/api/v1/voice', voiceRouter);
   app.use('/api/v1/voice', sttRouter);
   app.use('/api/v1/voice', refineRouter);
-  app.use('/api/v1/voice/engines', voiceEngineRouter);
-  app.use('/api/v1/voice/forge', voiceForgeRouter);
 
   // Portal status — public, so it says only that the portal is up; how many
   // desks are connected is no one else's business (audit 2026-10-28 L-09).

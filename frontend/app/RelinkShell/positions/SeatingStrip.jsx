@@ -40,7 +40,9 @@ export const SeatingStrip = ({ positions, members, seating, onCouncil = null, on
       if (holderOf(seat.office) === seat.laneId) continue;
       try { await seatPosition(seat.office, seat.laneId); } catch (e) { refused.push({ plain: seat.seat || seat.plain, why: e.message }); }
     }
-    if (refused.length === 0) await clearSeating().catch(() => {});
+    if (refused.length === 0) {
+      try { await clearSeating(); } catch (e) { refused.push({ plain: 'SEATING', why: e.message }); }
+    }
     setFailed(refused);
     setBusy(false);
     await onChanged();
@@ -48,8 +50,9 @@ export const SeatingStrip = ({ positions, members, seating, onCouncil = null, on
   const setAside = async () => {
     uiSound('activate');
     setBusy(true);
-    await clearSeating().catch(() => {});
-    setFailed([]);
+    const refused = [];
+    try { await clearSeating(); } catch (e) { refused.push({ plain: 'SEATING', why: e.message }); }
+    setFailed(refused);
     setBusy(false);
     await onChanged();
   };

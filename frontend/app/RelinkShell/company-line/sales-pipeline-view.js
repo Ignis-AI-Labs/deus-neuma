@@ -3,6 +3,7 @@
 // engine's own (lead-pipeline.js, through segmentRows), so the seat's briefing and this screen never disagree. Pure.
 
 import { segmentRows, MATCH_WORDS } from './lead-engine-view.js';
+import { soughtLately, outsideOf } from '../../../../backend/services/sales/lead-pipeline.js';
 
 export const STAGES = Object.freeze([
   { id: 'setup', n: 1, label: 'SETUP', does: 'WHAT THE POSITION NEEDS BEFORE ANYTHING RUNS' },
@@ -71,7 +72,7 @@ export const pipelineOf = ({ engine, view = ALL, setup = null, deals = [] }) => 
   const ids = new Set(leads.map((l) => l.id));
   const due = (kinds) => (engine?.upkeep ?? []).filter((u) => kinds.includes(u.kind) && ids.has(u.leadId)).length;
   const drafted = rows.filter((r) => r.segment.state === 'draft').length;
-  const listWaits = rows.reduce((t, r) => t + (r.listable ?? 0), 0);
+  const listWaits = sum(rows, (s) => s.approve?.due ?? 0);
   const staged = drafts.filter((d) => d.state === 'waiting').length;
   const returned = drafts.filter((d) => d.state === 'returned').length;
   const setupOpen = setup ? (setup.steps ?? []).some((s) => !s.done && !s.optional && s.who === 'operator') : false;
@@ -80,23 +81,27 @@ export const pipelineOf = ({ engine, view = ALL, setup = null, deals = [] }) => 
   const coming = calls.filter((l) => callComing(l));
   const stage = {
     setup: { head: setup ? (setup.done >= setup.total ? 'DONE' : `${setup.done}/${setup.total}`) : '—', lines: [], you: setupOpen },
-    discover: { head: n(sum(rows, (s) => s.discover.gathered)), unit: 'FOUND', lines: [`${n(sum(rows, (s) => s.discover.searches))} SEARCHES`, `${rows.length} AUDIENCE${rows.length === 1 ? '' : 'S'}`], you: drafted > 0, yours: drafted ? `${drafted} TO APPROVE` : null },
-    filter: { head: n(sum(rows, (s) => s.filter.kept)), unit: 'SHORTLISTED', lines: [`${n(sum(rows, (s) => s.filter.unsorted))} TO FILTER`, `${n(sum(rows, (s) => s.filter.passed))} PASSED`] },
-    validate: { head: n(sum(rows, (s) => s.leads.leads)), unit: 'LEADS', lines: [`${n(sum(rows, (s) => s.verify.unread))} TO READ`, `${n(sum(rows, (s) => s.score.toScore))} TO SCORE`, ...(listWaits ? [`${n(listWaits)} TO VALIDATE`] : []), `${n(sum(rows, (s) => s.leads.toFile))} TO FILE`] },
-    ready: (() => { const ready = readyRows(engine, view); const general = ready.filter((l) => isGeneral(l)).length; return { head: n(ready.length), unit: 'READY', lines: [`${n(ready.length - general)} NAMED PEOPLE`, `${n(general)} GENERAL MAILBOXES`, ...(ready.some((l) => l.origin?.countryOpen) ? [`${n(ready.filter((l) => l.origin?.countryOpen).length)} COUNTRY TO FIND`] : [])] }; })(),
-    emails: { head: n(staged), unit: 'TO REVIEW', lines: [`${n(sum(rows, (s) => s.outreach.unwritten))} TO WRITE`, ...(returned ? [`${returned} RETURNED`] : [])], you: staged > 0, yours: staged ? 'YOURS TO SEND' : null },
-    sent: { head: n(leads.filter((l) => WRITTEN.has(l.status)).length), unit: 'WRITTEN', lines: [`${due(['follow-up', 'next-up'])} TO FOLLOW UP`], ...(leads.some((l) => l.bounced) ? { yours: `${leads.filter((l) => l.bounced).length} BOUNCED` } : {}) },
-    replies: { head: n(leads.filter((l) => HEARD.has(l.status)).length), unit: 'REPLIED', lines: [`${due(['answer'])} TO ANSWER`] },
+    // WHAT IS LEFT, ON TOP (Design note, 2026-11-26: […]). Each stage's
+    // headline is what stands IN it waiting to move on; what it already did is the quiet lines under it. A stage at
+    // zero is clear.
+    discover: { head: n(sum(rows, (s) => s.filter.unsorted)), unit: 'TO FILTER', lines: [`${n(sum(rows, (s) => s.discover.gathered))} FOUND`, `${n(sum(rows, (s) => s.discover.searches))} SEARCHES`, `${rows.length} AUDIENCE${rows.length === 1 ? '' : 'S'}`], total: sum(rows, (s) => s.discover.gathered), you: drafted > 0, yours: drafted ? `${drafted} TO APPROVE` : null },
+    filter: { head: n(sum(rows, (s) => s.verify.unread)), unit: 'TO READ', lines: [`${n(sum(rows, (s) => s.filter.kept))} SHORTLISTED`, `${n(sum(rows, (s) => s.filter.passed))} PASSED`], total: sum(rows, (s) => s.filter.kept) },
+    validate: (() => { const score = sum(rows, (s) => s.score.toScore); const file = sum(rows, (s) => s.leads.toFile); const find = sum(rows, (s) => s.contacts.toFind); const hand = sum(rows, (s) => s.contacts.byHand); const out = sum(rows, (s) => s.contacts.outside); return { head: n(score + listWaits + file + find), unit: 'TO DECIDE', lines: [`${n(score)} TO SCORE`, ...(listWaits ? [`${n(listWaits)} TO VALIDATE`] : []), `${n(find)} FIND PEOPLE`, `${n(file)} TO FILE`, `${n(sum(rows, (s) => s.leads.leads))} LEADS MADE`, ...(hand ? [`${n(hand)} REACH BY HAND`] : []), ...(out ? [`${n(out)} OUTSIDE ITS COUNTRIES`] : [])], total: sum(rows, (s) => s.leads.leads) }; })(),
+    ready: (() => { const ready = readyRows(engine, view); const resting = restingRows(engine, view); const general = ready.filter((l) => isGeneral(l)).length; return { head: n(ready.length), unit: 'TO WRITE', lines: [`${n(ready.length - general)} NAMED PEOPLE`, `${n(general)} GENERAL MAILBOXES`, ...(ready.some((l) => l.rests) ? [`${n(ready.filter((l) => l.rests).length)} TO WRITE BY HAND`] : []), ...(resting.length ? [`${n(resting.filter((l) => l.why === 'NOT A MATCH').length)} NOT A MATCH`, `${n(resting.filter((l) => l.why === 'NO ADDRESS').length)} NO ADDRESS`] : []), ...(ready.some((l) => l.origin?.countryOpen) ? [`${n(ready.filter((l) => l.origin?.countryOpen).length)} COUNTRY TO CHECK`] : [])] }; })(),
+    emails: { head: n(staged), unit: 'TO REVIEW', lines: [...(returned ? [`${returned} RETURNED`] : [])], toWrite: sum(rows, (s) => s.outreach.unwritten), you: staged > 0, yours: staged ? 'YOURS TO SEND' : null },
+    sent: { head: n(due(['follow-up', 'next-up'])), unit: 'TO FOLLOW UP', lines: [`${n(leads.filter((l) => WRITTEN.has(l.status)).length)} WRITTEN`], total: leads.filter((l) => WRITTEN.has(l.status)).length, ...(leads.some((l) => l.bounced) ? { yours: `${leads.filter((l) => l.bounced).length} BOUNCED` } : {}) },
+    replies: { head: n(due(['answer'])), unit: 'TO ANSWER', lines: [`${n(leads.filter((l) => HEARD.has(l.status)).length)} REPLIED`], total: leads.filter((l) => HEARD.has(l.status)).length },
     // A call is the operator's to take: the stage is marked while one is coming, with when the next one is.
     calls: { head: n(coming.length), unit: 'BOOKED', lines: [`${calls.length - coming.length} HELD`, ...(calledOffRows(engine, view).length ? [`${calledOffRows(engine, view).length} CALLED OFF`] : [])], you: coming.length > 0, yours: coming.length ? `NEXT · ${whenWords(coming[0].call.at)}` : null },
     deals: { head: n(open), unit: 'OPEN', lines: [`${deals.filter((d) => d.stage === 'won').length} WON`] },
   };
-  return STAGES.map((s) => ({ ...s, ...stage[s.id], you: Boolean(stage[s.id].you) }));
+  // clear: nothing stands in the stage (SETUP is clear when done).
+  return STAGES.map((s) => ({ ...s, ...stage[s.id], you: Boolean(stage[s.id].you), clear: ['0', 'DONE'].includes(stage[s.id].head) && !stage[s.id].yours }));
 };
 
 /** The campaigns to choose between: ALL, each open one, and the audiences under none when there are any — each marked when something in it waits on the operator. */
 export const campaignChoices = (engine) => {
-  const campaigns = (engine?.campaigns ?? []).filter((c) => c.state !== 'archived');
+  const campaigns = (engine?.campaigns ?? []).filter((c) => c.state !== 'closed' && c.state !== 'archived');
   const waits = (view) => pipelineOf({ engine, view }).some((s) => s.you);
   const loose = rowsIn(engine, LOOSE).length;
   return [
@@ -125,9 +130,11 @@ export const filterRows = (engine, view, pick = 'unsorted') => rowsIn(engine, vi
   .sort((a, b) => (Number(b.hunterEmails?.total) || 0) - (Number(a.hunterEmails?.total) || 0));
 
 // pure — where a company stands in VALIDATE, in one word or two.
-const standingOf = (p) => {
+const standingOf = (p, segment = null) => {
   if (p.stage === 'promoted') return 'A LEAD';
   if (p.match < 2) return 'NO FIT';
+  if (segment && outsideOf(p, segment)) return 'OUTSIDE ITS COUNTRIES';
+  if (soughtLately(p)) return 'REACH BY HAND';
   return p.people?.length ? 'TO FILE' : 'FIND PEOPLE';
 };
 
@@ -143,7 +150,7 @@ export const validateRows = (engine, view) => rowsIn(engine, view).flatMap((r) =
   // What waits to be VALIDATED (a lead run does it — nothing here waits on the operator) stands first.
   const waits = (p) => (r.listableIds ? r.listableIds.includes(p.id) : r.segment.state === 'approved' && p.match >= 2 && !p.listApproved);
   return [
-    ...scored.map((p) => ({ id: p.id, kind: 'prospect', prospect: p, name: p.name, domain: p.domain, segmentId: r.segment.id, audience: r.segment.name, campaign: campaignNameOf(engine, r.segment.campaign), site: 'ALIVE', fit: MATCH_WORDS[p.match], person: p.people?.[0] ?? null, standing: waits(p) ? 'TO VALIDATE' : standingOf(p), listed: Boolean(p.listApproved), waits: waits(p) })),
+    ...scored.map((p) => ({ id: p.id, kind: 'prospect', prospect: p, name: p.name, domain: p.domain, segmentId: r.segment.id, audience: r.segment.name, campaign: campaignNameOf(engine, r.segment.campaign), site: 'ALIVE', fit: MATCH_WORDS[p.match], person: p.people?.[0] ?? null, standing: waits(p) ? 'TO VALIDATE' : standingOf(p, r.segment), listed: Boolean(p.listApproved), waits: waits(p) })),
     ...waiting.map((c) => ({ id: c.id ?? c.domain, kind: 'candidate', name: c.name, domain: c.domain, segmentId: r.segment.id, audience: r.segment.name, campaign: campaignNameOf(engine, r.segment.campaign),
       site: !c.siteRead ? 'TO READ' : c.siteRead.alive ? 'ALIVE' : 'DEAD', fit: c.siteRead?.alive ? 'TO SCORE' : '—', person: null, standing: !c.siteRead ? 'READ ITS SITE' : c.siteRead.alive ? 'SCORE IT' : 'DEAD END', listed: false, waits: false })),
   ];
@@ -161,9 +168,11 @@ const isGeneral = (l) => /, general address at /.test(String(l.name ?? ''));
  * VALIDATED: every lead that is confirmed and filed to its campaign and has no email yet — never written to, nothing
  * staged or returned for it, its address not bounced. The newest first; each with what confirmed its address. pure.
  */
+/** AT REST: cold leads no run writes to, each with why — researched and no match, or no address anything confirms. pure. */
+export const restingRows = (engine, view) => leadsIn(engine, view).filter((l) => l.status === 'cold' && l.rests && l.rests.why !== 'by-hand').map((l) => ({ ...l, why: l.rests.why === 'not-a-match' ? 'NOT A MATCH' : 'NO ADDRESS' }));
 export function readyRows(engine, view) {
   const drafted = new Set((engine?.outbox?.drafts ?? []).filter((d) => d.state === 'waiting' || d.state === 'returned').flatMap((d) => d.to ?? []).map((a) => String(a).toLowerCase()));
-  return leadsIn(engine, view).filter((l) => l.status === 'cold' && !l.bounced && !drafted.has(String(l.contact).toLowerCase()))
+  return leadsIn(engine, view).filter((l) => l.status === 'cold' && !l.bounced && (!l.rests || l.rests.why === 'by-hand') && !drafted.has(String(l.contact).toLowerCase()))
     .map((l) => ({ ...l, general: isGeneral(l), check: engine?.checks?.[String(l.contact).toLowerCase()] ?? null }))
     .sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')));
 }
@@ -173,9 +182,10 @@ export function readyRows(engine, view) {
 // A lead closed because of what its reply said — a no, or a person who has left — is not […]:
 // it has its own list under REPLIES, kept as a contact.
 const closedBySaid = (l) => l.status === 'lost' && (l.said?.says === 'no' || l.said?.says === 'gone');
+const wasEmailed = (l) => l.status === 'contacted' || Boolean(l.bounced) || (Array.isArray(l.thread) ? l.thread.some((m) => m.way === 'out') : true);
 export const sentRows = (engine, view) => {
   const due = new Map((engine?.upkeep ?? []).map((u) => [u.leadId, u]));
-  return leadsIn(engine, view).filter((l) => WRITTEN.has(l.status) && !HEARD.has(l.status) && !closedBySaid(l)).map((l) => ({ ...l, due: due.get(l.id) ?? null }))
+  return leadsIn(engine, view).filter((l) => WRITTEN.has(l.status) && !HEARD.has(l.status) && !closedBySaid(l) && wasEmailed(l)).map((l) => ({ ...l, due: due.get(l.id) ?? null }))
     .sort((a, b) => Number(Boolean(b.bounced)) - Number(Boolean(a.bounced)));
 };
 // REPLIES in the order they want an answer: whoever asked for something first, then a reply still to be read, then
@@ -303,8 +313,9 @@ export const emailKind = (draft, drafts = [], leads = []) => {
 
 // A reply a machine wrote — an out-of-office, a […] — said as one, so it is not mistaken for theirs.
 const AUTO = /^(auto(matic)?[\s-]*(reply|response|antwort)|out of (the )?office|abwesenheit|thank(s| you) for (your|contacting|reaching)|we('ve| have) received your|your (message|email) (has been|was) received)/i;
+const AUTO_INTL = /\b(non sono reperibile|sono fuori (dall')?ufficio|risposta automatica|fuera de la oficina|respuesta autom[áa]tica|absente? du bureau|r[ée]ponse automatique|nicht im b[üu]ro|abwesenheitsnotiz|automatische antwort|niet op kantoor|automatisch antwoord|fora do escrit[óo]rio|resposta autom[áa]tica)\b/i;
 /** pure — is this message an automatic reply. */
-export const isAutoReply = (m) => AUTO.test(String(m?.subject ?? '').replace(/^(re|aw|fwd?):\s*/i, '')) || AUTO.test(String(m?.text ?? '').trim());
+export const isAutoReply = (m) => m?.said?.says === 'auto' || AUTO.test(String(m?.subject ?? '').replace(/^(re|aw|fwd?):\s*/i, '')) || AUTO.test(String(m?.text ?? '').trim()) || AUTO_INTL.test(String(m?.text ?? ''));
 
 /**
  * pure — where the house's answer to someone who wrote stands: SENT after their last message, STAGED (waiting in

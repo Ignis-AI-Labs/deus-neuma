@@ -25,21 +25,30 @@ const contrast = (a, b) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-// The words a person reads before signing stand at least this far from what they are written on.
+const ALERT_ON_DARK = '#FF5533';
+const ALERT_ON_LIGHT = '#8F1600';
 const CONTRAST_FLOOR = 4.5;
-// The heading is large type, which reads at a lower ratio (WCAG AA large text).
 const HEADING_FLOOR = 3;
+const ALERT_FLOOR = 3;
+
+const blendHex = (fgHex, bgHex, alpha) => {
+  const ch = (h, i) => parseInt(h.slice(i, i + 2), 16);
+  const mix = (i) => Math.round(ch(fgHex, i) * alpha + ch(bgHex, i) * (1 - alpha)).toString(16).padStart(2, '0');
+  return `#${mix(1)}${mix(3)}${mix(5)}`;
+};
 
 /**
  * Can the trusted window be read in this dress? Its ink against its ground
- * and its panel, and a heading colour against the panel when one is set. A
- * dress that fails (ink the colour of the ground blanks the window: audit
- * PR600 P6-09) is not worn; the window opens in stock. Pure.
+ * and its panel, secondary body ink (`--text-2` at 70% opacity), semantic
+ * `--alert` (either dark-panel `#FF5533` or light-panel `#8F1600`, never
+ * attacker-supplied) against the panel, and a heading colour when set. Pure.
  * @param {{ground:string,panel:string,ink:string,head?:string}} theme - strict hexes
  * @returns {boolean}
  */
 const isReadableTheme = (theme) => contrast(theme.ink, theme.ground) >= CONTRAST_FLOOR
   && contrast(theme.ink, theme.panel) >= CONTRAST_FLOOR
+  && contrast(blendHex(theme.ink, theme.panel, 0.7), theme.panel) >= HEADING_FLOOR
+  && Math.max(contrast(ALERT_ON_DARK, theme.panel), contrast(ALERT_ON_LIGHT, theme.panel)) >= ALERT_FLOOR
   && (!theme.head || contrast(theme.head, theme.panel) >= HEADING_FLOOR);
 
 /**
@@ -78,6 +87,7 @@ const sanitizeLookTheme = (theme) => {
 const readLookTheme = (file) => {
   const p = file
     || process.env.NEUMA_LOOK_SETTINGS_PATH
+    || (process.env.NEUMA_DATA_ROOT ? path.join(process.env.NEUMA_DATA_ROOT, 'settings', 'look.json') : null)
     || path.join(__dirname, '../../data/settings/look.json');
   try {
     return sanitizeLookTheme(JSON.parse(fs.readFileSync(p, 'utf8')).theme);

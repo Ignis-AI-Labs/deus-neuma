@@ -2,8 +2,9 @@
  * THE EMAIL FORMULA (backend/services/sales/email-formula.js) — Design note, 2026-11-19: […] Locked in the same day. Pure: the campaign's variables, the research card, the equation
  * and every check it is held to.
  */
+import { neverSign } from '../../backend/services/sales/never-countries.js';
 import { describe, test, expect } from 'vitest';
-import { makeEmailPlan, makeResearch, checkFormula, assembleEmail, researchFresh, subjectLine, titleCase, BODY_WORDS_MAX, FIELD_MAX } from '../../backend/services/sales/email-formula.js';
+import { makeEmailPlan, makeResearch, checkFormula, assembleEmail, researchFresh, subjectLine, tidySubject, titleCase, BODY_WORDS_MAX, FIELD_MAX } from '../../backend/services/sales/email-formula.js';
 import { emailPlanLine } from '../../backend/services/sales/campaign-shape.js';
 import { checkFirstEmail } from '../../backend/services/sales/first-email.js';
 
@@ -32,7 +33,17 @@ describe('the campaign\'s variables and the research card', () => {
 
   test('a card is who, what, now, where and why, with the pages it was read on; it goes stale', () => {
     expect(() => makeResearch({ email: 'a@b.example', name: 'Bart', role: '', company: 'F', what: 'short', now: 'news', need: '', sources: ['http://b.example'] }))
-      .toThrow(/name: WHO.*role: WHO.*company:.*what: WHAT.*now: WHAT they are doing NOW.*need: WHY.*sources:/);
+      .toThrow(/formed: this person goes by one name.*role: WHO.*company:.*what: WHAT.*now: WHAT they are doing NOW.*need: WHY.*sources:/);
+    // A founder who goes by a handle is taken as they sign (Design note, 2026-11-26; then where the company is formed is owed.
+    const simple = { ...CARD, email: 'simple@stonk.example', name: 'Simple', role: 'Founder', company: 'StonkBrokers' };
+    expect(() => makeResearch(simple)).toThrow(/^formed: this person goes by one name, so say WHERE THE COMPANY IS FORMED/);
+    expect(makeResearch({ ...simple, formed: 'Stonk Labs Ltd, a British Virgin Islands company (terms of use, section 1)' })).toMatchObject({ name: 'Simple', formed: 'Stonk Labs Ltd, a British Virgin Islands company (terms of use, section 1)' });
+    expect(makeResearch({ ...CARD, formed: 'Fund Capital LP, Delaware' }).formed).toBe('Fund Capital LP, Delaware');
+    expect(makeResearch(CARD).formed).toBeUndefined(); // a full name owes none
+    // …and what it says of the company's formation is what the never-list reads (the research act refuses on it).
+    expect(neverSign({ text: 'Stonk Labs LLC, incorporated in Russia (terms, section 12)' }, ['RU', 'IL'])).toMatchObject({ code: 'RU' });
+    expect(neverSign({ text: 'Stonk Labs Ltd, a British Virgin Islands company' }, ['RU', 'IL', 'IR'])).toBeNull();
+    expect(() => makeResearch({ ...CARD, name: '' })).toThrow(/^name: WHO — the person's name as their own pages write it/);
     expect(researchFresh(CARD)).toBe(true);
     expect(researchFresh({ ...CARD, at: '2025-01-01T00:00:00Z' })).toBe(false);
   });
@@ -55,7 +66,7 @@ describe('the subject: the company first, then why we write, a capital on each m
     const subjectProblems = (subject) => checkFormula({ ...GOOD, subject }, { card: CARD, plan: PLAN, company: 'Deus Neuma' }).filter((p) => p.startsWith('subject:'));
     expect(subjectProblems('Raising our seed round')).toEqual([]);
     expect(subjectProblems('Deus Neuma: raising our seed round')).toEqual([]);
-    expect(subjectProblems('Local AI on your laptop')).toEqual(['subject: a funding campaign\'s subject says we are raising, so they see it at once ("Deus Neuma: Raising Our Seed Round") — "Local AI on your laptop" does not']);
+    expect(subjectProblems('Local AI on your laptop')).toEqual(['subject: a funding campaign\'s subject says we are raising, so they see it at once (naming the raise only as the approved facts state) — "Local AI on your laptop" does not']);
     expect(subjectProblems('Raise').join(' ')).toMatch(/^subject: why we are writing, in 2 to 6 words — "Deus Neuma:" goes in front of it for you/);
     // A customers campaign is not held to the raise.
     const customers = { ...PLAN, objective: 'customers' };
@@ -79,6 +90,9 @@ describe('the equation', () => {
   test('each part is held: a hook not about them, an ask the campaign does not make, a second question, the template lines, the length', () => {
     const problems = (f) => checkFormula({ ...GOOD, ...f }, { card: CARD, plan: PLAN }).join(' | ');
     expect(problems({ hook: 'We have been building something we think you will really like.' })).toMatch(/hook: say what THEY are doing, from your research card/);
+    // Their page's own […], copied into the hook, reads as if WE had done it (the sales bench: […]).
+    expect(problems({ hook: `${GOOD.hook.replace(/\.$/, '')}, which we recently acquired.` })).toMatch(/hook: it is about THEM, said by us: no "we", "our" or "us" in it/);
+    expect(checkFormula(GOOD, { card: CARD, plan: PLAN })).toEqual([]);
     expect(problems({ ask: 'Can I send over a few ideas?' })).toMatch(/ask: name the campaign's ask[\s\S]*never "a few ideas"/);
     expect(problems({ askIndex: 5 })).toMatch(/askIndex: which of the campaign's asks this is \(0 to 1\)/);
     expect(problems({ why: 'Would this matter to you right now at all?' })).toMatch(/the ask is the only question/);
@@ -115,3 +129,27 @@ describe('a field is kept whole or refused, never cut', () => {
     expect(() => makeEmailPlan({ ...base, offer: 'A real offer in their own terms.', asks: Array.from({ length: 9 }, () => base.asks[0]) })).toThrow(/asks: 9 were given and a campaign has at most/);
   });
 });
+
+// Design note, 2026-11-26, reading […] on a list of staged emails: […]
+describe('a subject says our name once and theirs never', () => {
+  test('a label in front of the reason is dropped, and our own name said again becomes we or our', () => {
+    expect(subjectLine('Umbrae', 'Bifrost Capital: Umbrae Is Raising')).toBe('Umbrae: We Are Raising');
+    expect(subjectLine('Umbrae', 'Umbrae: ParaFi: A Live DLMM Raise')).toBe('Umbrae: A Live DLMM Raise');
+    expect(subjectLine('Umbrae', "Umbrae's seed round")).toBe('Umbrae: Our Seed Round');
+    expect(subjectLine('Umbrae', 'raising our seed round')).toBe('Umbrae: Raising Our Seed Round');
+  });
+  test('one already staged is put right as it stands; a right one is untouched', () => {
+    expect(tidySubject('Umbrae: Lotte Ventures: Raising Our $500,000 SAFE')).toBe('Umbrae: Raising Our $500,000 SAFE');
+    expect(tidySubject('Umbrae: Castle Island: Umbrae Is Raising')).toBe('Umbrae: We Are Raising');
+    expect(tidySubject('Umbrae: Yunt Capital: Raising for Umbrae')).toBe('Umbrae: We Are Raising');
+    expect(tidySubject('Umbrae: A Live Raise for Umbrae')).toBe('Umbrae: A Live Raise');
+    for (const right of ['Umbrae: Raising on a SAFE', 'Deus Neuma: Raising for Open-Source AI Infrastructure', 'Re: your field app']) expect(tidySubject(right)).toBe(right);
+  });
+  test('their company named inside the reason is refused, with what to write', () => {
+    const problems = checkFormula({ ...GOOD, subject: 'Raising, for Bifrost Capital' }, { card: { ...CARD, company: 'Bifrost Capital' }, plan: PLAN, company: 'Deus Neuma' });
+    expect(problems.some((p) => /^subject: never their company's name — they know who they are/.test(p))).toBe(true);
+    expect(problems.join(' ')).not.toMatch(/Local AI for Your Team|Raising Our Seed Round/);
+    expect(checkFormula(GOOD, { card: CARD, plan: PLAN, company: 'Deus Neuma' }).some((p) => /their company's name/.test(p))).toBe(false);
+  });
+});
+

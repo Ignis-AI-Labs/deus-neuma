@@ -41,7 +41,7 @@ export const handleNeumaSelfReply = async (ws, connection, neumaPolicy, toolMode
 
   // Media rides a thread post too — authorised BEFORE any gate or card,
   // same doctrine as the post path.
-  const resolvedMedia = await resolvePostMedia(connection, args?.media);
+  const resolvedMedia = await resolvePostMedia(connection, args?.media, { channelId: channel.id });
   if (!resolvedMedia.ok) {
     _sendToolEvent(ws, companion, { tool, status: 'error', summary: `${toolName} — media refused`, detail: resolvedMedia.detail });
     return { tool, status: 'error', error: resolvedMedia.detail };
@@ -176,7 +176,7 @@ export const handleNeumaReply = async (ws, connection, neumaPolicy, toolMode, ar
   // doctrine as the post path: an unreachable path should cost the operator
   // nothing, and the card they answer must describe an answer that can
   // actually be sent.
-  const resolvedMedia = await resolvePostMedia(connection, args?.media);
+  const resolvedMedia = await resolvePostMedia(connection, args?.media, { channelId: channel.id });
   if (!resolvedMedia.ok) {
     _sendToolEvent(ws, companion, { tool, status: 'error', summary: `${toolName} — media refused`, detail: resolvedMedia.detail });
     return { tool, status: 'error', error: resolvedMedia.detail };
@@ -268,8 +268,9 @@ export const handleNeumaReply = async (ws, connection, neumaPolicy, toolMode, ar
     laneId: companion?.neumaId || null, accountId, sessionId: connection.sessionId || null, postId: candidate.postId, answering: candidate.text,
     category: candidate.category || 'ordinary', text, raised: args?.awareness === true, media: media.length,
   });
-  const gate = mandated.covered ? { ok: true } : await gateAct(connection, {
+  const gate = await gateAct(connection, {
     server: 'social', tool: toolName,
+    mandateCovered: mandated.covered,
     cardArgs: {
       text,
       toPostId,

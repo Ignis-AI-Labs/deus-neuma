@@ -23,6 +23,7 @@ import { gateAct } from './act-gate.js';
 import { webSettings } from './web-settings.js';
 import { mediaLibrary } from './media-library.js';
 import { watchSource } from './watch/watch.js';
+import { checkOutboundSecrets } from './security/outbound-secrets.js';
 import { neumaWorkspace } from '../../core/index.js';
 
 export const MEDIA_TOOLS = Object.freeze([
@@ -148,18 +149,30 @@ export const handleMediaTool = async (ws, connection, neumaPolicy, toolMode, mat
   if (toolName === 'media_watch' || toolName === 'media_listen') {
     const mode = toolName === 'media_watch' ? 'watch' : 'listen';
     const laneId = companion.neumaId;
-    const watched = await watchSource({
-      laneId, laneDir: neumaWorkspace.pathFor(laneId), source: args?.source, from: args?.from, to: args?.to, mode, connection,
-    });
-    if (!watched.ok) {
-      ports.sendToolEvent(ws, companion, { tool, status: 'error', summary: watched.summary, detail: watched.error });
-      return { tool, status: 'error', error: watched.error };
+    if (typeof args?.source === 'string' && args.source) {
+      const secret = checkOutboundSecrets(`${tool} source`, [args.source]);
+      if (!secret.ok) {
+        ports.sendToolEvent(ws, companion, { tool, status: 'denied', summary: 'outbound secret blocked', detail: secret.reason });
+        return { tool, status: 'denied', error: secret.reason };
+      }
     }
-    ports.sendToolEvent(ws, companion, { tool, status: 'ok', summary: watched.summary, ...(watched.file ? { path: watched.file } : {}) });
-    return {
-      tool, status: 'ok', content: watched.content,
-      ...(watched.imageIds.length ? { sight: { laneId, imageIds: watched.imageIds, store: 'ephemeral', purpose: 'watch-frames' } } : {}),
-    };
+    try {
+      const watched = await watchSource({
+        laneId, laneDir: neumaWorkspace.pathFor(laneId), source: args?.source, from: args?.from, to: args?.to, mode, connection,
+      });
+      if (!watched.ok) {
+        ports.sendToolEvent(ws, companion, { tool, status: 'error', summary: watched.summary, detail: watched.error });
+        return { tool, status: 'error', error: watched.error };
+      }
+      ports.sendToolEvent(ws, companion, { tool, status: 'ok', summary: watched.summary, ...(watched.file ? { path: watched.file } : {}) });
+      return {
+        tool, status: 'ok', content: watched.content,
+        ...(watched.imageIds.length ? { sight: { laneId, imageIds: watched.imageIds, store: 'ephemeral', purpose: 'watch-frames' } } : {}),
+      };
+    } catch (err) {
+      ports.sendToolEvent(ws, companion, { tool, status: 'error', summary: `${toolName} — failed`, detail: err.message });
+      return { tool, status: 'error', error: err.message };
+    }
   }
 
   try {

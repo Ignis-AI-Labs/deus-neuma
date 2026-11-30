@@ -8,6 +8,8 @@
 // carries it, letter for letter — a model's guess at a founder is never looked up, never paid for, never written to.
 // The messages and the reading are PURE; the asking and the lookup are the run's (lead-run.js).
 
+import { frameUntrustedContent } from '../untrusted-content.js';
+
 export const PEOPLE_FROM_PAGE = 2; // names looked up for one company
 const PAGE_MAX = 12_000;
 const one = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
@@ -19,7 +21,7 @@ const TOP = /\b(founder|co-?founder|ceo|chief executive|cto|chief technology|coo
 /** pure — the question, about the page the run read. */
 export const peopleMessages = ({ company, text }) => [
   { role: 'system', content: 'You read a company\'s own web page and list the people it names as leading the company. You only copy what the page says. You never use anything you know from elsewhere, and you never guess.' },
-  { role: 'user', content: `Company: ${one(company?.name)} (${one(company?.domain)})\n\nPAGE TEXT:\n${String(text ?? '').slice(0, PAGE_MAX)}\n\nList up to three people this page names as founders, executives or leaders OF THIS COMPANY, the most senior first. One a line, exactly as:\nFull Name | their role as the page states it\nCopy each name letter for letter from the page. Do not list investors, advisers, customers, authors of quotes or people of other companies. If the page names no such person, answer with the single word NONE.` },
+  { role: 'user', content: `Company: ${one(company?.name)} (${one(company?.domain)})\n\nPAGE TEXT:\n${frameUntrustedContent(`web page of ${one(company?.domain)}`, String(text ?? '').slice(0, PAGE_MAX))}\n\nList up to three people this page names as founders, executives or leaders OF THIS COMPANY, the most senior first. One a line, exactly as:\nFull Name | their role as the page states it\nCopy each name letter for letter from the page. Do not list investors, advisers, customers, authors of quotes or people of other companies. If the page names no such person, answer with the single word NONE.` },
 ];
 
 /**

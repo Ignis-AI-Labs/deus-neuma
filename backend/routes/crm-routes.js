@@ -58,7 +58,7 @@ router.post('/leads/:id/merge', async (req, res) => {
 });
 
 router.get('/search', async (req, res) => {
-  try { return res.json(await searchHouse(req.walletAddress, req.query.q, { limit: Math.min(50, Number(req.query.limit) || 20) })); } catch (error) { return failed(res, 'search', error); }
+  try { return res.json(await searchHouse(req.walletAddress, req.query.q, { limit: Math.max(1, Math.min(50, Number(req.query.limit) || 20)) })); } catch (error) { return failed(res, 'search', error); }
 });
 
 export default router;

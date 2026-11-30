@@ -12,7 +12,18 @@ export const waitingDrafts = (drafts = []) => drafts.filter((d) => d.state === '
 /** Who an email is for, in words: the lead's name when the address is a lead's, with the campaign it is tied to. */
 export const draftFor = (draft, leads = []) => {
   const lead = leads.find((l) => draft.to.includes(String(l.contact).toLowerCase()));
-  return { name: lead?.name ?? draft.to.join(', '), campaign: lead?.origin?.campaign ?? null, audience: lead?.origin?.audience ?? null };
+  // An email staged with nobody to go to is said so; who it greets is read from its own first line.
+  const greets = /^\s*(?:hi|hello|dear)\s+([^,\n]{2,60}),/i.exec(String(draft.text ?? ''))?.[1]?.trim() ?? null;
+  return { name: lead?.name ?? (draft.to.join(', ') || (greets ? `${greets} (no address)` : 'NOBODY NAMED')), campaign: lead?.origin?.campaign ?? null, audience: lead?.origin?.audience ?? null };
+};
+
+/**
+ * Where the company an email goes to stands (Design note, 2026-11-25: […]): open when its pages state no country — SEND holds it until one is on record
+ * (backend sales/country-hold.js). Null when no audience found the recipient.
+ */
+export const countryOfDraft = (draft, leads = []) => {
+  const lead = leads.find((l) => draft.to.includes(String(l.contact).toLowerCase()));
+  return lead?.origin ? { leadId: lead.id, open: Boolean(lead.origin.countryOpen), country: lead.origin.country ?? null } : null;
 };
 
 /** How many words an email runs to (a first email is short). */

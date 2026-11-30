@@ -6,8 +6,8 @@
 // A problem is a door: the connection being off opens Settings at its switch.
 // Backend: backend/routes/lp-wallet-routes.js. Figures: lp-figures.js.
 
-import { useState } from 'react';
-import { setLpBudget, setLpCapital, answerLpDeposit, setLpPace, answerLpReward } from './lp-wallet-client.js';
+import { useEffect, useState } from 'react';
+import { setLpBudget, setLpCapital, registerLpVault, answerLpDeposit, setLpPace, answerLpReward } from './lp-wallet-client.js';
 import { WalletCapitalControls } from './WalletCapitalControls.jsx';
 import { positionRows, poolNamed, lpTotals, nameCase } from './lp-figures.js';
 import { BudgetMeter, WaitingCard, PositionCard } from './WalletLiquidityCards.jsx';
@@ -66,6 +66,7 @@ export const LiquidityPanel = ({ neumaId, name, state }) => {
   const { lp, error, reload } = state;
   const [busy, setBusy] = useState(null);
   const [result, setResult] = useState(null);
+  useEffect(() => { setResult(null); setBusy(null); }, [neumaId]);
   if (!lp) return null;
 
   const rows = positionRows(lp.positions);
@@ -107,6 +108,14 @@ export const LiquidityPanel = ({ neumaId, name, state }) => {
     setResult(r.ok ? { ok: true, text: 'Capital controls updated.' } : { ok: false, text: r.reason || r.error });
     await reload();
   };
+  const saveVault = async (vaultSpec) => {
+    setBusy('capital');
+    const r = await registerLpVault(neumaId, vaultSpec);
+    setBusy(null);
+    setResult(r.ok ? { ok: true, text: `Safe vault verified and registered (${r.vault?.safe || vaultSpec.safe}).` } : { ok: false, text: r.reason || r.error });
+    await reload();
+    return Boolean(r.ok);
+  };
 
   return (
     <div className="lpw" aria-label="Liquidity on Umbrae" role="region">
@@ -117,7 +126,7 @@ export const LiquidityPanel = ({ neumaId, name, state }) => {
       <ClockCard clock={lp.clock} name={name} onPace={savePace} />
 
       <BudgetMeter budgetUsd={lp.budgetUsd} inPositionsUsd={inPositions} waitingUsd={waitingUsd} onSave={saveBudget} />
-      {lp.capital ? <WalletCapitalControls capital={lp.capital} vault={lp.vault} busy={busy === 'capital'} onSave={saveCapital} /> : null}
+      {lp.capital ? <WalletCapitalControls capital={lp.capital} vault={lp.vault} agentAddress={lp.agentAddress} busy={busy === 'capital'} onSave={saveCapital} onRegisterVault={saveVault} /> : null}
 
       {lp.pending.length ? (
         <section aria-label="Waiting for you">

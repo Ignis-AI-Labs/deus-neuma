@@ -27,7 +27,8 @@ const fmtEther = (v) => {
 // request too long to show in full is never signed on a part of it.
 const MAX_SHOWN = 64 * 1024;
 
-const DEFAULT_CHAIN_ID = 8453; // Base mainnet — the one chain this wallet targets
+const DEFAULT_CHAIN_ID = 8453; // fallback chain when a caller supplies none
+const SIGN_ARM_MS = 1500; // arming delay on tx / typed-data / destructive gates
 
 /**
  * Is this text a Sign-In with Ethereum challenge for THIS wallet? The whole
@@ -45,11 +46,13 @@ const isSignInMessage = (text, address) => {
 // pure — the transaction view: every field that is signed has a row, the call is read in words
 const transactionView = (base, req) => {
   const fields = [
+    ...(req.from ? [{ label: 'FROM', value: req.from, mono: true }] : []),
     { label: 'TO', value: req.to || '—', mono: true },
     { label: 'VALUE', value: fmtEther(req.value), mono: true },
     // The chainId the service resolved and will PIN into the signed tx —
     // the witness must read the real target, never an assumed default.
     { label: 'CHAIN', value: String(req.chainId ?? DEFAULT_CHAIN_ID), mono: true },
+    ...(typeof req.txType === 'number' ? [{ label: 'TYPE', value: String(req.txType), mono: true }] : []),
   ];
   const fee = feeFacts(req);
   const warnings = [fee.warning];
@@ -64,7 +67,7 @@ const transactionView = (base, req) => {
   fields.push(...fee.rows.map((row) => ({ ...row, mono: true })));
   const warning = warnings.filter(Boolean).join(' ');
   return {
-    ...base, heading: 'CONFIRM TRANSACTION', intro: 'A transaction is about to be broadcast from this wallet.', fields,
+    ...base, armMs: SIGN_ARM_MS, heading: 'CONFIRM TRANSACTION', intro: 'A transaction is about to be broadcast from this wallet.', fields,
     ...(body ? { body } : {}), ...(warning ? { warning, tone: 'alert' } : {}), confirmLabel: 'CONFIRM & SEND',
   };
 };
@@ -76,15 +79,16 @@ const typedDataView = (base, req) => {
   const fields = [{ label: 'DOMAIN', value: d.name || '—', mono: true }];
   if (d.version) fields.push({ label: 'VERSION', value: String(d.version), mono: true });
   if (d.verifyingContract) fields.push({ label: 'CONTRACT', value: d.verifyingContract, mono: true });
-  if (d.chainId) fields.push({ label: 'CHAIN', value: String(d.chainId), mono: true });
+  const hasChain = d.chainId !== undefined && d.chainId !== null && d.chainId !== '';
+  if (hasChain) fields.push({ label: 'CHAIN', value: String(d.chainId), mono: true });
   if (d.salt) fields.push({ label: 'SALT', value: String(d.salt), mono: true });
   fields.push({ label: 'TYPE', value: told.primaryType, mono: true });
   const warnings = [
     told.grantee ? `Signing this can let ${told.grantee} move tokens out of this wallet, with no transaction of yours.` : null,
-    d.chainId && req.chainId && Number(d.chainId) !== Number(req.chainId) ? `This is for chain ${Number(d.chainId)}, and the wallet is on chain ${req.chainId}.` : null,
+    hasChain && req.chainId && Number(d.chainId) !== Number(req.chainId) ? `This is for chain ${Number(d.chainId)}, and the wallet is on chain ${req.chainId}.` : null,
   ].filter(Boolean).join(' ');
   return {
-    ...base, heading: 'SIGN TYPED DATA', intro: 'A structured message is about to be signed with this wallet.', fields,
+    ...base, armMs: SIGN_ARM_MS, heading: 'SIGN TYPED DATA', intro: 'A structured message is about to be signed with this wallet.', fields,
     body: told.body, ...(warnings ? { warning: warnings, tone: 'alert' } : {}), confirmLabel: 'SIGN',
   };
 };

@@ -103,11 +103,12 @@ export const spendSwitch = ({ rule, spent, attached, accounts = {} }) => ({
 /** impure — the rule of one house. */
 export const readSpend = async (wallet) => foldSpend((await readJsonLines(officeFile(wallet, 'revenue', FILE))).records);
 
-/** impure — reservations not yet released, counted against the cap while their provider call runs. */
-export const readSpendReservations = async (wallet) => {
+const RESERVATION_TTL_MS = 15 * 60_000;
+/** impure — reservations not yet released (and within TTL so a crash never leaks credits for the month). */
+export const readSpendReservations = async (wallet, now = Date.now()) => {
   const events = (await readJsonLines(officeFile(wallet, 'revenue', FILE))).records;
   const released = new Set(events.filter((e) => e?.type === 'release').map((e) => e.id));
-  return events.filter((e) => e?.type === 'reserve' && e.id && !released.has(e.id));
+  return events.filter((e) => e?.type === 'reserve' && e.id && !released.has(e.id) && (!e.at || now - Date.parse(e.at) < RESERVATION_TTL_MS));
 };
 
 /** impure — the cap check and its reservation land under one write chain, before any provider call. */
