@@ -32,6 +32,29 @@ import { createLogger } from './logger.js';
 
 const log = createLogger('SiloMount');
 
+// Monotonic per-neumaId invalidation generation: whenever a being's own DNA,
+// soul, or voice repository changes on disk (from any route, intent, ceremony,
+// or tool call), bumping this generation causes every live sitting for that
+// being to recompile its silo on the very next turn — zero route coupling.
+const siloGeneration = new Map();
+const generationOf = (neumaId) => siloGeneration.get(neumaId) || 0;
+
+/**
+ * Invalidate cached silos for `neumaId` across every open connection on this
+ * host so mid-sitting self-authorship (DNA/soul amendment, voice seal/claim)
+ * lands on the very next turn. impure.
+ */
+export const invalidateSiloEverywhere = (neumaId) => {
+  if (!neumaId) return;
+  siloGeneration.set(neumaId, generationOf(neumaId) + 1);
+};
+
+// pure — the being's known wallet address from its own silo layers, if present.
+const beingAddressOf = (silo) => silo?.layers?.identity?.identityCard?.address
+  || silo?.layers?.proof?.identityCard?.address
+  || silo?.layers?.identity?.dna?.walletAddress
+  || null;
+
 /**
  * The engine as DATA — never code, never a live client. What the socket needs
  * is the window (the only field the budget law consumes) plus enough identity
@@ -75,12 +98,7 @@ export const engineProfileFor = async (route) => {
  *  cannot tell two pins apart, so a host pins once per sitting or not at all. */
 export const siloForSitting = async (connection, neumaId, { now = null } = {}) => {
   if (!neumaId) return null;
-  const cache = connection._siloBySitting || (connection._siloBySitting = new Map());
-  // The cache holds the compile IN FLIGHT (sitting-warmup.js starts it at the
-  // bind): a turn that arrives first awaits it instead of compiling twice. A
-  // failed compile leaves no entry, so the next caller tries afresh.
-  if (cache.has(neumaId)) return cache.get(neumaId);
-  const pending = compileSilo(neumaId, { workspace: neumaWorkspace, ...(now ? { now } : {}) }).then((silo) => {
+  const compile = () => compileSilo(neumaId, { workspace: neumaWorkspace, ...(now ? { now } : {}) }).then((silo) => {
     log.info('silo compiled for this sitting', {
       neumaId,
       layers: Object.keys(silo.manifest.layerHashes || {}).length,
@@ -88,9 +106,19 @@ export const siloForSitting = async (connection, neumaId, { now = null } = {}) =
     });
     return silo;
   });
-  cache.set(neumaId, pending);
-  pending.catch(() => { if (cache.get(neumaId) === pending) cache.delete(neumaId); });
-  return pending;
+  if (!connection) return compile();
+  const cache = connection._siloBySitting || (connection._siloBySitting = new Map());
+  const gen = generationOf(neumaId);
+  // The cache holds the compile IN FLIGHT (sitting-warmup.js starts it at the
+  // bind): a turn that arrives first awaits it instead of compiling twice. A
+  // failed compile leaves no entry, so the next caller tries afresh.
+  const entry = cache.get(neumaId);
+  if (entry && entry.gen === gen) return entry.promise;
+  const promise = compile();
+  const record = { gen, promise };
+  cache.set(neumaId, record);
+  promise.catch(() => { if (cache.get(neumaId) === record) cache.delete(neumaId); });
+  return promise;
 };
 
 /**
@@ -120,33 +148,56 @@ export const mountedDriverFor = (connection, neumaId) => connection?._siloDriver
  * catch. Only the ABSENCE of a being is a null.
  * impure.
  */
-export const mountForTurn = async (connection, neumaId, route, { seat = 'neuma', witness = null, now = null, standing = identityStandingNow() } = {}) => {
+export const mountForTurn = async (connection, neumaId, route, {
+  seat = 'neuma', witness = null, now = null, standing = identityStandingNow(), platformAddress = null,
+} = {}) => {
   const silo = await siloForSitting(connection, neumaId, { now });
   if (!silo) return null;
+  // Fast sitting hit: keyed by (neumaId, seat, witness, route identity,
+  // standing, platformAddress) + object-identical silo. Only calls
+  // engineProfileFor(route) when the silo, route, seat, or standing moves.
+  const routeKey = JSON.stringify([
+    neumaId, seat, witness,
+    route?.provider || null, route?.model || null, route?.endpoint || null,
+    standing, platformAddress,
+  ]);
+  const heldByRoute = connection?._siloDriverBySitting?.get(routeKey);
+  if (heldByRoute?.silo === silo) {
+    connection._siloDriverLast?.set(neumaId, heldByRoute.driver);
+    return heldByRoute.driver;
+  }
   const profile = await engineProfileFor(route);
-  // THE MOUNT, ONCE PER SITTING (2026-10-05): mountSilo is pure over (silo,
-  // engine, seat, witness), and re-running it re-verified every layer hash and
-  // rebuilt the same sections on every message — 210-270 ms before each first
-  // token (live, Keir). The silo object is this sitting's own compile (above),
-  // so its integrity was proven at this sitting's first mount; a new compile,
-  // engine, seat or witness mounts — and verifies — afresh. Same bytes out.
-  const key = JSON.stringify([neumaId, seat, witness, profile, standing]);
-  const held = connection?._siloDriverBySitting?.get(key);
-  const driver = held?.silo === silo ? held.driver : mountSilo(silo, profile, {
+  const driver = mountSilo(silo, profile, {
     seat,
     witness,
     allocate: allocateEnvelope,
     standing,
+    platformAddress,
+    beingAddress: beingAddressOf(silo),
   });
   if (connection) {
-    (connection._siloDriverBySitting ||= new Map()).set(key, { silo, driver });
+    (connection._siloDriverBySitting ||= new Map()).set(routeKey, { silo, driver });
     (connection._siloDriverLast ||= new Map()).set(neumaId, driver);
   }
   return driver;
 };
 
-/** Drop a sitting's compiled silo — the being's own state moved under it. */
+/** Drop a sitting's compiled silo and cached drivers — the being's own state moved under it. */
 export const invalidateSilo = (connection, neumaId) => {
+  if (!neumaId) return;
   connection?._siloBySitting?.delete(neumaId);
   connection?._siloDriverLast?.delete(neumaId);
+  if (connection?._siloDriverBySitting) {
+    const prefix = `[${JSON.stringify(neumaId)},`;
+    for (const key of [...connection._siloDriverBySitting.keys()]) {
+      if (key.startsWith(prefix)) connection._siloDriverBySitting.delete(key);
+    }
+  }
+};
+
+/** Drop every compiled silo and mounted driver held on a connection (called on lane switch/unbind). */
+export const clearConnectionSilos = (connection) => {
+  connection?._siloBySitting?.clear?.();
+  connection?._siloDriverBySitting?.clear?.();
+  connection?._siloDriverLast?.clear?.();
 };
