@@ -18,6 +18,14 @@ export const prepareFeedForSigning = (text, now) => {
   return yaml.dump({ ...doc, signedAt: at.toISOString(), minimumVersion: version }, { lineWidth: -1 });
 };
 
+/** Canonical YAML of a feed without the signing-time stamps (`signedAt`, `minimumVersion`). Pure. */
+export const feedBodyWithoutStamps = (text) => {
+  const doc = yaml.load(String(text));
+  if (!doc || typeof doc !== 'object') return String(text);
+  const { signedAt: _s, minimumVersion: _m, ...rest } = doc;
+  return yaml.dump(rest, { lineWidth: -1 });
+};
+
 /** Problems with the freshness inputs in a signed feed; an empty list means they hold. Pure. */
 export const feedPolicyProblems = (text, now) => {
   let doc;

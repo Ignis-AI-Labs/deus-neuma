@@ -71,7 +71,8 @@ export function expectedChipFor(dirName) {
 
 /** Does a binary's slice list satisfy the chip? */
 export function verdictFor(chip, archs) {
-  const required = chip === 'universal' ? ['arm64', 'x86_64'] : [chip];
+  const norm = chip === 'x64' ? 'x86_64' : chip;
+  const required = norm === 'universal' ? ['arm64', 'x86_64'] : [norm];
   const missing = required.filter((c) => !archs.includes(c));
   return { ok: missing.length === 0, missing };
 }

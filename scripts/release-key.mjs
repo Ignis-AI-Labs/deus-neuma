@@ -40,6 +40,7 @@ import process from 'node:process';
 import signature from '../electron/release-signature.cjs';
 import embedded from '../electron/release-public-key.cjs';
 import { feedPolicyProblems, prepareFeedForSigning } from './release/feed-policy.mjs';
+import { signAsking } from './release/passphrase-retry.mjs';
 
 const { SIGNATURE_SUFFIX, checkSignature, embeddedFormOf, releasePublicKey, releasePublicKeys, signFeed } = signature;
 export const REPO_ROOT = realpathSync(resolve(import.meta.dirname, '..'));
@@ -101,7 +102,7 @@ export const openPrivateKey = (keyPath, passphrase = null) => {
   try {
     return createPrivateKey(locked ? { key: pem, passphrase: String(passphrase) } : pem);
   } catch (err) {
-    if (locked) throw new Error('that passphrase does not open this key');
+    if (locked) throw new Error('that passphrase does not open this key', { cause: err });
     throw err;
   }
 };
@@ -258,8 +259,16 @@ const main = async () => {
     if (!keyPath) throw new Error('name the private key with --key <path> or DEUS_NEUMA_RELEASE_KEY_FILE');
     const dir = resolve(args.dir);
     const locked = LOCKED_PEM.test(readFileSync(keyPath, 'latin1'));
-    const passphrase = locked ? await askPassphrase('passphrase for the release key: ') : null;
-    const feeds = signFeeds({ dir, keyPath, expectedPublicKeyText: embedded.RELEASE_PUBLIC_KEY, passphrase });
+    const feeds = locked && process.stdin.isTTY
+      ? await signAsking({
+        ask: () => askPassphrase('passphrase for the release key: '),
+        sign: (passphrase) => signFeeds({ dir, keyPath, expectedPublicKeyText: embedded.RELEASE_PUBLIC_KEY, passphrase }),
+        say: (line) => process.stderr.write(`${line}\n`),
+      })
+      : signFeeds({
+        dir, keyPath, expectedPublicKeyText: embedded.RELEASE_PUBLIC_KEY,
+        passphrase: locked ? await askPassphrase('passphrase for the release key: ') : null,
+      });
     for (const feed of feeds) process.stdout.write(`signed ${feed} → ${feed}${SIGNATURE_SUFFIX}\n`);
     return;
   }
