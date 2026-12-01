@@ -22,6 +22,9 @@ const { attachBackend, lockActive } = require('./key-lock/key-lock-main.cjs');
 const { registerWalletBridgeBackend } = require('./wallet-bridge-ipc.cjs');
 
 const ROOT = path.join(__dirname, '..');
+// When packaged with asar: true, ROOT is .../resources/app.asar (a file, not a directory),
+// so utilityProcess.fork({ cwd: ROOT }) dies on POSIX chdir() with ENOTDIR. Use its real parent dir.
+const BACKEND_CWD = /\.asar(?:[\\/]|$)/.test(ROOT) ? path.dirname(ROOT) : ROOT;
 const UTILITY_ENTRY = path.join(__dirname, 'backend-utility-entry.cjs');
 const PIPELINE = applyElectronPipeline(app, process.env, { home: app.getPath('home') });
 // Loopback-only and resolved at startup. Agent-launched desks inherit their
@@ -132,7 +135,7 @@ const startBackend = ({ onRestarted }) => {
   const environment = { ...process.env };
   delete environment.ELECTRON_RUN_AS_NODE;
   backend = asNodeChild(utilityProcess.fork(UTILITY_ENTRY, [], {
-    cwd: ROOT,
+    cwd: BACKEND_CWD,
     env: {
       ...environment,
       NODE_ENV: 'production',

@@ -51,9 +51,34 @@ export const cleanedPackageJsonBytes = (rawBytes, isMain = false) => {
 
 const isDependencyPackageJson = (name) => name.startsWith('node_modules/') && name.endsWith('/package.json');
 
+const packageTailOf = (rel) => {
+  const idx = rel.lastIndexOf('/node_modules/');
+  return idx >= 0 ? `node_modules/${rel.slice(idx + '/node_modules/'.length)}` : rel;
+};
+
+const indexReferenceNodeModules = (referenceRoot) => {
+  const index = new Map();
+  const nmRoot = path.join(referenceRoot, 'node_modules');
+  if (!fs.existsSync(nmRoot)) return index;
+  for (const rel of filesUnder(nmRoot)) {
+    const tail = packageTailOf(`node_modules/${rel}`);
+    let list = index.get(tail);
+    if (!list) { list = []; index.set(tail, list); }
+    list.push(path.join(nmRoot, rel));
+  }
+  return index;
+};
+
+const matchesDependencyFile = (appHash, isPkg, refPath) => {
+  const refBytes = fs.readFileSync(refPath);
+  if (sha256Bytes(refBytes) === appHash) return true;
+  return isPkg && sha256Bytes(cleanedPackageJsonBytes(refBytes, false)) === appHash;
+};
+
 /** Compare an app to public source blobs and the clean checkout it was built from. impure (filesystem). */
 export const appContentProblems = ({ appRoot, referenceRoot, publicBlobs, publicMainPackageJson = null }) => {
   const problems = [];
+  let nmIndex = null;
   for (const name of filesUnder(appRoot)) {
     const bytes = fs.readFileSync(path.join(appRoot, name));
     if (publicBlobs[name]) {
@@ -71,15 +96,21 @@ export const appContentProblems = ({ appRoot, referenceRoot, publicBlobs, public
       problems.push(`${name}: not in the public tree or the declared build inputs`);
       continue;
     }
+    const appHash = sha256Bytes(bytes);
+    const isPkg = isDependencyPackageJson(name);
     const reference = path.join(referenceRoot, name);
-    if (!fs.existsSync(reference)) {
-      problems.push(`${name}: absent from the clean build inputs`);
-      continue;
+    if (fs.existsSync(reference) && matchesDependencyFile(appHash, isPkg, reference)) continue;
+    // electron-builder flattens/hoists nested node_modules/<parent>/node_modules/<dep> copies to
+    // top-level node_modules/<dep>; allow a match ONLY against a real file at that exact package
+    // relative path inside the clean referenceRoot/node_modules tree.
+    if (name.startsWith('node_modules/')) {
+      if (!nmIndex) nmIndex = indexReferenceNodeModules(referenceRoot);
+      const candidates = nmIndex.get(packageTailOf(name)) || [];
+      if (candidates.some((candidate) => matchesDependencyFile(appHash, isPkg, candidate))) continue;
     }
-    const refBytes = fs.readFileSync(reference);
-    if (sha256Bytes(bytes) === sha256Bytes(refBytes)) continue;
-    if (isDependencyPackageJson(name) && sha256Bytes(bytes) === sha256Bytes(cleanedPackageJsonBytes(refBytes, false))) continue;
-    problems.push(`${name}: content differs from the clean build inputs`);
+    problems.push(fs.existsSync(reference)
+      ? `${name}: content differs from the clean build inputs`
+      : `${name}: absent from the clean build inputs`);
   }
   return problems;
 };
