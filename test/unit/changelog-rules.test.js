@@ -1,6 +1,6 @@
 // changelog-rules — the commit-msg gate's verdict and the fragment grammar (AGENTS.md Rule 11).
 import { describe, test, expect } from 'vitest';
-import { changelogVerdict, parseFragment, parseSectionBody, renderGroups } from '../../scripts/changelog-rules.js';
+import { changelogVerdict, parseFragment, parseFragmentGroups, parseSectionBody, renderGroups, validateChangelogRelease } from '../../scripts/changelog-rules.js';
 
 describe('changelogVerdict', () => {
   const product = ['frontend/app/RelinkShell/UpdateBar.jsx'];
@@ -49,5 +49,20 @@ describe('fragments and sections', () => {
     expect(prose).toEqual(['Work since 0.1.54.']);
     expect(groups.Added).toEqual(['- A bar.', '- Notes\n  wrap.']);
     expect(renderGroups(groups)).toBe('### Added\n\n- A bar.\n- Notes\n  wrap.\n\n### Fixed\n\n- A test.');
+  });
+
+  test('multi-section fragments route every section cleanly without stray headings', () => {
+    const parsed = parseFragmentGroups('Fixed\n- **Wallet:** Fixed spend preflight.\n\nChanged\n- **Desk:** Refined layout.\n');
+    expect(parsed.groups.Fixed).toEqual(['- **Wallet:** Fixed spend preflight.']);
+    expect(parsed.groups.Changed).toEqual(['- **Desk:** Refined layout.']);
+  });
+
+  test('validateChangelogRelease enforces notes link, structure, and catches stray bare headings', () => {
+    const clean = '# Changelog\n\n## [Unreleased]\n\n## [0.1.198] - 2026-12-01\n\nNotes: `docs/operations/release-notes-0.1.198.md`.\n\n### Added\n\n- **Models:** Shipped T6.\n\n### Security\n\n- **Wallet:** Hardened nonces.\n';
+    expect(validateChangelogRelease(clean, '0.1.198')).toMatchObject({ ok: true, date: '2026-12-01' });
+    const dirty = clean.replace('### Security', 'Changed');
+    const bad = validateChangelogRelease(dirty, '0.1.198');
+    expect(bad.ok).toBe(false);
+    expect(bad.problems[0]).toMatch(/stray bare section heading/);
   });
 });
