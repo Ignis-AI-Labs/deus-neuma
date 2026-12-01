@@ -100,7 +100,7 @@ describe('verifyJson — strict shapes by parse + check', () => {
   const item = { verify: { kind: 'json-shape', shape } };
 
   it('the shape holds, or the violation is named', () => {
-    expect(verifyJson(item, '{"name":"Ada","age":36}')).toMatchObject({ pass: true, detail: 'the shape holds' });
+    expect(verifyJson(item, '{"name":"Ada","age":36}')).toMatchObject({ pass: true, detail: 'the shape and value hold' });
     expect(verifyJson(item, '{"name":"Ada"}').detail).toContain('$.age is missing');
     expect(verifyJson(item, '{"name":"Ada","age":"36"}').detail).toContain('$.age must be number');
     expect(verifyJson(item, '{"name":"Ada","age":36,"extra":1}').detail).toContain('$.extra is not in the shape');

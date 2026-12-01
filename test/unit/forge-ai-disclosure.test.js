@@ -36,7 +36,15 @@ describe('a clip says it was made by AI', () => {
   test('the mp4 carries the disclosure tags; frames, sound and length are untouched (stream copy)', () => {
     const dir = tmp();
     const file = path.join(dir, 'clip.mp4');
-    fs.copyFileSync(CLIP, file);
+    if (fs.existsSync(CLIP)) {
+      fs.copyFileSync(CLIP, file);
+    } else {
+      execFileSync('ffmpeg', [
+        '-y', '-f', 'lavfi', '-i', 'color=c=black:s=16x16:d=0.2',
+        '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono', '-t', '0.2',
+        '-c:v', 'mpeg4', '-c:a', 'aac', file,
+      ], { stdio: 'ignore' });
+    }
     const before = probe(file, ['-show_entries', 'stream=codec_name,nb_frames:format=duration']);
     expect(stampDisclosure(file, 'video/mp4')).toBe(true);
     const after = probe(file, ['-show_entries', 'stream=codec_name,nb_frames:format=duration:format_tags']);

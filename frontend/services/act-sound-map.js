@@ -35,6 +35,7 @@ export const ACT_FAMILIES = Object.freeze({
     'legal_research_api', // one official legal database, read with the house's key
     'read_history', // one folder's git log — a read of the record
     'company_updates', // what changed in one company, from its own sources — a read of the record
+    'retrieve_result', 'legal.never-list-read', 'media_watch', 'media_listen',
   ]),
   // Looking at what EXISTS — a spread rather than a single thing.
   actList: Object.freeze([
@@ -50,6 +51,7 @@ export const ACT_FAMILIES = Object.freeze({
     'open_chats', // the chats open right now — a spread of what exists
     'list_email_labels', // the mailbox's labels — a spread of what exists
     'sales.candidates', 'sales.pipeline', 'sales.review', 'sales.never-list-read', // the companies gathered for an audience, and where each stands in the pipeline — a spread
+    'wallet_view', 'lp_market', 'lp_book', 'market_map', 'sovereignty_proposals', 'external_roster',
   ]),
   // Hunting for something not yet known to be there.
   actSearch: Object.freeze([
@@ -57,6 +59,7 @@ export const ACT_FAMILIES = Object.freeze({
     'security.scan', // a scan IS a hunt for what is not yet known to be there
     'legal.scan',    // …and the legal watch hunts the same way
     'tool_search',       // hunting the catalog for a capability, same shape
+    'skill_search', 'research_search',
     'sales.gather', 'sales.rootdata', 'sales.discover', 'sales.read-sites', 'sales.contacts', 'sales.find-address', 'sales.confirm-address', 'sales.research', 'sales.email-plan', 'sales.entity', 'sales.country', 'sales.prove', 'sales.run', 'sales.draft-email', 'registry.lookup', 'sales.mail-scan', // companies gathered from public lists, the people found at one, the mailbox searched for people on no list — hunts
   ]),
   // Changing something that already existed.
@@ -66,7 +69,8 @@ export const ACT_FAMILIES = Object.freeze({
     'memory.supersede', 'memory.merge', 'campaigns.update', 'tasks.update', 'tasks.focus', 'tasks.take',
     'security.escalate', // an existing record's standing changes — not a small mark
     'tasks.operator-update', 'staff.dispatch-update', 'board.update',
-    'team.tune', // a working run's width and clocks change — the run already existed
+    'team.tune', 'team.steer', // a working run's width, clocks, or direction change — the run already existed
+    'security.connection-off', 'security.file-fix',
     'marketing.board-arrange', // the operator's marketing board laid out anew — the board already existed
     'marketing.card', // a company's own card redesigned, retired or restored — the company's cards already existed
     'accounts.void', // a booked entry voided with why — the books already held it
@@ -101,6 +105,7 @@ export const ACT_FAMILIES = Object.freeze({
     'sales.segment', 'sales.prospect', 'sales.lead', 'sales.facts', 'sales.campaign', 'company.model', 'sales.inbound', // the lead engine's records and a company's business model, brought into being
     'house.seating', // the seating the members decided together, filed for the operator
     'lp.goal', 'lp.create-pool', // a named goal; a new pool's first liquidity
+    'plan_submit', 'plan_present', 'form.champion',
   ]),
   // Same thing, different place or name.
   actMove: Object.freeze(['move', 'copy', 'move_file', 'copy_file', 'rename_file', 'vault_rename', 'vault_restore', 'vault.rename', 'vault.restore']),
@@ -111,6 +116,7 @@ export const ACT_FAMILIES = Object.freeze({
     'vault.archive', 'memory.archive', 'memory.retract',
     'queue_retract', 'sales.drop', // a post taken back; a company dropped from an audience
     'sales.withdraw-email', // a staged email taken back before it left
+    'team.stop',
   ]),
   // Running code. The operator hears their machine being used.
   actExecute: Object.freeze(['execute', 'ground_git', 'inspect', 'sandbox_status', 'use_skill',
@@ -122,6 +128,7 @@ export const ACT_FAMILIES = Object.freeze({
     'ground_sync', 'sandbox_recover', // a checkout fast-forwarded, a shell rebuilt
     'bench_run', // a benchmark launched — the GPU put to work
     'shadow_clone', // the being split into copies of itself — every slot of the rig put to work
+    'call', 'staff.bridge-terminal', 'browser_open', 'browser_click', 'browser_type', 'browser_go', 'browser_scroll', 'browser_close',
     'unreal_python', 'unreal_tool']), // code run, or the project changed, in the operator's Unreal editor
   // Reaching OUTSIDE the house to read. Egress — audibly different from a
   // local read, because the difference matters.
@@ -130,7 +137,7 @@ export const ACT_FAMILIES = Object.freeze({
   // it keeps platform_data out of READ_TOOLS.
   // The chain reads ride the same wire-law: every verb leaves the machine for
   // the operator's own keyed RPC — egress, journaled, never a local recall.
-  actReach: Object.freeze(['web_fetch', 'legal_cite_check', 'read_x', 'read_tiktok', 'read_youtube', 'read_facebook', 'read_bluesky', 'read_mastodon', 'request_file_access', 'platform_data',
+  actReach: Object.freeze(['web_fetch', 'web.fetch', 'browser_look', 'legal_cite_check', 'read_x', 'read_tiktok', 'read_youtube', 'read_facebook', 'read_bluesky', 'read_mastodon', 'request_file_access', 'platform_data',
     'chain_balance', 'chain_token', 'chain_call', 'chain_logs', 'chain_holders',
     'web.download', 'forge.install', // bytes fetched from outside the house (a model into the image engine, too)
     'unreal_fab_library', 'unreal_fab_install']), // the Fab library read, and a listing downloaded, through the editor's own sign-in
@@ -141,12 +148,13 @@ export const ACT_FAMILIES = Object.freeze({
     'staff.dispatch', // a charge sent to a housemate — word leaving the lane
     'team.post', // word to a teammate — word leaving the lane, house.post narrowed to one run
     'chat.send', // word to another open chat — word leaving this one
+    'ask_operator', // an explicit question sent to the operator
     'raise.reach', // a message to an investor, through the house mailbox
     'delivery.publish', // finished work published for a buyer — bytes leaving the house
     'lp.open', 'lp.add', 'lp.claim', 'lp.withdraw', 'lp.close', 'lp.swap', 'lp.send', 'lp.reward', // money moving through a liquidity wallet
   ]),
   // Making an artifact — an image, a document.
-  actForge: Object.freeze(['image.generate', 'video.generate', 'press_document', 'pdf_form_fill', 'media.save', 'media.keep', 'review_image', 'render_card',
+  actForge: Object.freeze(['image.generate', 'video.generate', 'video.explainer', 'press_document', 'pdf_form_fill', 'form.render', 'media.save', 'media.keep', 'review_image', 'render_card',
     'forge.workflow']), // a workflow made a pipeline (or taken away): the forge's own tooling
   // A mark on a ledger: noted, pinned, touched, proposed. Small by design.
   actMark: Object.freeze(['memory_pin', 'memory_unpin', 'lead_touch', 'reo_record', 'reo_card', 'memory.pin', 'memory.unpin', 'leads.touch', 'refinement.dial',
@@ -168,7 +176,7 @@ export const ACT_FAMILIES = Object.freeze({
     'legal_posture',               // …and its own standing under the law
     'treasury_board',              // …and its own money, read whole
     'reo_board', 'reo_next', 'reo_turn', // …and how well each of its functions does (the REO loop)
-    'security_attack_surface', 'security_telemetry', // …and the rest of that sense
+    'security_attack_surface', 'security_telemetry', 'security_network_map', 'security_network_history', 'security_hardware_health', // …and the rest of that sense
     // A craft reading its own flight: telemetry is its state, the view is its
     // own eyes. Neither is a read of a THING, which is why both sit here.
     'get_telemetry', 'get_view',

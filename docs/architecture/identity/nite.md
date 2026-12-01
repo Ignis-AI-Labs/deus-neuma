@@ -13,8 +13,11 @@ bet, and it is why the forge was retired on 2026-08-24
 > **This file is generated against real imports, not memory.**
 > `node scripts/map-nite.mjs` prints the live map.
 > `node scripts/map-nite.mjs --check` fails if this document has drifted from it.
-> Re-measured 2026-11-23: **317 files**, 55,310 lines, **22 engine**,
-> **5 retired**. The engine and the retired forge did not move; the 12 new files are foundation
+> Re-measured 2026-11-29: **326 files**, 57,263 lines, **22 engine**,
+> **5 retired**. The engine and the retired forge did not move; the 9 new files are foundation
+> and reached files pulled in by the serving gate (`slot-router.js`), the epistemic core
+> (`core/epistemic/*`), and workspace helpers. On 2026-11-23 it read 317 files, 55,310 lines, 22 engine,
+> 5 retired; the 12 new files then were foundation
 > and reached files pulled in by the workspace and the serving chain (key custody, engine
 > records, artifact authority). On 2026-11-16 it read 305 files, 54,210 lines, 22 engine,
 > 5 retired; the 2 new files then were the

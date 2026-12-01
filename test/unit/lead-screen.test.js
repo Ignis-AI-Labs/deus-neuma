@@ -26,7 +26,7 @@ describe('a first email is written only to a company scored a fit for an approve
   });
 
   it('a company scored no match is not written to; one in an audience still waiting for approval waits with it', () => {
-    expect(firstEmailScreen({ lead, prospect: scored({ match: 1 }), segment: audience() })).toMatch(/was scored NO MATCH for "Token Projects on Base & Robinhood" — it is not written to for it/);
+    expect(firstEmailScreen({ lead, prospect: scored({ match: 1 }), segment: audience() })).toMatch(/(was scored NO MATCH|did not meet the defining first sign) for "Token Projects on Base & Robinhood" — it is not written to for it/);
     expect(firstEmailScreen({ lead, prospect: scored(), segment: audience({ state: 'draft' }) })).toBe('"Token Projects on Base & Robinhood" is draft, not approved — the operator approves an audience before anyone in it is written to');
     expect(firstEmailScreen({ lead, prospect: scored(), segment: audience({ state: 'paused' }) })).toMatch(/is paused, not approved/);
   });

@@ -48,14 +48,14 @@ describe('LAW 2 — the house line runs every slot the server runs', () => {
     if (saved === undefined) delete process.env.NEUMA_CAPACITY_PATH; else process.env.NEUMA_CAPACITY_PATH = saved;
   });
 
-  test('a measured knee below the server\'s slots plans a team\'s width but leaves the line at the server\'s slots', async () => {
+  test('a measured knee below the server\'s slots caps both team width and the house line (2026-11-28)', async () => {
     expect(substrateLine.snapshot().capacity).toBe(SERVING_PARALLEL_SLOTS); // no watch yet: the server's slots
     await writeCapacity({ runAt: '2026-10-15T10:00:00.000Z', ceiling: 3, boundClass: 'A', limitedBy: 'latency', incomplete: false, substrate: { model: null } });
     stop = startLineWidthWatch();
     const { resolveTeamCapacity } = await import('../../backend/services/team-coordinator.js');
-    await expect.poll(async () => (await resolveTeamCapacity()).maxParallel, { timeout: 10000 }).toBe(Math.min(3, SERVING_PARALLEL_SLOTS));
-    await new Promise((r) => { setTimeout(r, 300); });
-    expect(substrateLine.snapshot().capacity).toBe(SERVING_PARALLEL_SLOTS);
+    const expected = Math.min(3, SERVING_PARALLEL_SLOTS);
+    await expect.poll(async () => (await resolveTeamCapacity()).maxParallel, { timeout: 10000 }).toBe(expected);
+    await expect.poll(() => substrateLine.snapshot().capacity, { timeout: 10000 }).toBe(expected);
   });
 
   test('on the server\'s 4 slots, three clones (house work) and the operator\'s chat run together; a fourth clone waits', async () => {

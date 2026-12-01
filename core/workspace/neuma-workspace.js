@@ -311,8 +311,8 @@ class NeumaWorkspace {
    * never enters a neuma listing. Witness lanes claimed by the operator's
    * wallet were walking into listNeumaByOwner and from there into the HOUSE
    * FOUNDING roster as founders (Claude and Grok on the founding screen,
-   * live 2026-07-23). A missing or unreadable marker means a being's lane
-   * (every lane born before the marker existed).
+   * live 2026-07-23). A missing marker means a legacy being's lane; a corrupt
+   * marker fails closed so a tampered file can never elevate a non-neuma lane.
    * @returns {Promise<Array<string>>} Array of neuma identifiers
    */
   async listNeuma({ root } = {}) {

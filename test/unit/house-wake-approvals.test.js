@@ -83,10 +83,11 @@ describe('where a wake\'s team plan goes', () => {
   test('inside the delegation: to the Optio', () => {
     expect(planRouting({ charter: charter(), lead: 'lead', officer: 'optio', steps: steps(3, 2) })).toEqual({ to: 'optio' });
   });
-  test('the Optio\'s own plan inside the delegation: the charter approves it, unless it gives her a step', () => {
+  test('the Optio\'s own plan inside the delegation: the charter approves multi-member plans, and pauses solo Optio work for the operator', () => {
     expect(planRouting({ charter: charter(), lead: 'optio', officer: 'optio', steps: steps(3, 2) })).toEqual({ to: 'charter' });
-    const own = planRouting({ charter: charter(), lead: 'optio', officer: 'optio', steps: [{ id: 's0', neumaId: 'optio' }, { id: 's1', neumaId: 'm0' }] });
-    expect(own).toMatchObject({ to: 'operator', why: expect.stringMatching(/steps of her own/) });
+    expect(planRouting({ charter: charter(), lead: 'optio', officer: 'optio', steps: [{ id: 's0', neumaId: 'optio' }, { id: 's1', neumaId: 'm0' }] })).toEqual({ to: 'charter' });
+    const solo = planRouting({ charter: charter(), lead: 'optio', officer: 'optio', steps: [{ id: 's0', neumaId: 'optio' }] });
+    expect(solo).toMatchObject({ to: 'operator', why: expect.stringMatching(/solo Optio/) });
     expect(planRouting({ charter: charter(), lead: 'optio', officer: 'optio', steps: steps(4, 1) }).why).toMatch(/4 steps/);
   });
   test('outside it: to the operator, with the reason', () => {

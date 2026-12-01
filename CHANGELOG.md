@@ -6,9 +6,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [0.1.196] - 2026-12-01
+## [0.1.198] - 2026-12-01
 
-Notes: `docs/operations/release-notes-0.1.196.md`.
+Notes: `docs/operations/release-notes-0.1.198.md`.
 
 ### Added
 
