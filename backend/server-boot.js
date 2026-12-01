@@ -66,7 +66,7 @@ import { startHardwareFaultWatch } from './services/hardware/pcie-health.js';
 import { startMailWatch } from './services/mail-watch/mail-watch.js';
 import { startMeetingReminders } from './services/calendar/meeting-reminders.js';
 import { startChatBridge } from './services/channels/chat-supervisor.js';
-import { startBenchWatchdog, stopBenchWatchdog } from './services/bench/bench-watchdog.js';
+import { startBenchWatchdog } from './services/bench/bench-watchdog.js';
 import { settleLostChains } from './services/bench/bench-matched.js';
 import { resumeBenchChain } from './services/bench/bench-launch.js';
 import { startLineWidthWatch } from './services/substrate-lease.js';
@@ -126,6 +126,7 @@ export const bootServer = ({ server, wss, terminalWss, dictateWss, config, log }
   let stopRamKeeper = null;
   let stopLpReports = null;
   let stopLpWatch = null;
+  let stopBenchWatchdog = null;
   let stopLineWidthWatch = null;
   let stopServingRefitWatch = null;
   let stopRehearsalSweep = null;

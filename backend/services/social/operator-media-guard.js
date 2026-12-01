@@ -4,7 +4,8 @@ import path from 'path';
 import neumaWorkspace from '../../../core/workspace/neuma-workspace.js';
 import { mediaLibraryRoot } from '../media-library.js';
 import { resolveMediaFile } from './media-source.js';
-import { readMediaFile, readXMedia } from './x-media.js';
+import { readMediaFile } from './x-media.js';
+import { readXMedia } from './x-post-media.js';
 import { readVideoHead } from './video-media.js';
 import { ownMediaChannel } from './poster-registry.js';
 
