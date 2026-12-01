@@ -15,7 +15,7 @@
 import { officeContext } from './revenue-acts.js';
 import { SEND_MAX_RECIPIENTS } from '../email/smtp-sender.js';
 import { checkOutboundSecrets } from '../security/outbound-secrets.js';
-import { suppressedRecipients, leadEmailRefusal, addressRefusal } from '../sales/email-ledger.js';
+import { suppressedRecipients, leadEmailRefusal } from '../sales/email-ledger.js';
 import { readOutbox, stageDraft, withdrawDrafts, writtenAlready } from '../sales/email-outbox.js';
 import { leadLedgerFor } from '../leads/lead-ledger.js';
 import { normalizeEmail } from '../sales/suppress-shape.js';

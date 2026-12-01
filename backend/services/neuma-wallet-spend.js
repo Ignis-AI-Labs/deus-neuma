@@ -11,7 +11,7 @@
 import { ethers } from 'ethers';
 import crypto from 'crypto';
 import { getAppConfig } from '../config.js';
-import { getCachedKey, hasCachedKey } from '../routes/neuma-auth-routes.js';
+import { getCachedKey, getCachedKeyAddress, hasCachedKey } from '../routes/neuma-auth-routes.js';
 import neumaWorkspace from '../../core/workspace/neuma-workspace.js';
 import { isRecipientAllowed, requiresApproval, buildApprovalMessage, classifySpend, spendMemo, toAllowlist } from '../../core/wallet/spend-policy.js';
 import { decryptKeypair } from '../../core/wallet/keypair-vault.js';
@@ -69,13 +69,11 @@ export const getBalance = async (neumaId, { network } = {}) => {
 const sendTransactionInner = async (neumaId, tx, signingKeypair = null, { requireApproval = false } = {}) => {
   const valueWei = valueWeiOf(tx.value);
 
-  // 1. Refuse arbitrary calldata and enforce hourly rate limit BEFORE allowlist,
-  // approval nonce consumption, or key consumption (stops probing & drains).
+  // 1. Refuse arbitrary calldata before touching any store or RPC.
   const data = tx.data || '0x';
   if (data !== '0x' && data !== '' && data !== null) {
     throw new Error('Contract calldata not permitted on sendTransaction');
   }
-  if (!await checkTxRateLimit(neumaId)) throw new Error('Transaction rate limit exceeded (max 10/hour)');
 
   // 2. DEFAULT-DENY recipient allowlist.
   const allowlist = await neumaWorkspace.readSpendAllowlist(neumaId);
@@ -99,7 +97,7 @@ const sendTransactionInner = async (neumaId, tx, signingKeypair = null, { requir
     throw new Error('Keypair not unlocked — use /api/neuma-auth/unlock first');
   }
 
-  const keypairAddress = signingKeypair?.address || await getAddress(neumaId);
+  const keypairAddress = signingKeypair?.address || await getAddress(neumaId) || getCachedKeyAddress(neumaId);
   if (!keypairAddress) throw new Error('No wallet address found');
 
   // 5. Verified RPC + fee/gas/balance pre-flight.
@@ -139,7 +137,9 @@ const sendTransactionInner = async (neumaId, tx, signingKeypair = null, { requir
     }
   }
 
-  // 6. Consume single-use approval nonce and one-shot cached key right before broadcast.
+  // 6. Enforce hourly rate limit AFTER pre-flight (hostile recipients and extreme
+  // fees burn no slot — P6-20), then consume single-use approval nonce and one-shot cached key.
+  if (!await checkTxRateLimit(neumaId)) throw new Error('Transaction rate limit exceeded (max 10/hour)');
   if (verifiedApproval) await consumeVerifiedApproval(neumaId, verifiedApproval);
   const keypair = signingKeypair || getCachedKey(neumaId);
   if (!keypair) throw new Error('Keypair not unlocked — use /api/neuma-auth/unlock first');

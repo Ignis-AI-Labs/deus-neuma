@@ -145,7 +145,7 @@ export const raiseReachIntent = Object.freeze({
   fieldsForPrompt: '{company, investor, subject, body}',
   descriptionForPrompt: `THE RAISE ROOM (the Mercator). Write to a cleared investor through the house mailbox, the MAKOTO way. The facts gate reads every message first: every figure must stand on the facts sheet counsel approved or in the signed mandate; every forward-looking sentence is marked "(forward-looking)"; no payment detail — write ${PAYMENT_PLACEHOLDER} and the platform fills the mandate's own; no link, email address, ENS name or handle but the data room's and the facts' own sources; no false urgency. The mandate's pace and follow-ups hold; a declined investor is never written to again. Your operator reads the address and every word on a card before it leaves.`,
   availableFor: advertisedTo('Mercator'),
-  validate: outreach('Mercator', async (payload, { laneId, company }, state) => {
+  validate: outreach('Mercator', async (payload, { laneId, wallet, company }, state) => {
     const subject = String(payload?.subject ?? '').trim();
     const body = String(payload?.body ?? '').trim();
     if (!subject || body.length < 40) return { ok: false, reason: 'a message needs a subject and a body' };

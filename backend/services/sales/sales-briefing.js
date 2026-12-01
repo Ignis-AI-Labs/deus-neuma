@@ -74,8 +74,6 @@ const sourceLine = (leads) => {
   return `Where they came from: ${[...by].sort((a, b) => b[1] - a[1]).map(([c, n]) => `${c} ${n}`).join(', ')}. Record each new lead on the channel it really came through.`;
 };
 
-const mean = (p) => p.fit.reduce((n, s) => n + s.score, 0) / (p.fit.length || 1);
-
 // pure — one line per segment: its state and its pool by match.
 const segmentLines = (segments, prospects) => segments.filter((s) => s.state !== 'retired').slice(-LIST_CAP).map((s) => {
   const mine = prospects.filter((p) => p.segmentId === s.id);

@@ -12,7 +12,7 @@ import { startAnvil } from '../helpers/money-in-kit.js';
 import workspace, { getWorkspacesRoot, setWorkspacesRoot } from '../../core/workspace/neuma-workspace.js';
 
 const childFile = new URL('../helpers/lp-nonce-signer.mjs', import.meta.url).pathname;
-let anvil; let provider; let root; let previousRoot;
+let anvil; let provider; let baseDir; let root; let previousRoot;
 const sign = (recipient) => new Promise((resolve, reject) => {
   let output = ''; let errors = '';
   const child = spawn(process.execPath, [childFile], { env: { ...process.env, NONCE_ANVIL: anvil.url, NONCE_RECIPIENT: recipient, NONCE_WORKSPACE_ROOT: root }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -34,7 +34,9 @@ const receiptOf = async (hash) => {
 beforeAll(async () => {
   anvil = await startAnvil({ chainId: 8453 });
   provider = new ethers.JsonRpcProvider(anvil.url, ethers.Network.from(8453), { staticNetwork: true, pollingInterval: 50 });
-  root = await fs.mkdtemp(path.join(os.tmpdir(), 'neuma-nonce-race-'));
+  baseDir = await fs.mkdtemp(path.join(os.tmpdir(), 'neuma-nonce-race-'));
+  root = path.join(baseDir, 'workspaces');
+  await fs.mkdir(root, { recursive: true });
   previousRoot = getWorkspacesRoot();
   setWorkspacesRoot(root);
   const signer = ethers.HDNodeWallet.fromPhrase('test test test test test test test test test test test junk');
@@ -45,7 +47,7 @@ afterAll(async () => {
   provider?.destroy();
   await anvil?.stop();
   setWorkspacesRoot(previousRoot);
-  if (root) await fs.rm(root, { recursive: true, force: true });
+  if (baseDir) await fs.rm(baseDir, { recursive: true, force: true });
 });
 
 test('different actions receive unique nonces and both mine', async () => {
@@ -66,16 +68,22 @@ test('different actions receive unique nonces and both mine', async () => {
   expect(secondReceipt.status).toBe(1);
 }, 60000);
 
-test('a malformed nonce record refuses signing', async () => {
+test('a malformed nonce record refuses signing and never creates a phantom workspace lane', async () => {
   const signer = ethers.HDNodeWallet.fromPhrase('test test test test test test test test test test test junk');
-  const config = path.join(root, signer.address.toLowerCase(), 'config');
-  await fs.mkdir(config, { recursive: true });
-  await fs.writeFile(path.join(config, 'lp-nonce.json'), '{not-json');
-  const out = await sign(ethers.Wallet.createRandom().address).catch((error) => error);
-  expect(out).toBeInstanceOf(Error);
-  await fs.writeFile(path.join(config, 'lp-nonce.json'), JSON.stringify({ next: '0' }));
-  const wrongType = await sign(ethers.Wallet.createRandom().address).catch((error) => error);
-  expect(wrongType).toBeInstanceOf(Error);
+  const rootEntries = await fs.readdir(root);
+  expect(rootEntries.some((name) => /^0x[0-9a-f]{40}$/i.test(name))).toBe(false);
+  const nonceDir = path.join(path.dirname(root), 'lp-nonces', signer.address.toLowerCase());
+  await fs.mkdir(nonceDir, { recursive: true });
+  try {
+    await fs.writeFile(path.join(nonceDir, 'lp-nonce.json'), '{not-json');
+    const out = await sign(ethers.Wallet.createRandom().address).catch((error) => error);
+    expect(out).toBeInstanceOf(Error);
+    await fs.writeFile(path.join(nonceDir, 'lp-nonce.json'), JSON.stringify({ next: '0' }));
+    const wrongType = await sign(ethers.Wallet.createRandom().address).catch((error) => error);
+    expect(wrongType).toBeInstanceOf(Error);
+  } finally {
+    await fs.rm(nonceDir, { recursive: true, force: true });
+  }
 });
 
 test('concurrent reservations share one durable sequence', async () => {

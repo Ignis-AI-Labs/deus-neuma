@@ -69,7 +69,7 @@ export const auditWalletPosture = async (wallet) => {
 
     const lpAddr = await lpWalletAddress(neumaId).catch(() => null);
     if (lpAddr) {
-      let controls = null;
+      let controls;
       try {
         controls = await readLpCapitalControls(neumaId);
       } catch {

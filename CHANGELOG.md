@@ -6,9 +6,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [0.1.195] - 2026-12-01
+## [0.1.196] - 2026-12-01
 
-Notes: `docs/operations/release-notes-0.1.195.md`.
+Notes: `docs/operations/release-notes-0.1.196.md`.
 
 ### Added
 
@@ -119,6 +119,7 @@ Fixed
 
 ### Fixed
 
+- Hardened wallet spend pre-flight so hostile recipients and over-ceiling gas fees burn no hourly spend rate-limit slots, added fail-closed LP nonce record validation for isolated signer nonces, added read-only cached key address resolution for unlocked spends, fixed missing `wallet` / `neumaWorkspace` references in `raise/reach` and `team/workspace-run`, and cleared all remaining repository ESLint errors.
 - The house charter's ALWAYS COMES TO YOU box no longer lists the liquidity wallet's money-out acts as lines you could delete. They always come to you, like a payment, written there or not.
 - Added three free public lead discovery sources (all-chain DeFi protocols, live EVM L1/L2 blockchains, and active Y Combinator startups) and enabled automatic refill for them and the local company index.
 - Accelerated local company database checks and added exact phrase, AND matching, NOT exclusions, and domain suffix filtering to raise discovery precision.

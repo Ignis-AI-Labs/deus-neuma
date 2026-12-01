@@ -47,7 +47,7 @@ export const intentSectionFor = async (connection, { searchable = true } = {}) =
       : intentTypes();
     // Probe all intent types concurrently so 149+ types never form a serial per-turn waterfall.
     const probed = await Promise.all(types.map(async (type) => {
-      let detail = null;
+      let detail;
       try { detail = await type.availableFor({ laneId, connection }); } catch { detail = null; }
       if (!detail) return null;
       return {

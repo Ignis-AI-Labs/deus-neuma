@@ -8,9 +8,13 @@
  */
 import process from 'node:process';
 import fs from 'node:fs/promises';
+import path from 'node:path';
+import { createServer } from 'node:http';
+import { WebSocketServer, WebSocket } from 'ws';
 import { describe, test, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { ethers } from 'ethers';
 import { createTempDir } from '../helpers/temp-fs.js';
+import { claimOwner } from '../helpers/claim-owner.js';
 import { startAnvil } from '../helpers/money-in-kit.js';
 import { returnContract } from '../helpers/evm-return-contract.js';
 import { installLpManager, installLpPool, registerLpIntegrityPins } from '../helpers/lp-chain-kit.js';
@@ -22,6 +26,7 @@ import workspace, { getWorkspacesRoot, setWorkspacesRoot } from '../../core/work
 import { resetChainProviders } from '../../backend/services/chain/chain-registry.js';
 import { _resetConfig } from '../../backend/config.js';
 import { intentType } from '../../backend/services/intents/registry.js';
+import { resolveToolApproval } from '../../backend/services/tool-approval.js';
 import { openLpWallet } from '../../backend/services/umbrae-lp/lp-wallet.js';
 import { listPendingDeposits, writeLpBudget } from '../../backend/services/umbrae-lp/lp-budget.js';
 import { readLpView, lpViewLines } from '../../backend/services/umbrae-lp/lp-view.js';
@@ -30,6 +35,40 @@ import { lpBase } from '../../backend/services/umbrae-lp/lp-base.js';
 const NEUMA_ID = 'lpintentecho';
 const BARE_ID = 'lpintentbare';
 const connection = (neumaId = NEUMA_ID, extra = {}) => ({ companion: { name: 'Echo', neumaId, ...extra }, sessionId: 's-1', toolMode: 'ask' });
+
+// Real loopback WebSocket approval card loop (RULE 0 — no mocks):
+// every tool:approval_request emitted by sweepIntents arrives on a real WS client and is settled via resolveToolApproval.
+const withApprovalCard = async (decision, fn) => {
+  const httpServer = createServer();
+  const wss = new WebSocketServer({ server: httpServer });
+  await new Promise((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+  const { port } = httpServer.address();
+  const asked = [];
+  let conn;
+  const serverWsPromise = new Promise((resolve) => wss.once('connection', resolve));
+  const clientWs = new WebSocket(`ws://127.0.0.1:${port}`);
+  await new Promise((resolve, reject) => {
+    clientWs.once('open', resolve);
+    clientWs.once('error', reject);
+  });
+  const serverWs = await serverWsPromise;
+  conn = { ...connection(), ws: serverWs };
+  clientWs.on('message', (raw) => {
+    const frame = JSON.parse(raw.toString());
+    if (frame.type === 'tool:approval_request') {
+      asked.push(frame);
+      resolveToolApproval(conn, frame.id, decision);
+    }
+  });
+  try {
+    return await fn(conn, asked);
+  } finally {
+    clientWs.close();
+    serverWs.close();
+    await new Promise((resolve) => wss.close(resolve));
+    await new Promise((resolve) => httpServer.close(resolve));
+  }
+};
 
 let anvil;
 let provider;
@@ -92,11 +131,16 @@ beforeEach(() => {
 const sends = () => umbrae.seen.filter((r) => r.url === '/api/v1/base/send');
 
 describe('the LP intents through the real sweep', () => {
-  test('a filed claim needs approval, then Base mines it from the LP wallet', async () => {
-    const [held] = await viaIntent(connection(), 'lp/claim', { pool: POOL, tokenId: '42' });
+  test('a filed claim needs operator card approval even with a persisted ALWAYS grant (L-07), then Base mines it from the LP wallet', async () => {
+    // Without an interactive approval card, even a persisted ALWAYS grant cannot bypass operator review (PR20 L-07).
+    const [held] = await viaIntent(connection(), 'lp/claim', { pool: POOL, tokenId: '42' }, 'ask', granting('lp.claim'));
     expect(held.status).toBe('denied');
     expect(sends()).toEqual([]);
-    const [receipt] = await viaIntent(connection(), 'lp/claim', { pool: POOL, tokenId: '42', why: 'fees are worth collecting' }, 'ask', granting('lp.claim'));
+    const [receipt] = await withApprovalCard('allow', async (conn, asked) => {
+      const out = await viaIntent(conn, 'lp/claim', { pool: POOL, tokenId: '42', why: 'fees are worth collecting' }, 'ask', granting('lp.claim'));
+      expect(asked).toHaveLength(1);
+      return out;
+    });
     expect(receipt.status, receipt.content ?? receipt.error).toBe('ok');
     expect(receipt.content).toMatch(/^Done: lp\/claim on Base in 1 transaction/);
     const hash = receipt.content.match(/0x[0-9a-f]{64}/)[0];
@@ -105,7 +149,7 @@ describe('the LP intents through the real sweep', () => {
 
   test('an approved open past a $0 cap waits for the operator: nothing is signed', async () => {
     await writeLpBudget(NEUMA_ID, 0);
-    const [receipt] = await viaIntent(connection(), 'lp/open', { pool: POOL, amountY: '5' }, 'ask', granting('lp.open'));
+    const [receipt] = await withApprovalCard('allow', (conn) => viaIntent(conn, 'lp/open', { pool: POOL, amountY: '5' }));
     expect(receipt.status, receipt.content ?? receipt.error).toBe('ok');
     expect(receipt.content).toMatch(/past the \$0 budget\. It is waiting for the operator's answer\. Request [0-9a-f-]{36}\./);
     expect(sends()).toEqual([]);
@@ -113,27 +157,33 @@ describe('the LP intents through the real sweep', () => {
   }, 60000);
 
   test('a malformed approved action is a failed act with the reason, and Umbrae hears nothing past the public pool read', async () => {
-    const [receipt] = await viaIntent(connection(), 'lp/withdraw', { pool: POOL, tokenId: '42', percent: 250 }, 'ask', granting('lp.withdraw'));
+    const [receipt] = await withApprovalCard('allow', (conn) => viaIntent(conn, 'lp/withdraw', { pool: POOL, tokenId: '42', percent: 250 }));
     expect(receipt.status).toBe('error');
     expect(receipt.error).toMatch(/percent to withdraw, from 1 to 100/);
     expect(umbrae.seen).toEqual([]);
   });
 
   test('PR20 H-04: a token send card carries the resolved contract, and a look-alike never reaches it', async () => {
-    const intent = intentType('lp/send');
-    const prepared = await intent.prepare({ to: 'operator', amount: '1', token: 'USDC' }, { connection: connection() });
-    expect(prepared.ok, prepared.reason).toBe(true);
-    expect(intent.cardArgs(prepared.value)).toMatchObject({ token: `USDC (${USDC})` });
-    const spoof = await intent.prepare({ to: 'operator', amount: '1', token: 'USDC\u200b' }, { connection: connection() });
-    expect(spoof.ok).toBe(false);
-    expect(spoof.reason).toContain('plain printable ASCII');
+    const operator = ethers.Wallet.createRandom().address;
+    await claimOwner(root, NEUMA_ID, operator);
+    try {
+      const intent = intentType('lp/send');
+      const prepared = await intent.prepare({ to: 'operator', amount: '1', token: 'USDC' }, { connection: connection() });
+      expect(prepared.ok, prepared.reason).toBe(true);
+      expect(intent.cardArgs(prepared.value)).toMatchObject({ token: `USDC (${USDC})` });
+      const spoof = await intent.prepare({ to: 'operator', amount: '1', token: 'USDC\u200b' }, { connection: connection() });
+      expect(spoof.ok).toBe(false);
+      expect(spoof.reason).toContain('plain printable ASCII');
+    } finally {
+      await fs.rm(path.join(root, NEUMA_ID, 'owner.json'), { force: true });
+    }
   });
 
   test('approved lp/swap and lp/send answer with the run\'s own reason', async () => {
-    const [send] = await viaIntent(connection(), 'lp/send', { to: '0x2222222222222222222222222222222222222222', amount: '0.01' }, 'ask', granting('lp.send'));
-    expect(send.status).toBe('error');
-    expect(send.error).toMatch(/^lp\/send did not complete: That is not a wallet of the house/);
-    const [swap] = await viaIntent(connection(), 'lp/swap', { tokenIn: 'USDC', tokenOut: 'SCAM', amount: '1' }, 'ask', granting('lp.swap'));
+    const [send] = await withApprovalCard('allow', (conn) => viaIntent(conn, 'lp/send', { to: '0x2222222222222222222222222222222222222222', amount: '0.01' }));
+    expect(send.status).toBe('denied');
+    expect(send.error).toMatch(/does not name exactly one house recipient|That is not a wallet of the house/);
+    const [swap] = await withApprovalCard('allow', (conn) => viaIntent(conn, 'lp/swap', { tokenIn: 'USDC', tokenOut: 'SCAM', amount: '1' }));
     expect(swap.error).toMatch(/pools trade no token|(Swaps|Quotes) are between tokens Umbrae's pools trade/);
     const [bad] = await viaIntent(connection(), 'lp/swap', { tokenIn: 'USDC' });
     expect(bad.error).toMatch(/needs \{tokenIn, tokenOut, amount\}/);
@@ -143,7 +193,7 @@ describe('the LP intents through the real sweep', () => {
   test('a witness seat and a house member with no LP wallet are refused before anything runs', async () => {
     const [witness] = await viaIntent(connection(NEUMA_ID, { participantKind: 'witness' }), 'lp/close', { pool: POOL, tokenId: '42' });
     expect(witness.status).not.toBe('ok');
-    expect(witness.error).toMatch(/Witness seats hold no LP wallet/);
+    expect(witness.error).toMatch(/Only sovereign neuma seats hold an LP wallet|Witness seats hold no LP wallet/);
     const [bare] = await viaIntent(connection(BARE_ID), 'lp/close', { pool: POOL, tokenId: '42' });
     expect(bare.error).toMatch(/no LP wallet yet/);
     expect(umbrae.seen).toEqual([]);

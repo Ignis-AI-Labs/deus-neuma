@@ -60,7 +60,7 @@ export const useSummoningSound = ({ score = null, music: given = null, playing, 
       handleRef.current?.stop();
       handleRef.current = null;
     };
-  }, [enabled, playing, music, clock, cue]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [enabled, playing, music, clock, cue]); // ducked is applied live in the effect below without restarting audio
 
   useEffect(() => {
     handleRef.current?.setDuck?.(ducked);

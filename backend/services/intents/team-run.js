@@ -20,6 +20,7 @@ import { readScript, runWorkspaceFile } from '../workspace-run.js';
 import { reachSubstrate } from '../substrate-reach.js';
 import { startTeamRun } from '../team-run-start.js';
 import { readRun } from '../team-run-store.js';
+import neumaWorkspace from '../../../core/workspace/neuma-workspace.js';
 
 
 // TEST SEAMS (the same three the tool carried: conduit, substrate probe,

@@ -87,6 +87,14 @@ export const hasCachedKey = (neumaId) => {
 };
 
 /**
+ * Read-only public address of a fresh cached keypair — never exposes the
+ * private key and never consumes the one-shot SEC-028 entry.
+ */
+export const getCachedKeyAddress = (neumaId) => (
+  hasCachedKey(neumaId) ? (keyCache.get(neumaId)?.keypair?.address || null) : null
+);
+
+/**
  * Evict a cached key (e.g. on rotation).
  */
 export const evictCachedKey = (neumaId) => {

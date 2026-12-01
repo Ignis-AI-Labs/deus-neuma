@@ -33,6 +33,7 @@ import { makeReceipt } from '../../backend/services/money-in/receipt-rows.js';
 import { appendReceipts, withHouseLock, readExtras } from '../../backend/services/money-in/money-in-store.js';
 import { readWaiting } from '../../backend/services/waiting/waiting-sources.js';
 import { accountsBoard } from '../../backend/services/accounts/accounts-board.js';
+import { consumedReceiptRefs } from '../../backend/services/money-in/receipt-consumption.js';
 import { __test } from '../../backend/services/portal-test-surface.js';
 import { resolveToolApproval } from '../../backend/services/tool-approval.js';
 
@@ -226,7 +227,9 @@ describe('THE RAISE ROOM — outreach, sent for real (gnosis)', () => {
     const done = (await close({ receipt: right.key })).body.raise;
     expect(done.investors.find((i) => i.id === ids.Cy)).toMatchObject({ status: 'closed', closed: { amount: 50000, received: { kind: 'money-in', ref: right.key } } });
     expect((await readWaiting(me.address)).items.some((i) => i.where?.raise === 'close')).toBe(false);
-    // The receipt has now had its one house-wide consumer: it cannot also be booked as new revenue.
-    expect((await accountsBoard(me.address, Date.now())).unbooked.some((r) => r.ref === right.key && r.direction === 'in')).toBe(false);
+    // Settlement and accounting lanes are orthogonal (73d292065): the receipt is now consumed in the
+    // settlement lane (cannot close another investor or invoice) while remaining unbooked once for the Logista.
+    expect((await consumedReceiptRefs(me.address, 'settlement')).has(`money-in:${right.key}`)).toBe(true);
+    expect((await accountsBoard(me.address, Date.now())).unbooked.some((r) => r.ref === right.key && r.direction === 'in')).toBe(true);
   });
 });

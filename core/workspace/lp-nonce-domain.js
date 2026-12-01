@@ -37,7 +37,16 @@ export const createLpNonceDomain = () => Object.freeze({
     const addr = String(address ?? '').trim().toLowerCase();
     if (!EVM_ADDR.test(addr)) throw new Error('LP nonce address is invalid');
     const dir = path.join(path.dirname(this.root), 'lp-nonces', addr);
-    return reserveInDir(dir, Number(pendingNonce));
+    let current = null;
+    try {
+      current = await this._readTrustedJSON(path.join(dir, 'lp-nonce.json'));
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    if (current !== null && (!Number.isSafeInteger(current?.next) || current.next < 0)) {
+      throw new Error('LP nonce record is invalid');
+    }
+    return reserveInDir(dir, Math.max(Number(pendingNonce), current?.next ?? 0));
   },
 
   /** Reserve one LP nonce atomically across processes. A crash leaves a gap, never a replacement. */
