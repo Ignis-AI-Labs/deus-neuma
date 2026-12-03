@@ -52,7 +52,8 @@ export const writeContainedFile = async ({ root, directory, name, body, append =
   const flags = constants.O_WRONLY | constants.O_CREAT | NO_FOLLOW | operation;
   const handle = await fs.open(file, flags, 0o600);
   try {
-    await handle.writeFile(String(body), 'utf8');
+    if (Buffer.isBuffer(body) || body instanceof Uint8Array) await handle.writeFile(body);
+    else await handle.writeFile(String(body), 'utf8');
   } finally {
     await handle.close();
   }

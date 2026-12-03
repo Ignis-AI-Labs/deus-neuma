@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
-  DRAFTER, LLAMA_CPP_BUILD, MIN_COMPUTE, T4, T6, engineArchives, engineDoneLine, engineFits, enginePlan, engineVariantFor, filesOf, modelFilesFor, servedMiB,
+  DRAFTER, LLAMA_CPP_BUILD, MIN_COMPUTE, T4, T6, T7, engineArchives, engineDoneLine, engineFits, enginePlan, engineVariantFor, filesOf, modelFilesFor, servedMiB,
 } from '../../backend/services/managed-engine-plan.js';
 import { recommendSubstrate } from '../../backend/services/substrate-setup.js';
 
@@ -163,9 +163,9 @@ describe('a recommended model is downloaded only from a pinned revision', () => 
       if (files) for (const f of filesOf(files)) expect(f.revision, `${c.model} ${c.quant}`).toMatch(/^[0-9a-f]{40}$/);
     }
   });
-  it('no T6 tier is recommended before its upload is pinned', () => {
-    const pinned = /^[0-9a-f]{40}$/.test(modelFilesFor({ source: T6, quant: 'IQ3_M' }).model.revision);
-    if (!pinned) expect(all.filter((x) => x.source === T6 && x.checked)).toEqual([]);
-    expect(all.filter((x) => x.source === T6).map((x) => x.quant).sort()).toEqual(['IQ3_M', 'IQ3_XXS', 'IQ4_XS', 'Q6_K']);
+  it('no T7 tier is recommended before its upload is pinned', () => {
+    const pinned = /^[0-9a-f]{40}$/.test(modelFilesFor({ source: T7, quant: 'IQ3_M' }).model.revision);
+    if (!pinned) expect(all.filter((x) => x.source === T7 && x.checked)).toEqual([]);
+    expect(all.filter((x) => x.source === T7).map((x) => x.quant).sort()).toEqual(['IQ3_M', 'IQ3_XXS', 'IQ4_XS', 'Q6_K']);
   });
 });

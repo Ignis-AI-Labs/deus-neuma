@@ -34,6 +34,7 @@ import { activeLaunchConfig } from '../services/supervisor-launch-config.js';
 import { readMachineThermals } from '../services/machine-thermals.js';
 import { readPcieAer, readDiskStats, recentHardwareAlerts } from '../services/hardware/pcie-health.js';
 import { readMachineHolders } from '../services/machine-holders.js';
+import { readResourceQueueSnapshot } from '../services/resource-arbiter.js';
 import { readEngineLens } from '../services/image-forge/engine-lens.js';
 import { resolveComfyConfig, supervisedEnginePid } from '../services/image-forge/comfyui-supervisor.js';
 import { createLogger } from '../services/logger.js';
@@ -361,6 +362,17 @@ router.get('/hardware-faults', requireInstallOwner, async (_req, res) => {
   } catch (error) {
     log.error('Hardware faults read', { error: error.message });
     res.status(500).json({ error: 'Failed to read hardware fault counters' });
+  }
+});
+
+// GLOBAL RESOURCE QUEUE & UNIFIED SENTINEL — cross-agent GPU/VRAM/RAM leases, live-idle state, and alerts (`~/.ignis/resource-queue/`).
+const readResourceQueueShared = createSharedSnapshot(() => readResourceQueueSnapshot(process.env), 2000);
+router.get('/resource-queue', requireInstallOwner, async (_req, res) => {
+  try {
+    res.json(await readResourceQueueShared());
+  } catch (error) {
+    log.error('Resource queue read', { error: error.message });
+    res.status(500).json({ error: 'Failed to read global resource queue' });
   }
 });
 

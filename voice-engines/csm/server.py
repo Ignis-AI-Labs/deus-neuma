@@ -13,6 +13,8 @@ Engine: csm_stream.CsmStream, used as is — this file only adapts it:
 Operator env:
     CSM_HOST (127.0.0.1 only) / CSM_PORT (7868)
     CSM_MODEL  csm-1b (default, bf16) | misotts-8b (weight-only int8, as bench.py --quant int8)
+    CSM_MODEL_DIR  optional directory containing a WST-merged model.safetensors (e.g.
+                   voice-engines/_models/csm-1b-presence) overriding unsloth/csm-1b weights
     CSM_PROFILE  full (default) | lean — two memory profiles of the SAME voice (csm-1b only):
                lean = int8 backbone + decoder, 1024-position window, Mimi bf16 with its encoder on the
                CPU, weight prep on the CPU, expandable CUDA segments: ~2.5 GB instead of ~5.7 GB, for

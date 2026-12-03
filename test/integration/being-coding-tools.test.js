@@ -307,7 +307,7 @@ describe('neuma coding tool surface', () => {
 
     expect(await settings.isEnabled()).toBe(true);
     expect((await searchWeb('web research')).map(({ id }) => id))
-      .toEqual(['web/image_search', 'web/web_fetch', 'web/web_search']);
+      .toEqual(['web/research_search', 'web/image_search', 'web/web_fetch', 'web/web_search']);
 
     await settings.setEnabled(false);
     expect(await settings.isEnabled()).toBe(false);

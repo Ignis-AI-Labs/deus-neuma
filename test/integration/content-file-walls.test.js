@@ -45,10 +45,11 @@ describe('research report containment', () => {
   test('a valid report lands in the lane with its sources', async () => {
     const laneId = 'researcher';
     await workspace.create(laneId);
-    const saved = await saveResearchReport(researchConnection(), REPORT, workspace.pathFor(laneId));
+    const saved = await saveResearchReport(researchConnection(), REPORT, workspace.pathFor(laneId), { pressPdf: false });
     const text = await fs.readFile(path.join(workspace.pathFor(laneId), saved.file), 'utf8');
-    expect(text).toContain(REPORT);
-    expect(text).toContain('1. https://example.com/source');
+    expect(text).toContain('# Coffee report');
+    expect(text).toContain('Prices rose.');
+    expect(text).toContain('https://example.com/source');
   });
 
   test('a research-directory symlink is refused and nothing lands outside', async () => {

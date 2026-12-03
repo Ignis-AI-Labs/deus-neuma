@@ -35,9 +35,12 @@ export const isForbiddenWebHost = (host) => {
  * @returns {Promise<{ok: true, addrs: Array<{address: string, family: number}>} | {ok: false, reason: string}>}
  */
 // impure — DNS resolution
-export const assertSafeWebTarget = async (target) => {
+export const assertSafeWebTarget = async (target, { requireHttps = false } = {}) => {
   let url;
   try { url = new URL(target); } catch { return { ok: false, reason: 'invalid-url' }; }
+  if (requireHttps && url.protocol !== 'https:') {
+    return { ok: false, reason: 'insecure-protocol: only HTTPS sources are accepted in research mode' };
+  }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return { ok: false, reason: 'bad-protocol' };
 
   const host = url.hostname;

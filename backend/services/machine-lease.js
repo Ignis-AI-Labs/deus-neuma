@@ -26,6 +26,7 @@ import { activeLaunchConfig, ensureServing, stopSupervised } from './llama-serve
 import { isServing } from './served-health-cache.js';
 import { freeComfy } from './image-forge/comfyui-supervisor.js';
 import { resolveComfyConfig } from './image-forge/comfyui-config.js';
+import { whenExternalGpuFree } from './resource-arbiter.js';
 import { createLogger } from './logger.js';
 
 const log = createLogger('MachineLane');
@@ -43,8 +44,14 @@ export const parkDecision = ({ mindServing, engineGB, needGB }) => {
 // The mind this lane parked, and the promise every would-be relight waits on.
 let parked = null;
 
-/** Resolves once no machine job holds the mind parked (llm-provider waits on it before relighting). */
-export const whenMachineFree = () => parked?.free ?? Promise.resolve();
+/** Resolves once no internal machine job or external `rq` gpu-exclusive lease holds the GPU. */
+export const whenMachineFree = async () => {
+  await (parked?.free ?? Promise.resolve());
+  const cfg = activeLaunchConfig(process.env);
+  if (!(await isServing(cfg.port).catch(() => false))) {
+    await whenExternalGpuFree();
+  }
+};
 
 // impure — make the room the job needs: park the mind when it does not fit beside.
 const makeRoom = async (needGB, label) => {

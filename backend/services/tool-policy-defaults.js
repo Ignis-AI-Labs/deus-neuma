@@ -197,7 +197,7 @@ export const GLOBAL_DEFAULTS = Object.freeze({
   web: {
     allowed: [],
     denied: [],
-    requireApproval: ['web_search', 'web_fetch', 'image_search'],
+    requireApproval: ['web_search', 'research_search', 'web_fetch', 'image_search'],
   },
   // Chain truth (Design note, 2026-09-23 — […]): every verb is a
   // READ of public chain state through the operator's own keyed RPC endpoint

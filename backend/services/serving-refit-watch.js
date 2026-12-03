@@ -35,6 +35,7 @@ import { readClaim } from './substrate-claim-registry.js';
 import { lastActivity } from './substrate-idle.js';
 import { standbySettings } from './standby-settings.js';
 import { substrateLine } from './substrate-lease.js';
+import { hasExternalGpuExclusive } from './resource-arbiter.js';
 import { SERVING_SERVER_SLOTS } from './serving-launch-config.js';
 import {
   gpuMiBOfPid, launchedPool, planFromLastFit, readGpuMemory, readServingFit, shareFrom, workingContextFrom,
@@ -107,9 +108,10 @@ const look = async (env) => {
   const now = Date.now();
   const quietForMs = now - lastActivity();
   const standbyMs = await standbySettings.idleMs().catch(() => 0);
+  const externalGpuBusy = await hasExternalGpuExclusive(env);
   const window = {
     enabled: refitEnabled(saved, env),
-    machineBusy: [...line.running, ...line.waiting].some((entry) => entry.kind === 'machine'),
+    machineBusy: externalGpuBusy || [...line.running, ...line.waiting].some((entry) => entry.kind === 'machine'),
     lineBusy: line.running.length > 0 || line.waiting.length > 0 || line.paused > 0,
     quietForMs,
     sinceFitMs: lastFit?.at ? now - Date.parse(lastFit.at) : Infinity,

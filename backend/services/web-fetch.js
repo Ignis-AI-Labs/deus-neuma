@@ -18,6 +18,7 @@ import { isPdfResponse, selectPdfPages, MAX_WEB_PDF_BYTES } from './web-pdf.js';
 import { isPrivateHost } from './endpoint-guard.js';
 import { htmlToText, extractTitle } from './html-to-text.js';
 import { browserRunConfig, fetchRenderedHtml, isBrowserRunConfigured } from './browser-run.js';
+import { assessUrlSafety, sniffDangerousBytes, stripHiddenDomTraps, detectPromptInjection } from './security/web-ingress-guard.js';
 
 // Consent walls, geo gates and link shorteners routinely chain more than three
 // hops; a research fetch that dies on hop four reads as a dead source.
@@ -86,9 +87,12 @@ export const interpretBody = (raw, contentType, status) => {
   const isHtml = String(contentType || '').toLowerCase().includes('text/html');
   const overflowed = !isHtml && raw.length > WEB_TEXT_MAX;
   const title = isHtml ? extractTitle(raw) : null;
+  const sanitized = isHtml ? stripHiddenDomTraps(raw) : null;
   const text = isHtml
-    ? htmlToText(raw, WEB_TEXT_MAX)
+    ? htmlToText(sanitized.html, WEB_TEXT_MAX)
     : `${raw.slice(0, WEB_TEXT_MAX)}${overflowed ? '\n[… truncated]' : ''}`;
+  const injections = isHtml ? sanitized.injections : detectPromptInjection(text);
+  const strippedHidden = sanitized ? sanitized.strippedHidden : 0;
   const smallJsShell = text.trim().length === 0
     // bounded reach: `[^>]*` reran from every `<script` of a page with one endless tag (PR600 audit P6-125)
     && /<script\b[^>]{0,400}\bsrc\s{0,20}=/i.test(raw)
@@ -99,7 +103,7 @@ export const interpretBody = (raw, contentType, status) => {
       + `${title ? ` (title: "${title}")` : ''} — this is usually a bot-verification `
       + `wall or a page that builds itself with JavaScript, not an empty source`
     : null;
-  return { title, text, overflowed, wall };
+  return { title, text, overflowed, wall, strippedHidden, injections };
 };
 
 // A rendered fallback is useful only when it returns more truth than the
@@ -266,7 +270,10 @@ const readPdfResponse = async (res, url, ask) => {
  * @param {{browserRun?: {accountId?: string, apiToken?: string, apiRoot?: string}}} [options]
  * @returns {Promise<{ok: true, url: string, status: number|null, title: string|null, text: string, truncated: boolean, renderer: 'direct'|'kitesurf'} | {ok: false, error: string}>}
  */
-export const fetchWebPage = async (target, { browserRun = browserRunConfig(), pdf = {}, screenTarget = null } = {}) => {
+export const fetchWebPage = async (target, {
+  browserRun = browserRunConfig(), pdf = {}, screenTarget = null,
+  requireHttps = false, ingressGuard = true, onThreat = null,
+} = {}) => {
   let url = target;
   let hops = 0;
   // At most one browser-UA retry per fetch, counted separately from redirects
@@ -275,7 +282,11 @@ export const fetchWebPage = async (target, { browserRun = browserRunConfig(), pd
   for (;;) {
     const screened = screenTarget?.(url, { redirect: hops > 0 });
     if (screened && !screened.ok) return { ok: false, error: screened.reason };
-    const guard = await assertSafeWebTarget(url);
+    if (ingressGuard) {
+      const safety = assessUrlSafety(url);
+      if (!safety.ok) return { ok: false, error: `target refused (${safety.reason})` };
+    }
+    const guard = await assertSafeWebTarget(url, { requireHttps });
     if (!guard.ok) return { ok: false, error: `target refused (${guard.reason})` };
     const { res, error } = await requestWebOnce(url, guard.addrs, {
       userAgent: retriedAsBrowser ? BROWSER_UA : DEFAULT_UA,
@@ -323,6 +334,13 @@ export const fetchWebPage = async (target, { browserRun = browserRunConfig(), pd
       return { ok: false, error: `not readable text (${contentType.split(';')[0] || 'unknown content type'})` };
     }
     const { buf, truncated } = await readBounded(res);
+    if (ingressGuard) {
+      const sniff = sniffDangerousBytes(buf);
+      if (!sniff.safe) {
+        await onThreat?.({ url, kind: sniff.kind, detail: sniff.reason });
+        return { ok: false, url, status: res.statusCode, error: `target refused (${sniff.reason})` };
+      }
+    }
     const raw = buf.toString('utf8');
     // A CUT MUST SAY SO. The HTML path has always appended a marker
     // (html-to-text.js); the non-HTML path sliced silently and left
@@ -332,6 +350,13 @@ export const fetchWebPage = async (target, { browserRun = browserRunConfig(), pd
     // anywhere. Research built on a half-document nobody knows is half is worse
     // than a fetch that failed.
     const read = interpretBody(raw, contentType, res.statusCode);
+    if (read.injections?.length) {
+      await onThreat?.({
+        url,
+        kind: 'prompt-injection',
+        detail: `prompt-injection pattern(s) detected: ${read.injections.join(', ')}`,
+      });
+    }
     if (read.wall) {
       return renderedFallback(url, {
         ok: false, url, status: res.statusCode, error: read.wall,
@@ -345,6 +370,8 @@ export const fetchWebPage = async (target, { browserRun = browserRunConfig(), pd
       text: read.text,
       truncated: truncated || read.overflowed,
       renderer: 'direct',
+      strippedHidden: read.strippedHidden || 0,
+      injections: read.injections || [],
     };
   }
 };

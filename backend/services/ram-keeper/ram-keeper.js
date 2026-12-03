@@ -22,6 +22,8 @@ import { readServed } from '../house-served.js';
 import { installDeskHouse } from '../install-owner.js';
 import { KIND, STANDING } from '../../../core/runtime/notification-record.js';
 import { comfySupervisorStatus, resolveComfyConfig } from '../image-forge/comfyui-supervisor.js';
+import { activeLaunchConfig, ensureServing } from '../llama-server-supervisor.js';
+import { sentinelHealthFresh, startResourceArbiterWatch } from '../resource-arbiter.js';
 import { purgeHolding, reclaimEntries, staleEntries, STALE_AFTER_MS, HOLD_FOR_MS } from './tmp-janitor.js';
 import { restIdleEngines, ENGINE_IDLE_MS } from './idle-engines.js';
 
@@ -136,10 +138,11 @@ export const keeperPass = async (state = {}, cfg = KEEPER, now = Date.now()) => 
     state = { ...state, lastJanitorAt: now };
   }
 
-  // 3. Still short: say so once an hour, naming what is big and not the keeper's to stop.
+  // 3. Still short: say so once an hour ONLY when the global rq-sentinel is absent (no duplicate RAM alerts).
   account.after = await readMemory();
   account.short = memoryShort(account.after, cfg);
-  if (account.short && now - (state.lastNoticeAt ?? 0) >= cfg.noticeEveryMs) {
+  account.sentinelActive = await sentinelHealthFresh();
+  if (account.short && !account.sentinelActive && now - (state.lastNoticeAt ?? 0) >= cfg.noticeEveryMs) {
     const top = await biggestProcesses();
     await tell(`Memory is short: ${gb(account.after.available)} free of ${gb(account.after.total)}`,
       `Cleaned what was the keeper's to clean. Biggest now: ${top.map((p) => `${p.name} ${gb(p.rssBytes)}`).join(' · ')}. Closing one of these frees the rest.`);
@@ -149,10 +152,14 @@ export const keeperPass = async (state = {}, cfg = KEEPER, now = Date.now()) => 
 };
 
 /**
- * impure — start the keeper on a timer (unref'd: it never holds the process open). Returns stop().
+ * impure — start the keeper + global resource-arbiter cohesion watch (unref'd). Returns stop().
  */
 export const startRamKeeper = ({ cfg = KEEPER } = {}) => {
   if (process.env.NEUMA_RAM_KEEPER === '0' || process.platform !== 'linux') return () => {};
+  const stopArbiter = startResourceArbiterWatch({
+    relight: () => ensureServing(activeLaunchConfig(process.env)),
+    notifyAlert: (alert) => tell(alert.title, alert.detail),
+  });
   let state = {};
   let running = false;
   const tick = async () => {
@@ -171,5 +178,5 @@ export const startRamKeeper = ({ cfg = KEEPER } = {}) => {
   const timer = setInterval(tick, cfg.tickMs);
   first.unref?.();
   timer.unref?.();
-  return () => { clearTimeout(first); clearInterval(timer); releaseKeeperLock().catch(() => {}); };
+  return () => { stopArbiter(); clearTimeout(first); clearInterval(timer); releaseKeeperLock().catch(() => {}); };
 };

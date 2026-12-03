@@ -121,23 +121,43 @@ export const pressChromiumArgs = (executable, profileDir) => [
   'about:blank'
 ];
 
-function openPipe(child) {
-  const listeners = new Set();
+function openPipe(child, getStderr) {
+  const messageListeners = new Set();
+  const errorListeners = new Set();
   let buffered = '';
+  let closed = false;
+  const fail = (err) => {
+    if (closed) return;
+    closed = true;
+    for (const listener of errorListeners) listener(err);
+  };
+  child.stdio[3].on('error', (err) => fail(new Error(`Chromium CDP write pipe failed: ${err.message}`)));
+  child.stdio[4].on('error', (err) => fail(new Error(`Chromium CDP read pipe failed: ${err.message}`)));
+  child.on('error', (err) => fail(new Error(`Chromium failed to spawn: ${err.message}`)));
+  child.once('exit', (code, signal) => {
+    const detail = getStderr?.() ? ` — ${getStderr()}` : '';
+    fail(new Error(`Chromium exited prematurely (code=${code ?? 'null'}, signal=${signal ?? 'none'})${detail}`));
+  });
   child.stdio[4].on('data', (chunk) => {
     buffered += chunk.toString();
     let end = buffered.indexOf('\0');
     while (end !== -1) {
       const raw = buffered.slice(0, end);
       buffered = buffered.slice(end + 1);
-      if (raw) for (const listener of listeners) listener(raw);
+      if (raw) for (const listener of messageListeners) listener(raw);
       end = buffered.indexOf('\0');
     }
   });
   return {
-    on: (event, handle) => { if (event === 'message') listeners.add(handle); },
-    send: (raw) => { child.stdio[3].write(`${raw}\0`); },
-    close: () => { child.stdio[3].end(); child.stdio[4].destroy(); },
+    on: (event, handle) => {
+      if (event === 'message') messageListeners.add(handle);
+      if (event === 'error') errorListeners.add(handle);
+    },
+    send: (raw) => {
+      if (closed || child.stdio[3].destroyed) return;
+      child.stdio[3].write(`${raw}\0`);
+    },
+    close: () => { closed = true; child.stdio[3].end(); child.stdio[4].destroy(); },
   };
 }
 
@@ -148,8 +168,11 @@ function launchChromium(executable, profileDir) {
     stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
     detached: process.platform !== 'win32',
   });
-  child.stderr.resume();
-  return { child, socket: openPipe(child) };
+  let stderrTail = '';
+  child.stderr.on('data', (chunk) => {
+    if (stderrTail.length < 500) stderrTail += chunk.toString('utf8').slice(0, 500 - stderrTail.length);
+  });
+  return { child, socket: openPipe(child, () => stderrTail.replace(/\s+/g, ' ').trim()) };
 }
 
 function createCdpClient(socket) {
@@ -157,6 +180,16 @@ function createCdpClient(socket) {
   const eventWaiters = new Set();
   const listeners = new Set();
   let nextId = 1;
+  let fatalError = null;
+
+  socket.on('error', (err) => {
+    if (fatalError) return;
+    fatalError = err;
+    for (const { reject } of pending.values()) reject(err);
+    pending.clear();
+    for (const waiter of eventWaiters) waiter.reject(err);
+    eventWaiters.clear();
+  });
 
   socket.on('message', (raw) => {
     const msg = JSON.parse(raw.toString());
@@ -182,6 +215,7 @@ function createCdpClient(socket) {
 
   const send = (method, params = {}, sessionId) =>
     new Promise((resolve, reject) => {
+      if (fatalError) { reject(fatalError); return; }
       const id = nextId++;
       pending.set(id, { resolve, reject });
       socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
@@ -189,8 +223,9 @@ function createCdpClient(socket) {
 
   const waitForEvent = (method, sessionId, ms) =>
     withTimeout(
-      new Promise((resolve) => {
-        eventWaiters.add({ method, sessionId, resolve });
+      new Promise((resolve, reject) => {
+        if (fatalError) { reject(fatalError); return; }
+        eventWaiters.add({ method, sessionId, resolve, reject });
       }),
       ms,
       `CDP event ${method}`

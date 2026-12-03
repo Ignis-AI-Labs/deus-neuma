@@ -13,6 +13,7 @@ import MarkdownIt from 'markdown-it';
 import hljs from 'highlight.js/lib/common';
 import { pressChart, DEFAULT_PALETTE } from './chart-press.js';
 import { escapeMarkup } from './text-escape.js';
+import { slugifyHeading } from '../research-report.js';
 
 const BOX_TYPES = Object.freeze(['summary', 'feature', 'warning', 'note']);
 const PAGE_BREAK_HTML = '<div class="page-break"></div>';
@@ -124,6 +125,23 @@ function iconPlugin(md, iconKeys) {
   });
 }
 
+// Deterministic heading anchor IDs so Table of Contents links (#slug) jump inside HTML & PDF.
+function headingAnchorPlugin(md) {
+  md.core.ruler.push('press_heading_anchors', (state) => {
+    const used = new Map();
+    for (let i = 0; i < state.tokens.length; i += 1) {
+      const token = state.tokens[i];
+      if (token.type !== 'heading_open') continue;
+      const inline = state.tokens[i + 1];
+      const text = inline?.type === 'inline' ? inline.content : '';
+      if (!text) continue;
+      if (/^h[2-6]$/i.test(token.tag)) {
+        token.attrSet('id', slugifyHeading(text, used));
+      }
+    }
+  });
+}
+
 /**
  * Builds a configured markdown renderer for a brand kit. Pure.
  * @param {object} kit - Loaded brand kit (see brand-kit.js)
@@ -139,6 +157,7 @@ function buildRenderer(kit) {
   });
   md.use(fencePlugin, kit.charts?.palette || DEFAULT_PALETTE);
   md.use(iconPlugin, Object.keys(kit.logos || {}).filter((k) => k !== 'primary'));
+  md.use(headingAnchorPlugin);
   return md;
 }
 

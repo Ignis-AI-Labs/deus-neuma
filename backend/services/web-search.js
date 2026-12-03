@@ -182,7 +182,7 @@ const searchExa = async (apiKey, query, limit, root = exaApiRoot()) => {
       query,
       type: 'instant',
       numResults: limit,
-      moderation: true,
+      moderation: false,
       contents: { highlights: true },
     }),
     signal: AbortSignal.timeout(TIMEOUT_MS),

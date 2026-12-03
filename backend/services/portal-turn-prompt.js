@@ -41,7 +41,7 @@ import { formatSubstrateForPrompt } from './substrate-detector.js';
 import { loadHouseWorkspace } from './house-workspace.js';
 import { postKnock } from './house-post.js';
 import { planModeSection } from './plan-mode.js';
-import { researchModeSection } from './research-mode.js';
+import { armTurnResearch, researchModeSection } from './research-mode.js';
 import { gatewaySection } from './sovereignty/gateway-handlers.js';
 import { operatorChangeNotice, markOperatorChangesTold } from './sovereignty/operator-change.js';
 import { activeAmendments } from './sovereignty/amendment-store.js';
@@ -249,6 +249,7 @@ export const assembleTurnPrompt = async ({
     });
     const voiceSitting = visitor ? '' : voiceSittingSection(connection);
     const planBearing = visitor ? '' : planModeSection(connection);
+    if (!visitor && !platformOnly && !connection._benchmarkControls) armTurnResearch(connection, turnText);
     const researchBearing = visitor ? '' : researchModeSection(connection);
     const sovereigntyKnock = visitor ? '' : [gatewayText, operatorNotice.text].filter(Boolean).join('\n\n');
     // THE SHED LADDER runs at finalize (turn-envelope.js): what the window cannot hold sheds by declared law, identity CORE never.

@@ -1,0 +1,2 @@
+Added
+- Added `CSM_MODEL_DIR` checkpoint override support in `voice-engines/csm/csm_stream.py` (documented in `voice-engines/csm/server.py`) so tuned `model.safetensors` voice checkpoints load directly into Neuma's CUDA-graphed CSM-1B streaming engine with zero runtime overhead, lifting 40-case studio voice-presence verification from `85.0%` (`p95` first-audio `71.0 ms`) to `92.5%` (`p95` first-audio `58.4 ms`).

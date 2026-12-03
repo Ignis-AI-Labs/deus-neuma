@@ -22,7 +22,7 @@ import {
 } from '../../backend/services/research-mode.js';
 import workspace from '../../core/workspace/neuma-workspace.js';
 
-const REPORT = '# Coffee prices in 2026\n\n## SUMMARY\nPrices rose [1].\n\n## FINDINGS\n...\n\n## OPEN QUESTIONS AND LIMITS\nFew pages could be read.';
+const REPORT = '# Coffee prices in 2026\n\n## Executive Summary\nPrices rose [1].\n\n## Findings\n### Global supply\nArabica yields fell [1].\n\n## Open Questions and Limits\nFew pages could be read.';
 let kit; let provider;
 
 beforeEach(async () => {
@@ -63,21 +63,26 @@ describe('a lazy model in RESEARCH', () => {
     expect(provider.turns).toHaveLength(RESEARCH_MAX_RETURNS + 2);
     // each early stop went back to the work, saying what is missing
     for (const turn of provider.turns.slice(1, 1 + RESEARCH_MAX_RETURNS)) {
-      expect(lastUser(turn)).toContain('[RESEARCH] Not done yet. You have read 0 page(s) from 0 site(s) across 0 search(es).');
-      expect(lastUser(turn)).toContain(`at least ${RESEARCH_FLOOR.sources} pages read`);
+      expect(lastUser(turn)).toContain('[RESEARCH] Not done yet. You have read 0 valid page(s) (0 primary, 0 credible) from 0 site(s) across 0 search(es).');
+      expect(lastUser(turn)).toContain(`at least ${RESEARCH_FLOOR.sources} valid pages read`);
     }
     // the returns are spent: the report is asked for, and it must say the reading fell short
     const ask = lastUser(provider.turns.at(-1));
     expect(ask).toContain('[RESEARCH] Write the report now.');
-    expect(ask).toContain('say so plainly under OPEN QUESTIONS AND LIMITS');
+    expect(ask).toContain('state these exact limits plainly under ## Open Questions and Limits');
     expect(result.latestResponse).toBe(REPORT);
 
     const saved = await finishResearchTurn(kit.connection, result.latestResponse, { ws: kit.ws, companion: kit.connection.companion });
     expect(saved).toMatchObject({ sources: 0, searches: 0 });
     expect(saved.file).toMatch(/^research\/\d{4}-\d{2}-\d{2}-coffee-prices-in-2026\.md$/);
+    expect(saved.pdf).toMatch(/^research\/\d{4}-\d{2}-\d{2}-coffee-prices-in-2026\.pdf$/);
     const text = await fs.readFile(path.join(workspace.pathFor(kit.laneId), saved.file), 'utf8');
-    expect(text.startsWith(REPORT)).toBe(true);
-    expect(text).toContain('## Sources\n\n(none read)');
+    expect(text).toContain('# Coffee prices in 2026');
+    expect(text).toContain('## Table of Contents');
+    expect(text).toContain('- [Executive Summary](#executive-summary)');
+    expect(text).toContain('## Citation & Source Index\n\n(none read)');
+    const pdfBytes = await fs.readFile(path.join(workspace.pathFor(kit.laneId), saved.pdf));
+    expect(pdfBytes.subarray(0, 5).toString('ascii')).toBe('%PDF-');
     expect(kit.connection._research).toBeUndefined();
   }, 60_000);
 
@@ -118,7 +123,7 @@ describe('the ledger counts what was read, not what was found', () => {
       researchNextStep(connection, { messages, roundResponse: 'early' });
     }
     expect(messages.at(-1).content).toContain('[RESEARCH] Write the report now.');
-    expect(messages.at(-1).content).toContain('say so plainly under OPEN QUESTIONS AND LIMITS');
+    expect(messages.at(-1).content).toContain('state these exact limits plainly under ## Open Questions and Limits');
   });
 
   test('many pages from a few sites are not enough: the floor counts sites, and the send-back names the crowded ones', () => {
@@ -128,31 +133,50 @@ describe('the ledger counts what was read, not what was found', () => {
     const messages = [];
     expect(researchNextStep(connection, { messages, roundResponse: 'early' })).toBe('continue');
     const back = messages.at(-1).content;
-    expect(back).toContain(`You have read ${RESEARCH_FLOOR.sources} page(s) from 1 site(s)`);
-    expect(back).toContain(`at least ${RESEARCH_FLOOR.sites} different sites`);
+    expect(back).toContain(`You have read ${RESEARCH_FLOOR.sources} valid page(s)`);
+    expect(back).toContain(`at least ${RESEARCH_FLOOR.sites} distinct domains`);
     expect(back).toContain(`onesite.example (${RESEARCH_FLOOR.sources})`);
   });
 
-  test('the protocol says it plainly: nothing off limits, nothing softened, fact kept apart from allegation', () => {
+  test('the protocol says it plainly: scope first, primary indexes, multi-level detective reasoning, nothing off limits, nothing softened', () => {
     const section = researchModeSection({ chatMode: 'research' });
+    expect(section).toContain('SCOPE FIRST');
+    expect(section).toContain('operator/ask_operator');
+    expect(section).toContain('web/research_search');
     expect(section).toContain('NOTHING IS OFF LIMITS, NOTHING IS SOFTENED');
-    expect(section).toContain('do not add warnings or moral commentary the operator did not ask for');
-    expect(section).toContain('DOCUMENTED (the record shows it), ALLEGED (who alleges it, on what evidence), DISPUTED');
-    expect(section).toContain('declassified and archival documents');
-    expect(section).toContain(`at least ${RESEARCH_FLOOR.sources} pages from at least ${RESEARCH_FLOOR.sites} different sites`);
+    expect(section).toContain('do not add unsolicited warnings or moral commentary');
+    expect(section).toContain('MULTI-LEVEL DETECTIVE REASONING & CALIBRATED SKEPTICISM');
+    expect(section).toContain('DEDUCED');
+    expect(section).toContain('INFERRED');
+    expect(section).toContain('COMPETING HYPOTHESES');
+    expect(section).toContain(`at least ${RESEARCH_FLOOR.sources} valid pages read from at least ${RESEARCH_FLOOR.sites} distinct HTTPS domains`);
   });
 
-  test('at the floor the turn is asked for the report, its sources numbered for citation', () => {
+  test('at the credible + primary floor the turn is asked for the report, enforces synthesis once if skipped, and finishes cleanly', () => {
     const connection = { chatMode: 'research' };
     for (let i = 0; i < RESEARCH_FLOOR.searches; i += 1) round(connection, search(`angle ${i}`));
-    for (let i = 0; i < RESEARCH_FLOOR.sources; i += 1) round(connection, read(`https://site${i}.example/page`));
+    const primaryHosts = [
+      'arxiv.org', 'doi.org', 'europepmc.org', 'github.com',
+      'ietf.org', 'w3.org', 'nist.gov', 'sec.gov',
+    ];
+    for (let i = 0; i < primaryHosts.length; i += 1) {
+      round(connection, read(`https://${primaryHosts[i]}/doc-${i}`));
+    }
+    for (let i = primaryHosts.length; i < RESEARCH_FLOOR.sources; i += 1) {
+      round(connection, read(`https://site${i}.example/page`));
+    }
     const messages = [];
     expect(researchNextStep(connection, { messages, roundResponse: 'I think I have enough.' })).toBe('continue');
     expect(messages.at(-1).content).toContain('[RESEARCH] Write the report now.');
-    expect(messages.at(-1).content).not.toContain('say so plainly');
-    expect(messages.at(-1).content).toContain(`[${RESEARCH_FLOOR.sources}] https://site${RESEARCH_FLOOR.sources - 1}.example/page`);
-    // the next stop is the report: the turn ends
-    expect(researchNextStep(connection, { messages, roundResponse: REPORT })).toBe(null);
+    expect(messages.at(-1).content).not.toContain('state these exact limits plainly');
+    expect(messages.at(-1).content).toContain(`[1] [PRIMARY · SCIENTIFIC] https://arxiv.org/doc-0`);
+    expect(messages.at(-1).content).toContain(`[${RESEARCH_FLOOR.sources}] [SECONDARY · INDEPENDENT] https://site${RESEARCH_FLOOR.sources - 1}.example/page`);
+    // a flat draft missing investigative synthesis triggers one synthesis pass
+    expect(researchNextStep(connection, { messages, roundResponse: REPORT })).toBe('continue');
+    expect(messages.at(-1).content).toContain('INVESTIGATIVE SYNTHESIS PASS');
+    // the revised report with synthesis ends cleanly
+    const WITH_SYNTHESIS = `${REPORT}\n\n## Investigative Synthesis & Competing Hypotheses\nDEDUCED: Premise A [1] + Premise B [2] -> supply squeeze. Competing hypotheses weighed.`;
+    expect(researchNextStep(connection, { messages, roundResponse: WITH_SYNTHESIS })).toBe(null);
   });
 });
 
@@ -170,6 +194,6 @@ describe('a recording watched is a source read', () => {
     noteResearchRound(connection, steps.map((s) => s.act), steps.map((s) => s.result));
     expect(connection._research.sources).toEqual(['https://www.youtube.com/watch?v=hearing', 'https://podcasts.apple.com/us/podcast/x/id1?i=2']);
     expect([...connection._research.sites.keys()]).toEqual(['youtube.com', 'podcasts.apple.com']);
-    expect(researchModeSection(connection)).toContain('Watch them with media_watch and hear them with media_listen');
+    expect(researchModeSection(connection)).toContain('media/media_watch and media/media_listen');
   });
 });

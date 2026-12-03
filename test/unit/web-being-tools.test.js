@@ -180,7 +180,7 @@ describe('webToolsFor — the advertisement gate', () => {
   test('a bound being gets the web family while the switch is ON, clean of any held note', async () => {
     const on = await makeRig({ enabled: true });
     const tools = await webToolsFor(on.connection, on.settings);
-    expect(tools.map((t) => t.name)).toEqual(['web_search', 'web_fetch', 'image_search']);
+    expect(tools.map((t) => t.name)).toEqual(['web_search', 'research_search', 'web_fetch', 'image_search']);
     expect(tools.every((t) => !t.description.includes('HELD'))).toBe(true);
   });
 
@@ -190,7 +190,7 @@ describe('webToolsFor — the advertisement gate', () => {
     // exact door named, while execution stays fail-closed in handleWebTool.
     const off = await makeRig({ enabled: false });
     const tools = await webToolsFor(off.connection, off.settings);
-    expect(tools.map((t) => t.name)).toEqual(['web_search', 'web_fetch', 'image_search']);
+    expect(tools.map((t) => t.name)).toEqual(['web_search', 'research_search', 'web_fetch', 'image_search']);
     expect(tools.every((t) => t.description.includes('HELD — web access is OFF'))).toBe(true);
     expect(tools.every((t) => t.description.includes('SETTINGS (WEB ACCESS)'))).toBe(true);
   });
@@ -201,7 +201,7 @@ describe('webToolsFor — the advertisement gate', () => {
     const rig = await makeRig({ enabled: true });
     const locked = createWebSettings({ path: path.join(rig.dir, 'web-access.json'), env: { NEUMA_WEB_ACCESS: '0' } });
     const tools = await webToolsFor(rig.connection, locked);
-    expect(tools.map((t) => t.name)).toEqual(['web_search', 'web_fetch', 'image_search']);
+    expect(tools.map((t) => t.name)).toEqual(['web_search', 'research_search', 'web_fetch', 'image_search']);
     expect(tools.every((t) => t.description.includes('NEUMA_WEB_ACCESS=0'))).toBe(true);
     expect(tools.some((t) => t.description.includes('SETTINGS (WEB ACCESS)'))).toBe(false);
   });

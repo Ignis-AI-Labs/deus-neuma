@@ -84,8 +84,12 @@ const ISTA = 'ISTA-DASLab/Qwen3.8-27B-GSQ-RCO-GGUF';
 const ISTA_REV = 'd562806dbafae37109975e970aae91b43e73b440';
 const ISTA_MMPROJ = hf(ISTA, ISTA_REV, 'mmproj-Qwen3.8-27B-BF16.gguf', 931_146_528, '13cb7bebccbd04afc8f4090cb949ecf8937cdf7377c5799b1a0c594e7c0d3e16');
 // Our own model, published by Ignis AI Labs. The revision is each upload's own commit; every file
-// is checked against its SHA-256 on arrival. T6 (published 2026-11-30 from verified T6.2 weights)
-// supersedes T4 across every recommended card tier; T4 stays pinned here for existing setups.
+// is checked against its SHA-256 on arrival. T7 (published 2026-12-01 from verified T7.2 blend)
+// supersedes T6 across every recommended card tier; T6 and T4 stay pinned here for existing setups.
+export const T7 = 'IgnisAILabs/Qwen3.8-27B-Neuma-T7-GGUF';
+const T7_REV = '2a799f7b375a2f8f63702c849bd8ec4b2667580b';
+const T7_FILE = (quant, size, sha256) => hf(T7, T7_REV, `Qwen3.8-27B-Neuma-T7-${quant}.gguf`, size, sha256);
+const T7_MMPROJ = hf(T7, T7_REV, 'mmproj-Qwen3.8-27B-Neuma-T7-BF16.gguf', 931_145_888, 'de2a49866988ea272c43dc2a43ee2662c25725a717ca5b9059ea420a97f53fe8');
 export const T6 = 'IgnisAILabs/Qwen3.8-27B-Neuma-T6-GGUF';
 const T6_REV = '8ac65f4a12b9c95d3ec13ff1fb46bcceed05e009';
 const T6_FILE = (quant, size, sha256) => hf(T6, T6_REV, `Qwen3.8-27B-Neuma-T6-${quant}.gguf`, size, sha256);
@@ -98,9 +102,14 @@ const DISTILL = 'empero-ai/Qwen3.8-4B-Distill-GGUF';
 const DISTILL_REV = '391fc7d103e3942a408def3e4f51c2f85d464417';
 
 const MODEL_FILES = Object.freeze({
-  // T6, card by card (published 2026-11-30): 48 GB+ Q6_K, 32 GB IQ4_XS, 24 GB IQ3_M on the engine; the
+  // T7, card by card (published 2026-12-01): 48 GB+ Q6_K, 32 GB IQ4_XS, 24 GB IQ3_M on the engine; the
   // 12 and 16 GB builds (IQ3_XXS, IQ3_M) do not fit the full-GPU launch and take the Ollama path
   // (engineFits), which reads these same files from the same repository.
+  [`${T7}:Q6_K`]: Object.freeze({ folder: 'qwen3.8-27b-neuma-t7-q6_k', model: T7_FILE('Q6_K', 22_533_850_848, '1271bc10acedfd35a532221de0486cd2abcedb7b33c4bb8949794cc7fcdb2c4c'), mmproj: T7_MMPROJ, drafter: DRAFTER }),
+  [`${T7}:IQ4_XS`]: Object.freeze({ folder: 'qwen3.8-27b-neuma-t7-iq4_xs', model: T7_FILE('IQ4_XS', 15_533_827_808, 'abb3389e7e3d2cf660b0a8664c917679af0cfa2cc7d90819c7f6446963ac43c4'), mmproj: T7_MMPROJ, drafter: DRAFTER }),
+  [`${T7}:IQ3_M`]: Object.freeze({ folder: 'qwen3.8-27b-neuma-t7-iq3_m', model: T7_FILE('IQ3_M', 12_929_345_248, '3934b399a4a2bc5773a36bcf6f1863e5dc03c0a563ea2dbdfd042dc0fa9b4cfa'), mmproj: T7_MMPROJ, drafter: null }),
+  [`${T7}:IQ3_XXS`]: Object.freeze({ folder: 'qwen3.8-27b-neuma-t7-iq3_xxs', model: T7_FILE('IQ3_XXS', 11_425_355_488, 'd121a97304e955ca872464dfb05d2cf662a4421696b4452bcf30553772f24b9e'), mmproj: T7_MMPROJ, drafter: null }),
+  // T6 (previous generation, retained for compatibility with existing installs)
   [`${T6}:Q6_K`]: Object.freeze({ folder: 'qwen3.8-27b-neuma-t6-q6_k', model: T6_FILE('Q6_K', 22_533_850_848, 'ac2893e8a8f1a1a6b477ee3693eeba9575337adbeb3c0b0e9ce97a5d79a78927'), mmproj: T6_MMPROJ, drafter: DRAFTER }),
   [`${T6}:IQ4_XS`]: Object.freeze({ folder: 'qwen3.8-27b-neuma-t6-iq4_xs', model: T6_FILE('IQ4_XS', 15_533_827_808, '054a5e016284a51fd9176780071ef30f17b0edf61eb14390293dc878be533824'), mmproj: T6_MMPROJ, drafter: DRAFTER }),
   [`${T6}:IQ3_M`]: Object.freeze({ folder: 'qwen3.8-27b-neuma-t6-iq3_m', model: T6_FILE('IQ3_M', 12_929_345_248, '8257729f686b31e43427e1994807a0c8e1d001448c5c10c725d038f6094a125a'), mmproj: T6_MMPROJ, drafter: null }),

@@ -43,6 +43,9 @@ const FAMILIES = Object.freeze([
   ['inspect-mbpp', 'Short Python programming problems checked by tests. Tests everyday coding.'],
   ['inspect-bigcodebench', 'Practical programming tasks that use real libraries. Tests real-world coding.'],
   ['inspect-scicode', 'Research-grade scientific computing problems. Tests scientific code writing.'],
+  ['investigative-deductive', '100-question multi-hop deductive chaining, contradiction detection, and deductive restraint benchmark. Tests formal entailment across forensic, financial, legal, and technical records.'],
+  ['investigative-abductive', '100-question abductive reasoning benchmark: tracing concealed truth from actions and negative space, exonerating false leads, and refusing premature attribution on tied causes.'],
+  ['investigative-reasoning', 'Dual 200-question Deductive-100 + Abductive-100 investigative reasoning suite. Tests detective accuracy plus balanced skepticism (neither gullible nor hyper-skeptical).'],
 ]);
 
 /** The proof suite's own line — the platform's native check. */

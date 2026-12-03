@@ -66,7 +66,7 @@ import { refuseUnboundTurn, refuseRetryAttachments, takeTurnOrigin } from './por
 import { withShedSections } from './turn-envelope.js';
 import { compactBeforeTurn } from './context-overflow.js';
 import { settleTurnChecks } from './turn-checks.js';
-import { finishResearchTurn } from './research-mode.js';
+import { disarmTurnResearch, finishResearchTurn } from './research-mode.js';
 
 const log = createLogger('Portal');
 
@@ -487,6 +487,7 @@ export const streamConsciousness = async (connection, message) => {
       companion, sessionId, signal: interrupt.signal,
     }).catch((err) => log.warn('turn-end intent sweep failed', { err: err.message }));
     closeTurnRecord(ws); // the turn's record closed, however it ended
+    disarmTurnResearch(connection);
     if (connection.activeTurn === interrupt) {
       connection.activeTurn = null;
       // ...and that it set the turn down, however the turn ended (B-01a)

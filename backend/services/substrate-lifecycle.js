@@ -20,6 +20,7 @@ import { matchCatalogModel } from './substrate-model-view.js';
 import { getIgnitionStatus, igniteSubstrate } from './substrate-ignition.js';
 import { startIdleMonitor, markActivity } from './substrate-idle.js';
 import { standbySettings } from './standby-settings.js';
+import { hasExternalGpuExclusive } from './resource-arbiter.js';
 import { createLogger } from './logger.js';
 
 const log = createLogger('SubstrateLifecycle');
@@ -227,6 +228,11 @@ export const runPreflight = async () => {
     const launchCfg = activeLaunchConfig(process.env);
     const st = await supervisorStatus(launchCfg);
     const decision = preflightDecision({ provider: cfg.provider, serving: st.serving, ready: st.launch.ready });
+    if (decision.action === 'boot' && await hasExternalGpuExclusive()) {
+      const yielded = { action: 'yield-rq', reason: 'external gpu-exclusive workload active in resource-queue' };
+      log.info('substrate preflight', yielded);
+      return yielded;
+    }
     log.info('substrate preflight', decision);
     if (decision.action === 'boot') {
       lockConnection(launchCfg);
