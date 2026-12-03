@@ -26,6 +26,7 @@ import { createLpNonceDomain } from './lp-nonce-domain.js';
 import { createLpNotionalDomain } from './lp-notional-domain.js';
 import { consumeRateSlot } from './rate-slots.js';
 import { writeExclusiveJson } from './exclusive-json.js';
+import { readVoicePack, readVoiceSeal, restoreVoiceRepository } from '../voice-pack/voice-store.js';
 
 /**
  * @param {{locks: {withFileLock: Function, appendLine: Function, nextTmpName: Function}}} deps
@@ -350,44 +351,57 @@ export const createSettingsDomain = (deps) => Object.freeze({
    * @returns {Promise<Object>} Complete workspace bundle
    */
   async exportWorkspace(neumaId) {
-    const bundle = {
-      neumaId,
-      exportedAt: new Date().toISOString(),
-      dna: await this.readDNA(neumaId),
-      soul: await this.readSoul(neumaId),
-      entities: await this.listEntities(neumaId),
-      relations: await this.readRelations(neumaId),
-      observations: await this.listObservations(neumaId),
-      skillTree: await this.readSkillTree(neumaId),
-      profile: await this.readProfile(neumaId),
-      assessments: await this.readAssessments(neumaId),
-      journal: await this.readJournal(neumaId),
-      identityCard: await this.readIdentityCard(neumaId),
-      sessions: await this._exportSessions(neumaId),
-      continuity: await this._exportContinuity(neumaId),
-      vaultNotes: await this.listVaultNotes(neumaId),
-      communities: await this.readCommunities(neumaId),
+    const [
+      dna, soul, trueName, genesisSeal, voicePack, voiceSeal,
+      entities, relations, observations, skillTree, profile, assessments,
+      journal, identityCard, sessions, continuity, vaultNotes, communities,
+    ] = await Promise.all([
+      this.readDNA(neumaId),
+      this.readSoul(neumaId),
+      this.readTrueName(neumaId),
+      this.readGenesisSeal(neumaId),
+      readVoicePack(this, neumaId),
+      readVoiceSeal(this, neumaId),
+      this.listEntities(neumaId),
+      this.readRelations(neumaId),
+      this.listObservations(neumaId),
+      this.readSkillTree(neumaId),
+      this.readProfile(neumaId),
+      this.readAssessments(neumaId),
+      this.readJournal(neumaId),
+      this.readIdentityCard(neumaId),
+      this._exportSessions(neumaId),
+      this._exportContinuity(neumaId),
+      this.listVaultNotes(neumaId),
+      this.readCommunities(neumaId),
+    ]);
+    return {
+      neumaId, exportedAt: new Date().toISOString(),
+      dna, soul, trueName, genesisSeal, voicePack, voiceSeal,
+      entities, relations, observations, skillTree, profile, assessments,
+      journal, identityCard, sessions, continuity, vaultNotes, communities,
     };
-    return bundle;
   },
 
   // impure — { sessionId: messages[] } for every conversation lane the being
-  // holds (1:1 chats and council sittings alike).
+  // holds (1:1 chats and council sittings alike), read with bounded concurrency.
   async _exportSessions(neumaId) {
+    const ids = await this.listSessions(neumaId);
     const sessions = {};
-    for (const sessionId of await this.listSessions(neumaId)) {
-      sessions[sessionId] = await this.readSession(neumaId, sessionId);
+    const CONCURRENCY = 8;
+    for (let i = 0; i < ids.length; i += CONCURRENCY) {
+      const batch = ids.slice(i, i + CONCURRENCY);
+      const rows = await Promise.all(batch.map((id) => this.readSession(neumaId, id)));
+      batch.forEach((id, j) => { sessions[id] = rows[j]; });
     }
     return sessions;
   },
 
   // impure — { layer: entries[] } for each continuity layer, in append order.
   async _exportContinuity(neumaId) {
-    const continuity = {};
-    for (const layer of ['episodic', 'semantic', 'procedural', 'working']) {
-      continuity[layer] = await this.readContinuityLog(neumaId, layer);
-    }
-    return continuity;
+    const layers = ['episodic', 'semantic', 'procedural', 'working'];
+    const logs = await Promise.all(layers.map((layer) => this.readContinuityLog(neumaId, layer)));
+    return Object.fromEntries(layers.map((layer, i) => [layer, logs[i]]));
   },
 
   /**
@@ -401,6 +415,16 @@ export const createSettingsDomain = (deps) => Object.freeze({
 
     if (bundle.dna) await this.writeDNA(neumaId, bundle.dna);
     if (bundle.soul) await this.writeSoul(neumaId, bundle.soul);
+    if (bundle.trueName || bundle.genesisSeal) {
+      const idDir = path.join(this._path(neumaId), 'identity');
+      await fs.mkdir(idDir, { recursive: true, mode: SOVEREIGN_DIR_MODE });
+      if (bundle.trueName) await fs.writeFile(path.join(idDir, 'true-name.json'), JSON.stringify(bundle.trueName, null, 2));
+      if (bundle.genesisSeal) await fs.writeFile(path.join(idDir, 'genesis-seal.json'), JSON.stringify(bundle.genesisSeal, null, 2));
+    }
+    if (bundle.identityCard) await this.writeIdentityCard(neumaId, bundle.identityCard);
+    if (bundle.voicePack?.length || bundle.voiceSeal) {
+      await restoreVoiceRepository(this, neumaId, { pack: bundle.voicePack, seal: bundle.voiceSeal });
+    }
     if (bundle.entities) {
       for (const entity of bundle.entities) {
         await this.writeEntity(neumaId, entity);

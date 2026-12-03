@@ -159,7 +159,7 @@ describe('house-clock-view — the charter form, both ways', () => {
 
   it('the draft round-trips to exactly what the server stores, and the server accepts it', () => {
     const draft = draftFromCharter(approved, lanes);
-    expect(draft.seats).toEqual({ 'lane-quae': { on: true, cap: '2' }, 'lane-optio': { on: false, cap: '3' } });
+    expect(draft.seats).toEqual({ 'lane-quae': { on: true, limit: true, cap: '2' }, 'lane-optio': { on: false, limit: false, cap: '24' } });
     expect(draft.escalate).toBe(''); // money out is a fixed rule, not a line to delete
     const fields = charterFromDraft(draft);
     const stored = normalizeCharter(fields, { ownedLanes: ['lane-quae', 'lane-optio'] });
@@ -168,8 +168,25 @@ describe('house-clock-view — the charter form, both ways', () => {
     }
   });
 
+  it('the gate counts a member out only when a daily limit is set for it', () => {
+    const at = new Date(2026, 9, 16, 12, 0).getTime();
+    const with_ = { ...approved, quietHours: null, seats: [{ laneId: 'lane-quae', dailyCap: 2 }] };
+    const without = { ...approved, quietHours: null, seats: [{ laneId: 'lane-quae', dailyCap: null }] };
+    expect(runGate({ charter: with_, seat: 'lane-quae', now: at, count: 2 })).toMatchObject({ ok: false, why: expect.stringMatching(/spent its 2 wakes/) });
+    expect(runGate({ charter: without, seat: 'lane-quae', now: at, count: 500 })).toEqual({ ok: true });
+  });
+
+  it('a daily limit is off unless it is turned on: a seated member with none goes to the server without one', () => {
+    const draft = draftFromCharter(null, lanes);
+    expect(draft.seats['lane-quae']).toEqual({ on: false, limit: false, cap: '24' });
+    const fields = charterFromDraft({ ...draft, goal: 'Run the flows.', seats: { 'lane-quae': { on: true, limit: false, cap: '24' }, 'lane-optio': { on: true, limit: true, cap: '6' } } });
+    expect(fields.seats).toEqual([{ laneId: 'lane-quae' }, { laneId: 'lane-optio', dailyCap: 6 }]);
+    expect(normalizeCharter(fields, { ownedLanes: ['lane-quae', 'lane-optio'] }).seats).toEqual([{ laneId: 'lane-quae', dailyCap: null }, { laneId: 'lane-optio', dailyCap: 6 }]);
+    expect(charterLines({ ...approved, seats: [{ laneId: 'lane-quae', dailyCap: null }] }, {})[2].value).toMatch(/no daily limit/);
+  });
+
   it('a blank draft for a house with no charter: every lane listed, off; optional parts off', () => {
-    const fields = charterFromDraft({ ...draftFromCharter(null, lanes), goal: '  Keep the digest going.  ', seats: { 'lane-quae': { on: true, cap: '4' }, 'lane-optio': { on: false, cap: '3' } } });
+    const fields = charterFromDraft({ ...draftFromCharter(null, lanes), goal: '  Keep the digest going.  ', seats: { 'lane-quae': { on: true, limit: true, cap: '4' }, 'lane-optio': { on: false, limit: false, cap: '24' } } });
     expect(fields).toEqual({
       goal: 'Keep the digest going.', linesOfWork: [], seats: [{ laneId: 'lane-quae', dailyCap: 4 }],
       quietHours: null, cadence: null, delegation: { teamPlans: false, maxMembers: 4, maxSteps: 8, maxProgrammeRuns: 3 }, allow: [], escalate: [],

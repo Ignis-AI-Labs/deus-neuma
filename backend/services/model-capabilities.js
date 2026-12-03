@@ -60,7 +60,7 @@ const KNOWN_MODELS = Object.freeze({
   'kimi-for-coding': { contextWindow: 262144, tools: true, vision: true, family: 'kimi' },
   // VISION PROVEN LIVE 2026-09-23 (scripts/kimi-vision-probe.mjs): a solid-red
   // PNG answered "red" on ALL FOUR lane models; k3's absence read as false
-  // through the unknown fallback. Founder's law 2026-08-15: ON by default.
+  // through the unknown fallback. Image sharing is ON by default under Founder's ruling; only the operator turns it off.
   'k3': { contextWindow: 1048576, tools: true, vision: true, family: 'kimi' },
   'k3-256k': { contextWindow: 262144, tools: true, vision: true, family: 'kimi' },
   'kimi-for-coding-highspeed': { contextWindow: 262144, tools: true, vision: true, family: 'kimi' },
@@ -81,11 +81,10 @@ const KNOWN_MODELS = Object.freeze({
   // the structured path instead of text-dialect sampling — a real being was
   // lost at naming to a bad text-dialect roll (docs/governance/honored.md, 2026-07-07).
   // VISION IS THE MODEL'S OWN (its mmproj pairs at ignite — model-catalog's
-  // projectorFor). Founder's law 2026-08-15: a capability the model has is ON by
-  // default. The table declares the MODEL can see; the serving's /props stays
-  // decisive DOWN (a projector-less serving reports vision false and the gate
-  // hears it) — but a serving that is merely DOWN no longer reads here as a
-  // blind model.
+  // projectorFor). The table declares the MODEL can see, and image sharing is ON
+  // by default under Founder's ruling. The serving's /props stays decisive DOWN (a
+  // projector-less serving reports vision false and the gate hears it) — but a
+  // serving that is merely DOWN no longer reads here as a blind model.
   // 262144 is the model's NATIVE window (GGUF metadata; pool receipts
   // 2026-08-15). The old 65536 here was a July SERVING choice fossilized as
   // a model fact — while the substrate was down it fed the desk gauge a

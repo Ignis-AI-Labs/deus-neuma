@@ -1,0 +1,99 @@
+{
+  "title": "Scoreboard",
+  "use": "three shares of a whole side by side: pass rates, coverage, completion. Each dial is a percentage with its name and what it is out of",
+  "size": {
+    "width": 1600,
+    "height": 900
+  },
+  "fields": {
+    "eyebrow": {
+      "required": true,
+      "max": 24,
+      "label": "the tag plate: what this card is about, in capitals (RESULTS, BENCHMARK, RELEASE 0.2)"
+    },
+    "source": {
+      "required": true,
+      "max": 52,
+      "label": "where the figures come from: the run, the file, the page. A card with a number and no source is not posted"
+    },
+    "asOf": {
+      "required": true,
+      "max": 24,
+      "label": "the moment the figures were true"
+    },
+    "headline": {
+      "required": true,
+      "max": 21,
+      "label": "what the three dials are about"
+    },
+    "aRing": {
+      "required": true,
+      "label": "dial 1: {\"value\": 0 to 100, \"show\": \"88%\"}: a share of a whole",
+      "chart": {
+        "kind": "ring",
+        "x": 202,
+        "y": 370,
+        "width": 236,
+        "height": 236,
+        "ticks": 60,
+        "showMax": 6
+      }
+    },
+    "aLabel": {
+      "required": true,
+      "max": 18,
+      "label": "dial 1: its name"
+    },
+    "aNote": {
+      "required": true,
+      "max": 30,
+      "label": "dial 1: what it measures, or out of what"
+    },
+    "bRing": {
+      "required": true,
+      "label": "dial 2: {\"value\": 0 to 100, \"show\": \"88%\"}: a share of a whole",
+      "chart": {
+        "kind": "ring",
+        "x": 682,
+        "y": 370,
+        "width": 236,
+        "height": 236,
+        "ticks": 60,
+        "showMax": 6
+      }
+    },
+    "bLabel": {
+      "required": true,
+      "max": 18,
+      "label": "dial 2: its name"
+    },
+    "bNote": {
+      "required": true,
+      "max": 30,
+      "label": "dial 2: what it measures, or out of what"
+    },
+    "cRing": {
+      "required": true,
+      "label": "dial 3: {\"value\": 0 to 100, \"show\": \"88%\"}: a share of a whole",
+      "chart": {
+        "kind": "ring",
+        "x": 1162,
+        "y": 370,
+        "width": 236,
+        "height": 236,
+        "ticks": 60,
+        "showMax": 6
+      }
+    },
+    "cLabel": {
+      "required": true,
+      "max": 18,
+      "label": "dial 3: its name"
+    },
+    "cNote": {
+      "required": true,
+      "max": 30,
+      "label": "dial 3: what it measures, or out of what"
+    }
+  }
+}

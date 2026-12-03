@@ -36,9 +36,11 @@ const pct = (score) => `${Math.round(score * 100)}%`;
 
 /** pure — what a design may be made of, in the words a member needs before it draws one. */
 export const DESIGN_RULES = [
-  'A design is one <svg> (1600x900 unless its .json says another size) made of shapes, text, gradients, patterns, filters, clips, masks and images. No script, no on*= handlers, no outside links, no @import, no <foreignObject>, no doctype.',
+  'A design is one <svg> sized by its .json "size": wide {"width": 1600, "height": 900} for X, or tall {"width": 1080, "height": 1920} for TikTok and other phone feeds (name a tall cut <card>-tall; keep what matters between y=230 and y=1400). It is made of shapes, text, gradients, patterns, filters, clips, masks and images. No script, no on*= handlers, no outside links, no @import, no <foreignObject>, no doctype.',
   'Paint and type come from the company\'s kit, never a literal: {{token.<colour>}} and {{font.<role>}}, as the opened design uses them. The company\'s marks are {{mark.wordmark}} and {{mark.mask}} in an <image href>.',
   'Copy comes from fields: {{data.<field>}} in the .svg, and each field declared in the .json as {"fields": {"headline": {"required": true, "max": 40, "label": "…"}}}. Add, rename or remove fields freely; max is the most characters that fit the frame you drew.',
+  'A CHART is a field whose data is numbers, drawn for you: in the .json, "rows": {"required": true, "label": "…", "chart": {"kind": "bars" | "line" | "ring", "x", "y", "width", "height", "max"?, "labelMax"?, "fontSize"?, "stack"?}}, and {{chart.rows}} in the .svg where it sits. bars takes [{label, value, show?, mark?}], line takes {points: [numbers], from?, to?}, ring takes {value: 0 to 100, show?}. A card with a figure carries a source field saying where the figure came from.',
+  'The card-design skill has the whole method: the loop, how to set a field\'s max from the face\'s measured width, and how to make a card read (use_skill card-design).',
   'Make it this company\'s: move, resize and replace shapes. A design 70% or more like another company\'s card of the same name is named in the answer.',
 ].join('\n');
 

@@ -20,6 +20,7 @@ import {
 import neumaWorkspace from '../../../core/workspace/neuma-workspace.js';
 import { seatOf } from '../flight-check.js';
 import { createLogger } from '../logger.js';
+import { invalidateSilo, invalidateSiloEverywhere } from '../silo-mount-service.js';
 
 const log = createLogger('VoiceIntents');
 
@@ -71,6 +72,8 @@ export const voiceSealIntent = Object.freeze({
       beingEntryIds: stamped.map((entry) => entry.id),
       operatorPinIds: [],
     });
+    invalidateSilo(connection, laneId);
+    invalidateSiloEverywhere(laneId);
     log.info('Voice first-seal rite completed', { neumaId: laneId, lines: stamped.length });
     return {
       ok: true,
@@ -111,6 +114,8 @@ export const voiceClaimIntent = Object.freeze({
         text, origin: 'being', source: { kind: 'session' },
       }));
     }
+    invalidateSilo(connection, laneId);
+    invalidateSiloEverywhere(laneId);
     log.info('Voice lines claimed', { neumaId: laneId, lines: stamped.length });
     return {
       ok: true,

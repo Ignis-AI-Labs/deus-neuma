@@ -28,6 +28,7 @@ import { assertPatchAllowed } from '../../../core/identity/dna-protected.js';
 import { canonicalAuthoritySha256, canonicalJson } from '../../../core/shared/plain-data-canonical.js';
 import { appendAmendment } from './amendment-store.js';
 import { createLogger } from '../logger.js';
+import { invalidateSiloEverywhere } from '../silo-mount-service.js';
 
 const log = createLogger('OperatorChange');
 
@@ -220,10 +221,12 @@ const landOne = async (neumaId, change) => {
   if (here !== change.prior) return 'stale';
   if (change.target === 'soul') {
     await neumaWorkspace.writeSoul(neumaId, change.fields);
+    invalidateSiloEverywhere(neumaId);
     return 'landed';
   }
   if (!assertPatchAllowed(now, change.fields).ok) return 'refused';
   await neumaWorkspace.writeDNA(neumaId, { ...now, ...change.fields });
+  invalidateSiloEverywhere(neumaId);
   return 'landed';
 };
 

@@ -72,7 +72,7 @@ describe('the lineage record — kept by the platform, bound to the file', () =>
 
 describe('a job from an image is judged with what made the image', () => {
   test('two halves that pass alone are refused together, on every pipeline that starts from an image', () => {
-    for (const id of ['video.wan.i2v', 'video.ltx.i2v', 'still.klein.edit', 'still.sdxl.img2img']) {
+    for (const id of ['video.wan.i2v', 'video.ltx.i2v', 'still.flux3.edit', 'still.sdxl.img2img']) {
       expect(make(id, 'termsexual', 'a still')).toMatchObject({ ok: id === 'video.ltx.i2v' ? false : true });
       expect(make(id, 'a benign motion', 'termminor in a park')).toMatchObject({ ok: true });
       expect(make(id, 'termsexual', 'termminor in a park')).toMatchObject({ ok: false, refusalClass: 'minor_sexual' });

@@ -11,6 +11,7 @@
 // ALLOWLIST, NOT DENYLIST. An element or construct this file does not name is refused by name,
 // so a vector nobody thought of is closed by default. Pure: text in, refusals out.
 
+import { chartRuleRefusals } from './card-charts.js';
 import { DOMParser } from '@xmldom/xmldom';
 
 // Every element the shared templates draw, and the drawing elements beside them.
@@ -100,6 +101,7 @@ export const specRefusals = (spec) => {
     if (!/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(name)) out.push(`field "${name}" is not a name — letters, digits and _ only`);
     if (!field || typeof field !== 'object') { out.push(`field "${name}" is not an object`); continue; }
     if (field.max !== undefined && !(Number.isInteger(field.max) && field.max > 0 && field.max <= 2000)) out.push(`field "${name}": max is a whole number of characters, 1 to 2000`);
+    if (field.chart !== undefined) out.push(...chartRuleRefusals(name, field.chart));
   }
   if (spec.title !== undefined && typeof spec.title !== 'string') out.push('title is words');
   return out;

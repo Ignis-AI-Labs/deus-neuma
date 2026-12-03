@@ -116,6 +116,28 @@ describe('marketing/card', () => {
     expect((await loadTemplate('stat', { brand: 'northwind', wallet: WALLET })).source).toBe('shared');
   });
 
+  // THE MEMBER'S OWN ROAD TO A CHART CARD (Design note, 2026-11-24: […]): start a new card type, add a chart field to its two files with file tools, keep it, and it draws from numbers.
+  test('a member makes a chart card with its own file edits: a tall benchmark card, kept, drawn from numbers, bad numbers refused', async () => {
+    expect((await run({ do: 'open', company: 'northwind', card: 'bench-tall', from: 'stat' })).ok).toBe(true);
+    const opened = (await run({ do: 'open', company: 'northwind', card: 'bench-tall', from: 'stat' })).detail;
+    expect(opened).toMatch(/A CHART is a field whose data is numbers/);
+    expect(opened).toMatch(/use_skill card-design/);
+    await fs.writeFile(draft('bench-tall', 'svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920" viewBox="0 0 1080 1920"><rect width="1080" height="1920" fill="{{token.bg}}"/>'
+      + '<text x="78" y="400" font-family="{{font.display}}" font-size="120" fill="{{token.ink}}">{{data.headline}}</text>{{chart.rows}}'
+      + '<text x="78" y="1500" font-family="{{font.data}}" font-size="24" fill="{{token.ink}}">{{data.source}}</text></svg>');
+    await fs.writeFile(draft('bench-tall', 'json'), JSON.stringify({ title: 'Benchmark (tall)', size: { width: 1080, height: 1920 }, fields: {
+      headline: { required: true, max: 12 }, source: { required: true, max: 40 },
+      rows: { required: true, label: 'the ranking', chart: { kind: 'bars', x: 78, y: 500, width: 924, height: 600, max: 4, labelMax: 16, stack: true } } } }));
+    expect((await run({ do: 'keep', company: 'northwind', card: 'bench-tall' })).ok).toBe(true);
+    const mine = await loadTemplate('bench-tall', { brand: 'northwind', wallet: WALLET });
+    expect(mine.spec.size).toEqual({ width: 1080, height: 1920 });
+    expect(await describeCards({ wallet: WALLET })).toMatch(/its OWN bench-tall card \(1080x1920;[\s\S]*rows is a bars chart\./);
+    // a chart rule the renderer cannot draw is refused at keep, by name, and the kept design stands
+    await fs.writeFile(draft('bench-tall', 'json'), JSON.stringify({ fields: { headline: { required: true, max: 12 }, source: { required: true, max: 40 }, rows: { required: true, chart: { kind: 'pie', x: 0, y: 0, width: 10, height: 10 } } } }));
+    expect((await run({ do: 'keep', company: 'northwind', card: 'bench-tall' })).reason).toMatch(/chart kind "pie" is not one of bars, line, ring/);
+    expect((await loadTemplate('bench-tall', { brand: 'northwind', wallet: WALLET })).spec.fields.rows.chart.kind).toBe('bars');
+  });
+
   test('a new card type starts from an existing one and belongs to this company alone; drop removes it', async () => {
     expect((await run({ do: 'open', company: 'northwind', card: 'pool-spotlight' })).reason).toMatch(/For a NEW card type, name an existing one to start from/);
     expect((await run({ do: 'open', company: 'northwind', card: 'pool-spotlight', from: 'stat' })).ok).toBe(true);

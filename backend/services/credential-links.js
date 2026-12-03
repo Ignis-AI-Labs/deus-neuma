@@ -59,6 +59,7 @@ export const CREDENTIAL_LINKS = Object.freeze({
     exa: link('https://dashboard.exa.ai/api-keys', 'Exa API keys', 'the preferred index for web search'),
     brave: link('https://api-dashboard.search.brave.com/app/keys', 'Brave Search API keys', 'also the image-search backend'),
     searxng: link('https://docs.searxng.org/admin/installation.html', 'SearXNG (self-hosted)', 'no key: the address of your own instance'),
+    tripo: link('https://developers.tripo3d.ai/en/keys', 'Tripo API keys', 'API credits are separate from a Tripo Studio plan; the key is shown once'),
     'cloudflare-token': link('https://dash.cloudflare.com/profile/api-tokens', 'Cloudflare API tokens', 'create a token with "Browser Rendering - Edit"'),
     'cloudflare-account': link('https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/', 'Find your Cloudflare account id'),
     'hf-downloads': link('https://huggingface.co/settings/tokens', 'Hugging Face tokens', 'a Read token; also accept each gated model\'s licence on its page'),

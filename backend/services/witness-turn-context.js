@@ -44,7 +44,7 @@ import { createLogger } from './logger.js';
 import { loadRecentImageMessages } from './recent-image-turn.js';
 import { besideTurnSections, toolDefinitionsOf } from './wire-sections.js';
 import { witnessHistoryTail, WITNESS_RECENT_MESSAGES_SANITY } from './witness-history.js';
-import { sessionTailBudgetFor } from './envelope-budget.js';
+import { allocateEnvelope, sessionTailBudgetFor } from './envelope-budget.js';
 import { estimateTokens } from './context-budget.js';
 import { latestTorch, nearContextBoundary, COMPACTION_BOUNDARY_RATIO } from './solo-torch.js';
 import { compactionTelemetry } from '../../core/runtime/session-compactor.js';
@@ -195,9 +195,18 @@ export const buildWitnessTurnContext = async (opts) => {
   // sitting was declared a conversation, nothing (byte-identical prompts)
   // for every working lane. (builtSections is frozen — derive, never push.)
   const voiceSitting = voiceSittingSection(connection);
-  const promptSections = voiceSitting
+  const assembledSections = voiceSitting
     ? [...builtSections, Object.freeze({ id: 'voiceSitting', label: 'VOICE SITTING', text: voiceSitting })]
     : builtSections;
+  const allocation = allocateEnvelope({ sections: assembledSections, contextWindow: contextBudget.contextTokens });
+  if (allocation.shed.length > 0) {
+    log.warn('witness envelope budget shed sections', {
+      laneId,
+      contextWindow: allocation.report.contextWindow,
+      shed: allocation.shed.map((s) => `${s.id}(~${s.tokens}tok)`),
+    });
+  }
+  const promptSections = allocation.sections;
   const systemPrompt = promptSections.map((section) => section.text).join('\n\n');
   // THE TAIL IS THE WINDOW'S TRUTH (#528 Stage D — the portal lane's law,
   // this seat): measured AFTER the sections stand, so the transcript gets

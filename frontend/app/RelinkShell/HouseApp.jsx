@@ -29,6 +29,7 @@ import { houseSeatCards, seatEvidence } from './house-chain.js';
 import { getWitnessName, WITNESS_NAMED_EVENT } from './witness-name.js';
 import { useCouncil } from './council-context.js';
 import { uiSound } from '../../services/ui-sound.js';
+import { showSheetOf } from './sheet-subject.js';
 import { SheetIndex, SheetPanel, SheetSection } from './SheetDossier.jsx';
 import { HouseMasthead } from './HouseMasthead.jsx';
 import { MembersSpace, SummoningSpace, GatherSpace } from './HouseSpaces.jsx';
@@ -100,12 +101,11 @@ const HouseBody = () => {
     dispatch({ type: 'OPEN', id: 'chat' });
   };
 
-  // A member's character card — SHEET binds to the active being, so a
-  // non-linked member is switched in first (the same house-switch the row
-  // runs), then the card window rises.
-  const onSheet = async ({ member, isActive }) => {
+  // A member's character card. Looking is not linking: the RECORD window is told whose record to show
+  // (sheet-subject.js) and the stream stays with whoever it is with. It used to switch the stream first.
+  const onSheet = ({ member, isActive }) => {
     playSound('menuOpen');
-    if (!isActive) await switchCompanion(member);
+    showSheetOf(isActive ? null : member);
     dispatch({ type: 'OPEN', id: 'sheet' });
   };
 

@@ -85,7 +85,8 @@ export const runGate = ({ charter, seat, now, count }) => {
   const row = charterSeat(charter, seat);
   if (!row) return { ok: false, why: `${seat} is no longer a seat the charter lets wake` };
   if (inQuietHours(charter.quietHours, now)) return { ok: false, why: `quiet hours (${charter.quietHours.start}–${charter.quietHours.end})` };
-  if (count >= row.dailyCap) return { ok: false, why: `${seat} has spent its ${row.dailyCap} wakes for today` };
+  // A daily limit is the operator's (or the member's own) to turn on; a seat without one is not counted out.
+  if (Number.isFinite(row.dailyCap) && count >= row.dailyCap) return { ok: false, why: `${seat} has spent its ${row.dailyCap} wakes for today` };
   return { ok: true };
 };
 

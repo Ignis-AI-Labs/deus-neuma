@@ -1,0 +1,56 @@
+{
+  "title": "Results (tall)",
+  "use": "the ranking for a phone feed (TikTok): a two-line headline, then up to six bars stacked",
+  "size": {
+    "width": 1080,
+    "height": 1920
+  },
+  "fields": {
+    "eyebrow": {
+      "required": true,
+      "max": 24,
+      "label": "the tag plate: what this card is about, in capitals (RESULTS, BENCHMARK, RELEASE 0.2)"
+    },
+    "source": {
+      "required": true,
+      "max": 52,
+      "label": "where the figures come from: the run, the file, the page. A card with a number and no source is not posted"
+    },
+    "asOf": {
+      "required": true,
+      "max": 24,
+      "label": "the moment the figures were true"
+    },
+    "lineOne": {
+      "required": true,
+      "max": 11,
+      "label": "first headline line"
+    },
+    "lineTwo": {
+      "required": true,
+      "max": 11,
+      "label": "second headline line, in the signal colour"
+    },
+    "support": {
+      "required": true,
+      "max": 52,
+      "label": "one sentence: what was measured"
+    },
+    "rows": {
+      "required": true,
+      "label": "the ranking: [{\"label\": \"NEUMA\", \"value\": 71.2, \"show\": \"71.2%\", \"mark\": true}, ...], 1 to 6 rows, best first",
+      "chart": {
+        "kind": "bars",
+        "x": 78,
+        "y": 742,
+        "width": 924,
+        "height": 630,
+        "max": 6,
+        "labelMax": 24,
+        "fontSize": 32,
+        "cell": 14,
+        "stack": true
+      }
+    }
+  }
+}

@@ -155,6 +155,17 @@
       "default": false
     },
     {
+      "id": "tripo-3d",
+      "name": "Tripo 3D",
+      "to": "Tripo (openapi.tripo3d.ai), the 3D generation service, with your own key",
+      "when": "only when you start a 3D model from the desk; nothing runs by itself",
+      "sends": "the images you choose for that model (a front view, and side and back views if you give them), the options you pick, and your Tripo key; then requests for the finished files",
+      "whileOff": "3D models are made only on this computer; nothing is sent to Tripo",
+      "detail": "Once you turn it on and attach your Tripo key (Settings, API, 3D models), you can send a concept image, or up to four views of it, to Tripo and get back a textured 3D model, a game-ready low-poly or quad mesh, and a rigged character if you ask. Tripo receives those images and options under its own terms, and every model spends your Tripo credits: about $0.20 to $0.50 for a detailed model and about $1 to $1.30 for a game mesh, plus the rig. The files come straight back to this computer (your data folder, model3d/tripo) the moment they are ready, because Tripo's download links last only minutes. The local pipeline stays the default; this is the fallback for a model it cannot yet get right. While it is off, nothing is sent.",
+      "control": "switch",
+      "default": false
+    },
+    {
       "id": "market-prices",
       "name": "Wallet fiat prices",
       "to": "CoinGecko (api.coingecko.com)",

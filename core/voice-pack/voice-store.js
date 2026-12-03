@@ -109,3 +109,24 @@ export const readVoiceSeal = async (workspace, neumaId) => {
   }
   return validateVoiceSeal(await workspace._readJSON(file));
 };
+
+/**
+ * Restore an exported voice repository (pack + optional seal) into a freshly
+ * imported lane, preserving entry ids, timestamps, and textSha256 digests so
+ * the seal's entry-id references remain valid after migration. Impure.
+ */
+export const restoreVoiceRepository = async (workspace, neumaId, { pack = [], seal = null } = {}) => {
+  const entries = Array.isArray(pack) && pack.length ? validateVoicePack(pack) : [];
+  for (const entry of entries) {
+    await workspace._appendJSONL(packPath(workspace, neumaId), entry);
+  }
+  if (!seal) return;
+  const standing = await readVoiceSeal(workspace, neumaId);
+  if (standing) throw new Error(`voice pack: lane ${neumaId} is already sealed`);
+  const validated = validateVoiceSeal({ ...seal, lane: neumaId });
+  const known = new Set(entries.map((entry) => entry.id));
+  for (const id of [...validated.beingEntryIds, ...validated.operatorPinIds]) {
+    if (!known.has(id)) throw new Error(`voice pack: seal names an entry that is not in the repository (${id})`);
+  }
+  await workspace._writeJSON(sealPath(workspace, neumaId), validated);
+};

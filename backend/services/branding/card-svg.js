@@ -14,6 +14,8 @@
 //   {{brand.footer}}  a brand string        — ours, from tokens.json
 //   {{mark.wordmark}} a brand mark data URI — ours, composed by the caller
 //   {{data.value}}    THE CARD'S CONTENT    — from a stats feed or a being
+//   {{chart.rows}}    a CHART drawn from the card's numbers (card-charts.js): the field's sidecar rule
+//                     carries `chart`, the data is numbers, and the drawing is this repo's own
 //   {{fontface}}      the embedded @font-face block, composed by the caller
 // Everything substituted is XML-escaped without exception. Card copy arrives
 // from outside this module — an unescaped `&` breaks the document outright, and
@@ -26,6 +28,8 @@
 //
 // Pure throughout: no IO, no clock, no randomness. The same inputs give the
 // same bytes, which is the whole reason this path exists instead of a model.
+
+import { chartRefusals, renderChart } from './card-charts.js';
 
 // Exported so template-tokens.js can scan the templates for what they DRAW
 // using the identical pattern this file resolves with. A second regex over
@@ -61,6 +65,12 @@ export const fieldRefusals = (spec, data) => {
   const out = [];
   for (const [name, rule] of Object.entries(fields)) {
     const value = given[name];
+    // A chart field holds numbers, not a line of words: its own checks, by name (card-charts.js).
+    if (rule?.chart) {
+      if (value === undefined || value === null) { if (rule.required) out.push(`"${name}" is required by this template and was not given`); continue; }
+      out.push(...chartRefusals(name, rule.chart, value));
+      continue;
+    }
     const empty = value === undefined || value === null || String(value).trim() === '';
     if (rule?.required && empty) {
       out.push(`"${name}" is required by this template and was not given`);
@@ -96,9 +106,17 @@ export const fieldRefusals = (spec, data) => {
 // One placeholder's value, or null when the namespace does not carry it.
 // Token/font/brand values are ours and already validated; they are escaped all
 // the same, because […] is a claim about today's code, not a guarantee.
-const resolve = ({ tokens, data, fontFace, marks, guest }, ns, key) => {
+const resolve = ({ tokens, data, fontFace, marks, guest, spec }, ns, key) => {
   if (ns === 'fontface' && !key) return fontFace || '';
   if (!key) return null;
+  // A chart is drawn only from data its own checks passed; refused data draws nothing (the refusal is already named).
+  if (ns === 'chart') {
+    const rule = spec?.fields?.[key]?.chart;
+    if (!rule) return null;
+    const value = data?.[key];
+    if (value === undefined || value === null) return rule && !spec.fields[key].required ? '' : null;
+    return chartRefusals(key, rule, value).length ? '' : renderChart(key, rule, value, tokens);
+  }
   if (ns === 'token') return tokens?.colors?.[key] ?? null;
   if (ns === 'font') return tokens?.type?.[key] ?? null;
   // A GUEST is another company's brand riding on ours — the token being listed,
@@ -144,7 +162,7 @@ export const renderCardSvg = (template, { tokens, data, spec = {}, fontFace = ''
   const errors = fieldRefusals(spec, data);
   const missing = [];
   const svg = source.replace(PLACEHOLDER, (whole, ns, key) => {
-    const value = resolve({ tokens, data, fontFace, marks, guest }, ns, key);
+    const value = resolve({ tokens, data, fontFace, marks, guest, spec }, ns, key);
     if (value === null) {
       if (ns === 'data' && Object.hasOwn(spec.fields || {}, key)
         && !spec.fields[key]?.required) return '';
@@ -153,7 +171,8 @@ export const renderCardSvg = (template, { tokens, data, spec = {}, fontFace = ''
       missing.push(whole.trim());
       return whole;
     }
-    return ns === 'fontface' ? String(value) : escapeXml(value);
+    // The font block and a chart are this repo's own drawing (a chart escapes every word it prints).
+    return ns === 'fontface' || ns === 'chart' ? String(value) : escapeXml(value);
   });
 
   // A placeholder that resolved to nothing is only worth reporting when the
@@ -163,7 +182,7 @@ export const renderCardSvg = (template, { tokens, data, spec = {}, fontFace = ''
   // something no brand carries and no field declares.
   const declared = new Set(Object.keys(spec?.fields || {}));
   for (const name of [...new Set(missing)]) {
-    const field = name.match(/^\{\{\s*data\.([a-zA-Z][a-zA-Z0-9_]*)/)?.[1];
+    const field = name.match(/^\{\{\s*(?:data|chart)\.([a-zA-Z][a-zA-Z0-9_]*)/)?.[1];
     if (field && declared.has(field)) continue;
     errors.push(`${name} resolved to nothing — the brand does not carry it and the data did not supply it`);
   }

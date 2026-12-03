@@ -163,8 +163,9 @@ const houseActRoute = (work, { charterFor, extraRoots = [] }) => async ({ tool, 
   const ask = { kind: 'act', tool: label, scope: scope ? String(scope).slice(0, 300) : scopeOf(args), ...askArgs(args) };
   // A wake's charter edited under it and not approved again: every gated act is the operator's.
   if (!charter) {
-    escalate(work, { ...ask, why: CHARTER_CHANGED });
-    return { decision: 'deny', refusal: wakeRefusal(CHARTER_CHANGED, null) };
+    const why = work.noCharterWhy || CHARTER_CHANGED;   // a standing line runs with no charter at all (house-line-send.js)
+    escalate(work, { ...ask, why });
+    return { decision: 'deny', refusal: wakeRefusal(why, null) };
   }
   const [officer, roots] = await Promise.all([
     cosDesignation.getOfficer(work.wallet).then((o) => o?.laneId ?? null, () => null),

@@ -7,8 +7,11 @@
 // benchmark harness calls, so every probe is measured through the genuine
 // prompt-assembly path rather than a synthetic shortcut.
 
-import { createStreamRequest, consumeStream, getConfig, getThinkBehavior, THINK_TOKEN_BUDGET } from './llm-provider.js';
+import { createStreamRequest, consumeStream, getConfig, getRouteCapabilities, getThinkBehavior, THINK_TOKEN_BUDGET } from './llm-provider.js';
 import { assemblePrompt, neumaWorkspace } from '../../core/index.js';
+import { compileSilo } from '../../core/silo/compile-silo.js';
+import { mountSilo } from '../../core/silo/mount-silo.js';
+import { allocateEnvelope } from './envelope-budget.js';
 import { resolveLoraForTurn } from './adapter-binding.js';
 import { createRefinementProcessOperation } from './refinement-process-operation.js';
 import { resolveNeumaRoute, isSovereigntyRefusal } from './neuma-route-resolver.js';
@@ -36,15 +39,8 @@ const noop = () => {};
  */
 // impure
 export const askNeuma = async (neumaId, messages, opts = {}) => {
-  const [dna, soul, trueName] = await Promise.all([
-    neumaWorkspace.readDNA(neumaId),
-    neumaWorkspace.readSoul(neumaId),
-    // Parity with the turn path includes the being's own name (#417). Without
-    // it every measurement taken through this probe — the ignition check most
-    // of all — scores a being on facts the prompt never gave it.
-    neumaWorkspace.readTrueName(neumaId).catch(() => null),
-  ]);
-  const systemPrompt = assemblePrompt({ dna, soul, trueName });
+  const silo = opts.silo ?? await compileSilo(neumaId, { workspace: neumaWorkspace });
+  const dna = silo.layers.identity?.dna ?? null;
   // Full parity with a chat turn: the being's own model route (natal local
   // model or configured override), and its OWN refined adapter riding the
   // request — a team member answering through the bare base would be someone
@@ -80,6 +76,23 @@ export const askNeuma = async (neumaId, messages, opts = {}) => {
       route = undefined;
     }
   }
+  const effectiveRoute = route || getConfig();
+  const caps = await getRouteCapabilities(effectiveRoute).catch(() => null);
+  const engineProfile = {
+    model: effectiveRoute?.model || null,
+    contextWindow: caps?.contextWindow ?? null,
+    dialect: effectiveRoute?.provider || null,
+    capabilities: Array.isArray(caps?.capabilities) ? caps.capabilities : [],
+  };
+  const beingAddress = silo.layers.identity?.identityCard?.address
+    || silo.layers.proof?.identityCard?.address
+    || dna?.walletAddress
+    || null;
+  const identityDriver = mountSilo(silo, engineProfile, {
+    allocate: allocateEnvelope,
+    beingAddress,
+  });
+  const systemPrompt = assemblePrompt({ identityDriver });
   // Reasoning shape must be read from the SAME conduit the turn will ride.
   // Probed against the machine default it can classify a different model, and
   // a thinking substrate then streams with the wrong budget and an unarmed

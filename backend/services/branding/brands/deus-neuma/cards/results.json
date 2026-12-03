@@ -1,0 +1,50 @@
+{
+  "title": "Results",
+  "use": "a ranking shown as bars: a benchmark, a comparison, a leaderboard. One row is the one that matters and burns in the signal colour",
+  "size": {
+    "width": 1600,
+    "height": 900
+  },
+  "fields": {
+    "eyebrow": {
+      "required": true,
+      "max": 24,
+      "label": "the tag plate: what this card is about, in capitals (RESULTS, BENCHMARK, RELEASE 0.2)"
+    },
+    "source": {
+      "required": true,
+      "max": 52,
+      "label": "where the figures come from: the run, the file, the page. A card with a number and no source is not posted"
+    },
+    "asOf": {
+      "required": true,
+      "max": 24,
+      "label": "the moment the figures were true"
+    },
+    "headline": {
+      "required": true,
+      "max": 21,
+      "label": "the claim in one heavy line, capitals read best"
+    },
+    "support": {
+      "required": true,
+      "max": 86,
+      "label": "one sentence: what was measured and how"
+    },
+    "rows": {
+      "required": true,
+      "label": "the ranking: [{\"label\": \"NEUMA\", \"value\": 71.2, \"show\": \"71.2%\", \"mark\": true}, ...], 1 to 5 rows, best first; mark the one that matters",
+      "chart": {
+        "kind": "bars",
+        "x": 96,
+        "y": 384,
+        "width": 1408,
+        "height": 350,
+        "max": 5,
+        "labelMax": 19,
+        "fontSize": 30,
+        "cell": 14
+      }
+    }
+  }
+}

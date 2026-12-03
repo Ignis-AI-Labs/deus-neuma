@@ -20,13 +20,31 @@ const LTX_NEGATIVE = 'pc game, console game, video game, childish, ugly';
  * sample with euler_ancestral under LTXVDualCFGGuider (video 1, audio 1), and the
  * clip runs at 24 fps. The source is cropped to the canvas first, as in 2.3, so a
  * portrait canvas never receives a stretched landscape still.
+ *
+ * THE WRITER (`enhance: 'on'`): the model was trained on long captions (one
+ * 150-220 word paragraph: shot type, camera move, viewpoint, what happens in
+ * order, the sound), and the publisher's recipe ships with its writer ON: a
+ * small Gemma 4 looks at the first frame and writes that caption from the
+ * caller's short one. The same node, wired as bundled (the preprocessed frame,
+ * its sampling values), feeds the positive encode here; off, the caller's own
+ * words are encoded as they are.
  * @param {object} p validated scalars: positive, seed, imageName, width, height,
- *   seconds, filenamePrefix, plus the model's unetName/textEncoderName/
- *   videoVaeName/audioVaeName/upscalerName.
+ *   seconds, filenamePrefix, enhance, plus the model's unetName/textEncoderName/
+ *   videoVaeName/audioVaeName/upscalerName/enhancerName.
  */
 export const buildLtxI2v = (p) => {
   const fps = 24;
   const frames = p.seconds * fps + 1;
+  const written = p.enhance === 'on' && Boolean(p.enhancerName);
+  const writer = written ? {
+    405: { class_type: 'CLIPLoader', inputs: { clip_name: p.enhancerName, type: 'ltxv', device: 'default' } },
+    406: { class_type: 'TextGenerateLTX2Prompt', inputs: {
+      clip: ['405', 0], image: ['350', 0], prompt: p.positive, max_length: 600, sampling_mode: 'on',
+      'sampling_mode.temperature': 0.7, 'sampling_mode.top_k': 64, 'sampling_mode.top_p': 0.95, 'sampling_mode.min_p': 0.05,
+      'sampling_mode.repetition_penalty': 1.15, 'sampling_mode.seed': p.seed, 'sampling_mode.presence_penalty': 0,
+      thinking: false, use_default_template: true,
+    } },
+  } : {};
   const guider = (positive, negative) => ({ class_type: 'LTXVDualCFGGuider', inputs: { model: ['384', 0], positive, negative, video_cfg: 1, audio_cfg: 1 } });
   return {
     395: { class_type: 'LoadImage', inputs: { image: p.imageName } },
@@ -38,7 +56,8 @@ export const buildLtxI2v = (p) => {
     385: { class_type: 'VAELoader', inputs: { vae_name: p.videoVaeName } },
     386: { class_type: 'VAELoader', inputs: { vae_name: p.audioVaeName } },
     371: { class_type: 'LatentUpscaleModelLoader', inputs: { model_name: p.upscalerName } },
-    364: { class_type: 'CLIPTextEncode', inputs: { clip: ['387', 0], text: p.positive } },
+    ...writer,
+    364: { class_type: 'CLIPTextEncode', inputs: { clip: ['387', 0], text: written ? ['406', 0] : p.positive } },
     373: { class_type: 'CLIPTextEncode', inputs: { clip: ['387', 0], text: LTX_NEGATIVE } },
     365: { class_type: 'LTXVConditioning', inputs: { positive: ['364', 0], negative: ['373', 0], frame_rate: fps } },
     356: { class_type: 'EmptyLTXVLatentVideo', inputs: { width: p.width / 2, height: p.height / 2, length: frames, batch_size: 1 } },

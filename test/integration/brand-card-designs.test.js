@@ -110,7 +110,7 @@ describe('the gallery says when a card is the same drawing as another company\'s
     const gallery = await cardGallery('northwind', WALLET);
     const stat = gallery.cards.find((c) => c.name === 'stat');
     expect(stat.source).toBe('shared');
-    expect(stat.likeness.map((l) => l.brand).sort()).toEqual(['ignis', 'umbrae']);
+    expect(stat.likeness.map((l) => l.brand).sort()).toEqual(['ignis', 'umbrae']);   // never deus-neuma: it retired every shared card (2026-11-24)
     expect(stat.likeness.every((l) => l.score === 1)).toBe(true);
     expect(gallery.shared).toBe(gallery.cards.length);
   });

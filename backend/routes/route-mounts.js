@@ -66,6 +66,7 @@ import chatLineRouter from './chat-line-routes.js';
 import importRouter from './import-routes.js';
 import hookRouter from './hook-routes.js';
 import imageForgeRouter from './image-forge-routes.js';
+import model3dRouter from './model3d-routes.js';
 import galleryRouter from './gallery-routes.js';
 import invariantsRouter from './invariants-routes.js';
 import versionRouter from './version-routes.js';
@@ -273,6 +274,8 @@ export const mountApiRoutes = (app) => {
   // free). The backend is the engine's SOLE client (loopback, no auth on the
   // engine side — NFR-3); the desk only ever talks to these routes.
   app.use('/api/v1/image-forge', imageForgeRouter);
+  // 3D MODELS — Tripo, the paid image→3D fallback (off until its connection is on and a key is attached).
+  app.use('/api/v1/model3d', model3dRouter);
   app.use('/api/v1/gallery', galleryRouter);
 
   // Platform invariants — the no-bias floor NEUMA holds itself to. Public and

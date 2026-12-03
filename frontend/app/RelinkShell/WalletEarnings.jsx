@@ -83,7 +83,7 @@ export const ClockCard = ({ clock, name, onPace }) => {
       </label>
       <p className="lpw-sub">
         It also wakes when money arrives, a position leaves its range, or a price spread opens between two pools.
-        {clock.seated ? ` Up to ${clock.dailyCap} wakes a day${clock.quietHours ? `; quiet ${clock.quietHours.start}–${clock.quietHours.end} (wakes wait)` : ''}.` : ''}
+        {clock.seated ? ` ${Number.isFinite(clock.dailyCap) ? `Up to ${clock.dailyCap} wakes a day` : 'No daily limit on its wakes'}${clock.quietHours ? `; quiet ${clock.quietHours.start}–${clock.quietHours.end} (wakes wait)` : ''}.` : ''}
       </p>
       {!clock.seated ? (
         <div className="lpw-door" role="status">

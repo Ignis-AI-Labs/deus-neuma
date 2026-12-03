@@ -163,14 +163,32 @@ const carriesRun = (parts, segments) =>
 // impure (fs) — does a write at `target` reach a repository gate: the gate,
 // anything below it, or a directory that holds one on disk? Moving a checkout,
 // its .git or its scripts/ aside moves the gate with it, and only the disk
-// knows which directory named `scripts` holds a git-hooks.
-const reachesRepoGate = (target, segments, lib) => {
-  const parts = foldName(target).split(lib.sep).filter(Boolean);
+// knows which directory named `scripts` holds a git-hooks. When `target` lies
+// strictly inside an exempted base (a lane or house ground under ~/.neuma/),
+// only segments BELOW that base are checked so Electron's ~/.neuma/ ancestor
+// does not wall a being out of its own workspace.
+const reachesRepoGate = (target, segments, lib, relativeBase = null) => {
+  const scope = relativeBase ? lib.relative(relativeBase, target) : target;
+  const parts = foldName(scope).split(lib.sep).filter(Boolean);
   if (carriesRun(parts, segments)) return true;
   return segments.some((_, held) => {
     const tailIsGate = segments.slice(0, held).every((segment, k) => parts[parts.length - held + k] === segment);
     return tailIsGate && existsSync(lib.join(target, ...segments.slice(held)));
   });
+};
+
+// pure — deepest base in `bases` that strictly contains `target`, or null.
+const enclosingBase = (resolved, target, bases, lib) => {
+  let best = null;
+  for (const base of bases) {
+    if (!base) continue;
+    const baseResolved = lib.resolve(base);
+    const baseFolded = foldName(baseResolved);
+    if (target !== baseFolded && atOrBelow(target, baseFolded, lib)) {
+      if (!best || baseResolved.length > best.length) best = baseResolved;
+    }
+  }
+  return best;
 };
 
 /**
@@ -184,9 +202,10 @@ const reachesRepoGate = (target, segments, lib) => {
  * @param {string} filePath
  * @param {Array<{ path: string, reason: string } | { segments: string[], reason: string }>} walls
  * @param {string} [platform] - whose path rules the paths follow; the host's by default
+ * @param {{ repoGateBases?: string[] }} [opts] - house/lane roots whose own ancestor prefix is not a checkout gate
  * @returns {string|null} the refusal, or null when no wall is reached
  */
-export const platformWallWriteReason = (filePath, walls, platform = process.platform) => {
+export const platformWallWriteReason = (filePath, walls, platform = process.platform, { repoGateBases = [] } = {}) => {
   const firmlink = macFirmlinkRefusal(filePath, platform);
   if (firmlink) return firmlink;
   const shape = windowsPathShapeRefusal(filePath, platform);
@@ -194,9 +213,10 @@ export const platformWallWriteReason = (filePath, walls, platform = process.plat
   const lib = platform === 'win32' ? path.win32 : path;
   const resolved = lib.resolve(filePath);
   const target = foldName(resolved);
+  const gateBase = repoGateBases.length ? enclosingBase(resolved, target, repoGateBases, lib) : null;
   for (const wall of walls) {
     if (wall.segments) {
-      if (reachesRepoGate(resolved, wall.segments, lib)) return wall.reason;
+      if (reachesRepoGate(resolved, wall.segments, lib, gateBase)) return wall.reason;
       continue;
     }
     const at = foldName(wall.path);

@@ -79,8 +79,11 @@ export const describeCards = async ({ wallet = null } = {}) => {
     for (const own of await listDesigns(b.brand, wallet)) {
       const t = await loadTemplate(own.name, { brand: b.brand, wallet });
       if (!t.ok) { lines.push(`    its own ${own.name} card cannot be drawn: ${t.error}`); continue; }
-      const fields = Object.entries(t.spec.fields || {}).map(([field, rule]) => `${field}${rule.required ? '*' : ''}${rule.max ? `≤${rule.max}` : ''}`).join(', ');
-      lines.push(`    its OWN ${own.name} card (drawn instead of the shared one) — fields: ${fields}`);
+      const fields = Object.entries(t.spec.fields || {}).map(([field, rule]) => `${field}${rule.required ? '*' : ''}${rule.chart ? `[${rule.chart.kind} chart]` : rule.max ? `≤${rule.max}` : ''}`).join(', ');
+      lines.push(`    its OWN ${own.name} card (${t.spec.size?.width}x${t.spec.size?.height}; drawn instead of any shared one of that name): ${t.spec.use || ''}`);
+      lines.push(`      fields: ${fields}`);
+      // A chart field takes NUMBERS, in the shape its own label gives (card-charts.js); the renderer draws it.
+      for (const [field, rule] of Object.entries(t.spec.fields || {})) if (rule.chart) lines.push(`      ${field} is a ${rule.chart.kind} chart. ${rule.label || ''}`);
     }
     const retired = (await readRetired(b.brand, wallet)).filter((n) => templates.includes(n));
     if (retired.length) lines.push(`    does NOT use: ${retired.join(', ')} (retired for ${b.brand}; marketing/card restores one)`);
@@ -93,7 +96,9 @@ export const describeCards = async ({ wallet = null } = {}) => {
     if (!t.ok) continue;
     lines.push(`${name} (${t.spec.size?.width}x${t.spec.size?.height}) — ${t.spec.use || ''}`);
     for (const [field, rule] of Object.entries(t.spec.fields || {})) {
-      lines.push(`   ${field}${rule.required ? ' (required)' : ''} — at most ${rule.max} characters. ${rule.label || ''}`);
+      lines.push(rule.chart
+        ? `   ${field}${rule.required ? ' (required)' : ''} — a ${rule.chart.kind} chart, given as numbers. ${rule.label || ''}`
+        : `   ${field}${rule.required ? ' (required)' : ''} — at most ${rule.max} characters. ${rule.label || ''}`);
     }
     if (t.spec.guest) {
       lines.push(`   guest${t.spec.guest.required ? ' (required)' : ''} — pass guest: <slug> as a top-level arg. ${t.spec.guest.label || ''}`);
@@ -110,7 +115,8 @@ export const describeCards = async ({ wallet = null } = {}) => {
   lines.push('· Field limits are HARD: a field over its max is refused with the exact count, never truncated. Trim before you call.');
   lines.push('· Call with {} FIRST — an unknown field name or template is a refusal, and the surface answers it for free.');
   lines.push('· EVERY card is TWO copies: the lane copy (review_image keys on it) and the working-ground copy (a post attaches THAT one). They are written by the tool in one act — never hand-edit either, and never attach the lane copy.');
-  lines.push('· Rendered PNGs are 4000x2250 (2.5x raster of the 1600x900 vector space): file size varies by artwork, and posting still checks its image-size ceiling.');
+  lines.push('· Rendered PNGs are 2.5x the card\'s own size: a wide 1600x900 card is 4000x2250, a tall 1080x1920 card (named ...-tall, for TikTok and other phone feeds) is 2700x4800. File size varies by artwork, and posting still checks its image-size ceiling.');
+  lines.push('· A CHART field takes numbers, never a drawing: give the rows or the points and the card draws the bars, the line or the dial. A card with a figure names where the figure came from in its source field.');
   lines.push('· stage: {channel, text} on the SAME call files the post intent for you — card path included. No path transcription, ever.');
   lines.push('· SVG cards are for SHARP graphic design (infographics, business cards, marketing cards, changelogs). Artistic/creative imagery is the image-generation family — a completely different system. Never confuse the two.');
   return lines.join('\n');

@@ -74,7 +74,12 @@ describe('the tool is really advertised and really gated', () => {
   test('the being that asks with no template is TOLD the surface, not refused', async () => {
     const out = await call({});
     expect(out.status).toBe('ok');
-    expect(out.content).toContain('BRANDS: ignis, umbrae');
+    expect(out.content).toContain('BRANDS: deus-neuma, ignis, umbrae');
+    // Neuma's cards are its own, with charts and a tall cut for phone feeds (2026-11-24), and it draws no shared card.
+    expect(out.content).toContain('its OWN results card (1600x900;');
+    expect(out.content).toContain('its OWN results-tall card (1080x1920;');
+    expect(out.content).toContain('rows is a bars chart.');
+    expect(out.content).toMatch(/does NOT use: announcement, .*stat/);
     expect(out.content).toContain('milestone (1600x900)');
     // The exact limits, so a being never has to guess and then be refused.
     expect(out.content).toContain('at most 12 characters');

@@ -55,10 +55,10 @@ export const lpToolsFor = async (connection) => [
 const clockLines = (clock, neumaId) => {
   if (!clock) return [];
   const pace = clock.pace ? `your portfolio round every ${clock.pace} min` : 'no portfolio rounds (your operator set the pace off)';
-  if (clock.standing === 'none') return ['ROUND THE CLOCK: your house has no charter yet, so no one wakes on their own. Set one up: house/charter {goal, seats: [{laneId, dailyCap}], why}.'];
+  if (clock.standing === 'none') return ['ROUND THE CLOCK: your house has no charter yet, so no one wakes on their own. Set one up: house/charter {goal, seats: [{laneId}], why}.'];
   if (clock.standing === 'paused') return ['ROUND THE CLOCK: your operator has the house paused; nothing wakes until they resume it.'];
-  if (!clock.seated) return [`ROUND THE CLOCK: you are not seated in your house charter, so you act only when someone talks with you. Seat yourself: house/charter {"seat": {"dailyCap": 24}, "why": "..."} (dailyCap 1-48; your id is ${neumaId}).`];
-  return [`ROUND THE CLOCK: ${pace}, plus wakes when money arrives, a position leaves its range or a spread opens; up to ${clock.dailyCap} wakes a day${clock.quietHours ? `, quiet ${clock.quietHours.start}-${clock.quietHours.end}` : ''}. Change your seat with house/charter {"seat": {"dailyCap": N}}.`];
+  if (!clock.seated) return [`ROUND THE CLOCK: you are not seated in your house charter, so you act only when someone talks with you. Seat yourself: house/charter {"seat": {}, "why": "..."} (add dailyCap 1-48 only if you want a daily limit; your id is ${neumaId}).`];
+  return [`ROUND THE CLOCK: ${pace}, plus wakes when money arrives, a position leaves its range or a spread opens${Number.isFinite(clock.dailyCap) ? `; up to ${clock.dailyCap} wakes a day` : '; no daily limit'}${clock.quietHours ? `, quiet ${clock.quietHours.start}-${clock.quietHours.end}` : ''}. Set or lift a daily limit with house/charter {"seat": {"dailyCap": N}} or {"seat": {}}.`];
 };
 
 // impure — the member's book and goals as text; never throws.

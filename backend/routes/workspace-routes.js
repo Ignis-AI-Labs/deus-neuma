@@ -30,6 +30,7 @@ import { createLogger } from '../services/logger.js';
 import { assertPatchAllowed } from '../../core/identity/dna-protected.js';
 import { canonicalJson } from '../../core/shared/plain-data-canonical.js';
 import { stageOperatorChange, stagedReply, stageRefusalStatus } from '../services/sovereignty/operator-change.js';
+import { invalidateSiloEverywhere } from '../services/silo-mount-service.js';
 import { readThreads } from '../services/chat-threads.js';
 import { settleCutTurn } from '../services/turn-keep.js';
 import { splitsAsTheyStand } from '../services/clone-splits.js';
@@ -150,6 +151,7 @@ router.put('/:id/dna', async (req, res) => {
     const current = await workspace.readDNA(req.params.id);
     if (!current) {
       await workspace.writeDNA(req.params.id, picked);
+      invalidateSiloEverywhere(req.params.id);
       return res.json({ success: true });
     }
     const patch = changedDNAFields(current, picked);
@@ -197,6 +199,7 @@ router.put('/:id/soul', async (req, res) => {
     const dna = await workspace.readDNA(req.params.id);
     if (!dna) {
       await workspace.writeSoul(req.params.id, req.body.soul);
+      invalidateSiloEverywhere(req.params.id);
       return res.json({ success: true });
     }
     const change = await stageOperatorChange(req.params.id, { target: 'soul', fields: req.body?.soul, by: req.walletAddress });

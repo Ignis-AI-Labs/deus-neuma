@@ -118,6 +118,11 @@
 
 .sub-empty-row { color: var(--color-text-tertiary); font-size: var(--text-xs); padding: var(--space-1) 0; }
 
+/* The tabs take their own height and the view takes the rest, so the view (.sub-body) is what scrolls. Without a
+   sized view the body grew to its content's height and the window cut it off with nothing to scroll (2026-11-23). */
+.sub-app { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.sub-tabs { flex: none; }
+.sub-view { flex: 1 1 auto; min-height: 0; }
 /* The window's two views: the machine, and the network. Text tabs on one hairline; the one in view carries the signal. */
 .sub-tabs { display: flex; gap: var(--space-4); padding: var(--space-2) var(--space-4) 0; border-bottom: 1px solid var(--line); }
 .sub-tab { background: none; border: 0; border-bottom: 2px solid transparent; padding: var(--space-2) 0; color: var(--color-text-tertiary); cursor: pointer; font: inherit; }

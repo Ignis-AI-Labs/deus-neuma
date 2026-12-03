@@ -12,6 +12,7 @@ remnant of an unratified concept ever reaches the tree.
 | Skill | Summon | What it drives |
 |-------|--------|----------------|
 | `design-variations` | `/design-variations` (or via `use_skill`) | The variations loop: 2-4 LINE & CYCLE-bound HTML variants + a contact sheet under `designs/<slug>/`, the operator's ratification, then implementation from the winner |
+| `card-design` | `/card-design` (or via `use_skill`) | Redesign a company's brand cards through `marketing/card` and `render_card`: the five-act loop, wide and tall sizes, measured text budgets, and chart cards (bars, line, ring) for statistics and benchmark results. |
 | `game-concepting` | via `use_skill` | Game assets from approved concept and turnaround through identity-locked 3D models, deterministic 2D animation sheets, and real-game proof |
 
 ## Requirements

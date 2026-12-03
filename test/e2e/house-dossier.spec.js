@@ -110,6 +110,19 @@ test('the house is a file: its cover, five spaces, every member in its own light
   await expect(sheet.locator('.dos-sec').first()).toHaveCSS('display', 'flex');
   await shot(page.locator('.fwin', { has: sheet }), 'house-06-sheet-still-whole');
 
+  // LOOKING IS NOT LINKING (Design note, 2026-11-23: another member's SHEET shows their record and leaves the stream where it is.
+  // It used to switch the stream to them first, which pulled the operator out of the chat they were in.
+  await page.locator('.fwin', { has: page.locator('.house.hd') }).locator('.house-seats-card', { hasText: MEMBERS[1].name }).locator('.house-seats-act', { hasText: 'SHEET' }).dispatchEvent('click');   // the RECORD window now lies over this card
+  const apart = sheet.page().locator('[data-sheet-apart]');
+  await expect(apart).toContainText(`THIS IS ${MEMBERS[1].name.toUpperCase()}'S RECORD`, { timeout: 15000 });
+  await expect(apart).toContainText(`STILL WITH ${MEMBERS[0].name.toUpperCase()}`);
+  await expect(page.locator('.house-seats-card.is-linked')).toHaveCount(1);
+  await expect(page.locator('.house-seats-card.is-linked')).toContainText(MEMBERS[0].name);   // the stream never moved
+  await expect(page.locator('.house-seats-card', { hasText: MEMBERS[1].name })).not.toHaveClass(/is-linked/);
+  await shot(page.locator('.fwin', { has: sheet }), 'house-06b-sheet-of-another');
+  await apart.getByRole('button', { name: `SHOW ${MEMBERS[0].name.toUpperCase()}` }).click();     // one press back to the one in the stream
+  await expect(apart).toHaveCount(0);
+
   // THE SUMMON DOOR opens the ceremony's consent gate — and the test stops there
   await page.locator('.hd .dos-index [role="tab"]').nth(1).click();
   await page.locator('.hd-door.is-primary button').click();

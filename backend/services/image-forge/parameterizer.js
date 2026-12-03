@@ -23,7 +23,8 @@ import {
   buildTxt2Img, buildImg2Img, buildForm, buildAnima, buildZImage,
 } from './templates.js';
 import { buildFlux2, buildFlux2Edit, buildZImageControl } from './templates-flux2.js';
-import { buildFlux3 } from './pipelines-flux3.js';
+import { buildFlux3, buildFlux3Edit } from './pipelines-flux3.js';
+import { buildHidreamO1, HIDREAM_ASPECTS } from './pipelines-hidream.js';
 import { buildIllustrious, framedPrompts, setAsideNote } from './pipelines-illustrious.js';
 import { buildLtxI2v, buildWanI2v } from './templates-video.js';
 import { VIDEO_ASPECTS, VIDEO_FILE_KEYS } from './pipelines-video.js';
@@ -287,7 +288,7 @@ export const parameterize = ({
     const files = Object.fromEntries(VIDEO_FILE_KEYS.filter((k) => model[k]).map((k) => [k, model[k]]));
     const values = {
       positive, seed: common.seed, seconds: v.seconds, ...canvas, imageName: sourceImageName,
-      filenamePrefix: common.filenamePrefix, ...files,
+      filenamePrefix: common.filenamePrefix, ...files, ...(v.enhance ? { enhance: v.enhance } : {}),
     };
     return { ok: true, graph: (pipeline.template === 'wani2v' ? buildWanI2v : buildLtxI2v)(values), values };
   }
@@ -314,6 +315,38 @@ export const parameterize = ({
       unetName: model.unetName, clipName: model.clipName, clipType: model.clipType, vaeName: model.vaeName,
     };
     return { ok: true, graph: buildFlux3(values), values };
+  }
+
+  if (pipeline.template === 'flux3edit') {
+    // FLUX 3 editing (the team portrait, still.flux3.edit): the source is <ref_image_0>, up to MAX_MORE_REFERENCES
+    // more follow. A pipeline-owned `instruction` (the portrait's house look) LEADS and the caller's screened words
+    // follow as direction; for a PORTRAIT the extra photos are likeness, said once by the platform.
+    const more = Array.isArray(moreReferenceNames) ? moreReferenceNames.filter((n) => typeof n === 'string' && n) : [];
+    if (more.length > MAX_MORE_REFERENCES) {
+      return { ok: false, error: `'${pipeline.id}' takes at most ${MAX_MORE_REFERENCES + 1} pictures` };
+    }
+    const led = pipeline.instruction
+      ? [pipeline.instruction, v.positive ? `Additional direction: ${v.positive}` : ''].filter((t) => t.trim() !== '').join(' ')
+      : v.positive;
+    const likeness = more.length > 0 && pipeline.kind === 'portrait'
+      ? ` ${more.map((_, i) => `<ref_image_${i + 1}>`).join(' and ')} show${more.length === 1 ? 's' : ''} the same person from other angles; use ${more.length === 1 ? 'it' : 'them'} for likeness only.`
+      : '';
+    const values = {
+      positive: `${led}${likeness}`, seed: common.seed, steps: v.steps, imageNames: [sourceImageName, ...more],
+      ...(pipeline.fixed ? { width: pipeline.fixed.width, height: pipeline.fixed.height } : {}),
+      filenamePrefix: common.filenamePrefix,
+      unetName: model.unetName, clipName: model.clipName, clipType: model.clipType, vaeName: model.vaeName,
+    };
+    return { ok: true, graph: buildFlux3Edit(values), values };
+  }
+
+  if (pipeline.template === 'hidreamo1') {
+    // HiDream-O1: real guidance, so the screened negative travels; the canvas is a trained size picked by aspect.
+    const values = {
+      positive, negative, seed: common.seed, steps: v.steps, ...HIDREAM_ASPECTS[v.aspect], filenamePrefix: common.filenamePrefix,
+      ckptName: model.ckptName, noiseScale: model.noiseScale,
+    };
+    return { ok: true, graph: buildHidreamO1(values), values };
   }
 
   if (pipeline.template === 'flux2' || pipeline.template === 'flux2edit' || pipeline.template === 'zimagecontrol') {

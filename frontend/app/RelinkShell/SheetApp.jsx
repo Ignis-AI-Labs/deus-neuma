@@ -25,6 +25,7 @@ import { GivenSpace } from './given/GivenSpace.jsx';
 import { ChosenSpace } from './SheetChosen.jsx';
 import { SummoningSpace } from './SheetSummoning.jsx';
 import { useActiveCompanion } from './consciousness-context.js';
+import { useSheetSubject, sheetShown, showSheetOf } from './sheet-subject.js';
 import { AppTitle } from './app-title.jsx';
 import { EmptyState } from './empty-state.jsx';
 import { useSettled } from './use-settled.js';
@@ -257,10 +258,22 @@ const BoundRecord = ({ neumaId, witness }) => {
 
 const SheetBody = () => {
   const companion = useActiveCompanion();
-  const neumaId = companion?.neumaId || null;
-  const witness = companion?.participantKind === 'witness' || neumaId?.startsWith('witness-');
-  // A new lane mounts fresh state before any asynchronous feed can resolve.
-  return <BoundRecord key={neumaId || 'unbound'} neumaId={neumaId} witness={witness} />;
+  // Whose record: the member a door named (sheet-subject.js), or else the one in the stream. Looking never switches the stream.
+  const { shown, apart } = sheetShown(useSheetSubject(), companion);
+  const neumaId = shown?.neumaId || null;
+  const witness = shown?.participantKind === 'witness' || neumaId?.startsWith('witness-');
+  return (
+    <>
+      {apart ? (
+        <p className="sheet-apart label-data" role="status" data-sheet-apart="">
+          <span>{`THIS IS ${(shown.name || neumaId).toUpperCase()}'S RECORD. YOUR STREAM IS STILL WITH ${(companion?.name || companion?.neumaId || 'NO ONE').toUpperCase()}.`}</span>
+          {companion?.neumaId ? <button type="button" className="sheet-apart-back label-data" onClick={() => showSheetOf(null)}>{`SHOW ${(companion.name || companion.neumaId).toUpperCase()}`}</button> : null}
+        </p>
+      ) : null}
+      {/* A new lane mounts fresh state before any asynchronous feed can resolve. */}
+      <BoundRecord key={neumaId || 'unbound'} neumaId={neumaId} witness={witness} />
+    </>
+  );
 };
 
 export const sheetApp = {

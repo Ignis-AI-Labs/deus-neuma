@@ -78,14 +78,17 @@ const seatsOf = (value, ownedLanes) => {
   if (value.length > SEATS_MAX) throw new Error(`the charter names at most ${SEATS_MAX} seats`);
   const seen = new Set();
   return value.map((seat) => {
-    if (!isObject(seat)) throw new Error('each seat is {laneId, dailyCap}');
+    if (!isObject(seat)) throw new Error('each seat is {laneId, dailyCap?}');
     const laneId = typeof seat.laneId === 'string' ? seat.laneId.trim() : '';
     if (!LANE_ID.test(laneId)) throw new Error(`seat "${seat.laneId}" is not a lawful lane id`);
     if (seen.has(laneId)) throw new Error(`seat ${laneId} is named twice`);
     seen.add(laneId);
     if (ownedLanes && !ownedLanes.includes(laneId)) throw new Error(`seat ${laneId} is not a being of this house`);
-    if (!isCount(seat.dailyCap, DAILY_CAP_MAX)) throw new Error(`seat ${laneId} needs a dailyCap from 1 to ${DAILY_CAP_MAX}`);
-    return Object.freeze({ laneId, dailyCap: seat.dailyCap });
+    // NO DAILY LIMIT BY DEFAULT (Design note, 2026-11-23: […]): a seat wakes as often as its
+    // work calls for unless a limit is set for it. null = none. PAUSE, quiet hours and the chain limit still hold.
+    const cap = seat.dailyCap ?? null;
+    if (cap !== null && !isCount(cap, DAILY_CAP_MAX)) throw new Error(`seat ${laneId}'s dailyCap is a whole number from 1 to ${DAILY_CAP_MAX}, or left out for no daily limit`);
+    return Object.freeze({ laneId, dailyCap: cap });
   });
 };
 
@@ -207,9 +210,9 @@ export const memberCharterInput = (prior, patch, laneId) => {
   const next = prior ? Object.fromEntries(KEPT.map((k) => [k, prior[k]])) : { allow: [], escalate: [], involvement: null };
   for (const k of MEMBER_KEYS) if (k !== 'seat' && patch[k] !== undefined) next[k] = patch[k];
   if (patch.seat !== undefined) {
-    if (patch.seat !== null && !isObject(patch.seat)) throw new Error('seat is {dailyCap} for your own seat, or null to leave the charter\'s seats');
+    if (patch.seat !== null && !isObject(patch.seat)) throw new Error('seat is {} for your own seat (add dailyCap for a daily limit), or null to leave the charter\'s seats');
     const others = (Array.isArray(next.seats) ? next.seats : []).filter((s) => s?.laneId !== laneId);
-    next.seats = patch.seat === null ? others : [...others, { laneId, dailyCap: patch.seat.dailyCap }];
+    next.seats = patch.seat === null ? others : [...others, { laneId, dailyCap: patch.seat.dailyCap ?? null }];
   }
   return next;
 };

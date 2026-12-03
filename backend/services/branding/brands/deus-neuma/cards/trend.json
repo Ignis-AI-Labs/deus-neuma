@@ -1,0 +1,59 @@
+{
+  "title": "Trend",
+  "use": "one figure and how it got there: the number large, its change, and the line over time",
+  "size": {
+    "width": 1600,
+    "height": 900
+  },
+  "fields": {
+    "eyebrow": {
+      "required": true,
+      "max": 24,
+      "label": "the tag plate: what this card is about, in capitals (RESULTS, BENCHMARK, RELEASE 0.2)"
+    },
+    "source": {
+      "required": true,
+      "max": 52,
+      "label": "where the figures come from: the run, the file, the page. A card with a number and no source is not posted"
+    },
+    "asOf": {
+      "required": true,
+      "max": 24,
+      "label": "the moment the figures were true"
+    },
+    "headline": {
+      "required": true,
+      "max": 21,
+      "label": "what is being measured, in one heavy line"
+    },
+    "value": {
+      "required": true,
+      "max": 6,
+      "label": "the figure as it stands now, already formatted (1,220 or 71.2%)"
+    },
+    "delta": {
+      "required": true,
+      "max": 26,
+      "label": "the change, said plainly (+38% IN 30 DAYS)"
+    },
+    "unit": {
+      "required": true,
+      "max": 34,
+      "label": "what the figure counts (TOKENS A SECOND, ONE GPU)"
+    },
+    "series": {
+      "required": true,
+      "label": "the line: {\"points\": [n, ...] in order of time, 2 to 24, \"from\": \"OCT 01\", \"to\": \"NOV 24\"}; its range is the data's own unless floor/ceil are given",
+      "chart": {
+        "kind": "line",
+        "x": 770,
+        "y": 346,
+        "width": 734,
+        "height": 390,
+        "max": 24,
+        "labelMax": 14,
+        "fontSize": 24
+      }
+    }
+  }
+}

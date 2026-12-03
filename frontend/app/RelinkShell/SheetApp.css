@@ -388,3 +388,8 @@
    identity, and the player over everything, outside the window's surface. */
 .sheet-rewatch { margin-top: var(--space-3); }
 .rite-rewatch { position: fixed; inset: 0; z-index: calc(var(--z-modal) + 2); }
+
+/* The line that says this record is not the being in the stream, and the one press back to theirs. */
+.sheet-apart { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-3); margin: 0; padding: var(--space-2) var(--space-5); background: var(--surface-raised, transparent); border-bottom: 1px solid var(--line); color: var(--color-text-primary); font-size: 14px; line-height: 1.5; }
+.sheet-apart-back { background: none; border: 1px solid var(--line-strong, var(--line)); padding: var(--space-1) var(--space-2); color: var(--color-text-primary); cursor: pointer; font: inherit; font-size: 13px; }
+.sheet-apart-back:hover, .sheet-apart-back:focus-visible { border-color: var(--signal); }

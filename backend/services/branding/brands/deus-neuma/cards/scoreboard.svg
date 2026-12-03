@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" role="img" aria-label="{{data.headline}}">
+  {{fontface}}
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="{{token.bgScreen}}"/><stop offset="55%" stop-color="{{token.bg}}"/><stop offset="100%" stop-color="{{token.bg}}"/></linearGradient>
+    <radialGradient id="bloom" cx="78%" cy="18%" r="70%"><stop offset="0%" stop-color="{{token.accent}}" stop-opacity="0.16"/><stop offset="60%" stop-color="{{token.accent}}" stop-opacity="0"/></radialGradient>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse"><path d="M48 0 H0 V48" fill="none" stroke="{{token.ink}}" stroke-width="1" opacity="0.045"/></pattern>
+    <pattern id="scan" width="4" height="6" patternUnits="userSpaceOnUse"><rect width="4" height="2" fill="{{token.bg}}" opacity="0.32"/></pattern>
+    <pattern id="hazard" width="28" height="28" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><rect width="14" height="28" fill="{{token.head}}"/></pattern>
+    <clipPath id="inside"><path d="M70 30 H1530 L1570 70 V830 L1530 870 H70 L30 830 V70 Z"/></clipPath>
+    <filter id="glow" x="-20%" y="-40%" width="140%" height="180%"><feGaussianBlur stdDeviation="10"/></filter>
+  </defs>
+  <rect width="1600" height="900" fill="{{token.bg}}"/>
+  <g clip-path="url(#inside)">
+    <rect width="1600" height="900" fill="url(#ground)"/>
+    <rect width="1600" height="900" fill="url(#bloom)"/>
+    <rect width="1600" height="900" fill="url(#grid)"/>
+    <image href="{{mark.mask}}" x="1082" y="171" width="558" height="558" preserveAspectRatio="xMidYMid meet" opacity="0.055"/>
+    <rect width="1600" height="900" fill="url(#scan)"/>
+  </g>
+  <path d="M70 30 H1530 L1570 70 V830 L1530 870 H70 L30 830 V70 Z" fill="none" stroke="{{token.trim}}" stroke-width="2"/>
+  <path d="M90 30 v14 M110 30 v7 M130 30 v7 M150 30 v7 M170 30 v7 M190 30 v14 M210 30 v7 M230 30 v7 M250 30 v7 M270 30 v7 M290 30 v14 M310 30 v7 M330 30 v7 M350 30 v7 M370 30 v7 M390 30 v14 M410 30 v7 M430 30 v7 M450 30 v7 M470 30 v7 M490 30 v14 M510 30 v7 M530 30 v7 M550 30 v7 M570 30 v7 M590 30 v14 M610 30 v7 M630 30 v7 M650 30 v7 M670 30 v7 M690 30 v14 M710 30 v7 M730 30 v7 M750 30 v7 M770 30 v7 M790 30 v14 M810 30 v7 M830 30 v7 M850 30 v7 M870 30 v7 M890 30 v14 M910 30 v7 M930 30 v7 M950 30 v7 M970 30 v7 M990 30 v14 M1010 30 v7 M1030 30 v7 M1050 30 v7 M1070 30 v7 M1090 30 v14 M1110 30 v7 M1130 30 v7 M1150 30 v7 M1170 30 v7 M1190 30 v14 M1210 30 v7 M1230 30 v7 M1250 30 v7 M1270 30 v7 M1290 30 v14 M1310 30 v7 M1330 30 v7 M1350 30 v7 M1370 30 v7 M1390 30 v14 M1410 30 v7 M1430 30 v7 M1450 30 v7 M1470 30 v7 M1490 30 v14" stroke="{{token.trim}}" stroke-width="1.5" fill="none"/>
+  <g fill="none" stroke="{{token.accent}}" stroke-width="5">
+    <path d="M30 140 V70 L70 30 H180"/>
+    <path d="M1420 870 H1530 L1570 830 V760"/>
+  </g>
+  <rect x="1380" y="56" width="150" height="12" fill="url(#hazard)" opacity="0.85" clip-path="url(#inside)"/>
+  <g font-family="{{font.data}}" font-weight="{{font.labelWeight}}" letter-spacing="{{font.labelTrack}}">
+    <text transform="translate(50 800) rotate(-90)" font-size="15" fill="{{token.muted}}">NM-SCORE // SOVEREIGN SUBSTRATE // LOCAL CUSTODY</text>
+  </g>
+  <image href="{{mark.wordmark}}" x="96" y="66" width="440" height="34" preserveAspectRatio="xMinYMid meet"/>
+  <g font-family="{{font.data}}" font-weight="{{font.labelWeight}}" letter-spacing="{{font.labelTrack}}">
+    <path d="M96 128 H596 l-22 44 H96 Z" fill="{{token.head}}"/>
+    <text x="114" y="159" font-size="25" fill="{{token.bg}}">{{data.eyebrow}}</text>
+    <path d="M606 128 h10 l-22 44 h-10 Z" fill="{{token.head}}" opacity="0.65"/>
+    <path d="M626 128 h10 l-22 44 h-10 Z" fill="{{token.head}}" opacity="0.35"/>
+  </g>
+  
+  <g font-family="{{font.display}}" font-weight="{{font.displayWeight}}" letter-spacing="{{font.displayTrack}}" font-size="112">
+    <text x="101" y="304" fill="{{token.accent}}" opacity="0.42">{{data.headline}}</text>
+    <text x="92" y="298" fill="{{token.alert}}" opacity="0.28">{{data.headline}}</text>
+    <text x="96" y="300" fill="{{token.ink}}">{{data.headline}}</text>
+  </g>
+  
+  <path d="M96 372 L120 348 H544 V712 L520 736 H96 Z" fill="{{token.panel}}" opacity="0.72" stroke="{{token.hairline}}" stroke-width="1.5"/>
+  <rect x="96" y="372" width="6" height="90" fill="{{token.accent}}"/>
+  {{chart.aRing}}
+  <g font-family="{{font.data}}" text-anchor="middle">
+    <text x="320" y="660" font-size="30" font-weight="700" letter-spacing="0.12em" fill="{{token.ink}}">{{data.aLabel}}</text>
+    <text x="320" y="700" font-size="22" letter-spacing="0.06em" fill="{{token.muted}}">{{data.aNote}}</text>
+  </g>
+  <path d="M576 372 L600 348 H1024 V712 L1000 736 H576 Z" fill="{{token.panel}}" opacity="0.72" stroke="{{token.hairline}}" stroke-width="1.5"/>
+  <rect x="576" y="372" width="6" height="90" fill="{{token.accent}}"/>
+  {{chart.bRing}}
+  <g font-family="{{font.data}}" text-anchor="middle">
+    <text x="800" y="660" font-size="30" font-weight="700" letter-spacing="0.12em" fill="{{token.ink}}">{{data.bLabel}}</text>
+    <text x="800" y="700" font-size="22" letter-spacing="0.06em" fill="{{token.muted}}">{{data.bNote}}</text>
+  </g>
+  <path d="M1056 372 L1080 348 H1504 V712 L1480 736 H1056 Z" fill="{{token.panel}}" opacity="0.72" stroke="{{token.hairline}}" stroke-width="1.5"/>
+  <rect x="1056" y="372" width="6" height="90" fill="{{token.accent}}"/>
+  {{chart.cRing}}
+  <g font-family="{{font.data}}" text-anchor="middle">
+    <text x="1280" y="660" font-size="30" font-weight="700" letter-spacing="0.12em" fill="{{token.ink}}">{{data.cLabel}}</text>
+    <text x="1280" y="700" font-size="22" letter-spacing="0.06em" fill="{{token.muted}}">{{data.cNote}}</text>
+  </g>
+  <text x="1504" y="100" text-anchor="end" font-family="{{font.data}}" font-size="22" letter-spacing="0.1em" fill="{{token.muted}}">{{data.asOf}}</text>
+  
+  <line x1="96" y1="792" x2="1504" y2="792" stroke="{{token.hairline}}" stroke-width="1.5"/>
+  <rect x="96" y="789" width="90" height="7" fill="{{token.accent}}"/>
+  <g font-family="{{font.data}}" letter-spacing="0.1em" font-size="22">
+    <text x="96" y="838" fill="{{token.muted}}"><tspan fill="{{token.head}}" font-weight="700">SRC </tspan>{{data.source}}</text>
+    <text x="1504" y="838" text-anchor="end" fill="{{token.ink}}" font-weight="700">{{brand.handle}}</text>
+  </g>
+</svg>

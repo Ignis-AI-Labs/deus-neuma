@@ -133,6 +133,7 @@ export const mountSilo = (silo, engineProfile = null, {
   witness = null,
   allocate = null,
   extraSections = [],
+  platformAddress = null,
   beingAddress = null,
   standing = 'full',
 } = {}) => {
@@ -150,7 +151,10 @@ export const mountSilo = (silo, engineProfile = null, {
   // done nothing wrong. But a silo that CLAIMS a seal must survive it: a
   // present-and-invalid seal is a forgery or a corruption, and either way the
   // artifact is not what it says it is.
-  const seal = verifySiloSeal(silo, { beingAddress: beingAddress || null });
+  const seal = verifySiloSeal(silo, {
+    platformAddress: platformAddress || null,
+    beingAddress: beingAddress || null,
+  });
   if (seal.sealed && !seal.ok) fail(`seal is present and invalid — ${seal.failures.join('; ')}`);
   const sealed = seal.sealed && seal.ok;
 

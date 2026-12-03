@@ -93,7 +93,7 @@ export const runWorkCommand = async ({ cmd, argText, connection, ground, runTurn
     const undone = restoreLatest(root);
     if (!undone.ok) return { known: true, ran: false, said: `nothing to undo in ${undone.undoDir}` };
     const said = describeUndo(undone);
-    const committed = commits.on ? commitUndo({ root, absPath: undone.path, being, said: said.split(' (snapshot')[0] }) : '';
+    const committed = commits.on ? await commitUndo({ root, absPath: undone.path, being, said: said.split(' (snapshot')[0] }) : '';
     return { known: true, ran: false, said: committed ? `${said}\n${committed}` : said };
   }
   if (cmd === 'check') return { known: true, ran: false, said: setCheck(checks, argText) };

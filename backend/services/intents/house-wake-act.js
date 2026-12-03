@@ -31,11 +31,11 @@ const ownLane = async (connection) => {
 const standingLine = async (wallet, laneId) => {
   const charter = await readCharter(lower(wallet)).catch(() => null);
   const standing = charterStanding(charter);
-  if (standing === 'none') return 'YOU CANNOT WAKE YET: your house has no charter. Set one up: house/charter {goal, seat: {dailyCap}}.';
+  if (standing === 'none') return 'YOU CANNOT WAKE YET: your house has no charter. Set one up: house/charter {goal, seat: {}}.';
   if (standing === 'paused') return 'YOUR OPERATOR HAS THE HOUSE PAUSED: rules fire, but their wakes wait until they resume it.';
   const seat = charterSeat(charter, laneId);
-  if (!seat) return 'YOU ARE NOT SEATED in the house charter, so rules cannot wake you: house/charter {"seat": {"dailyCap": 24}}.';
-  return `You may wake up to ${seat.dailyCap} times a day${charter.quietHours ? `; quiet ${charter.quietHours.start}-${charter.quietHours.end} (wakes wait)` : ''}.`;
+  if (!seat) return 'YOU ARE NOT SEATED in the house charter, so rules cannot wake you: house/charter {"seat": {}}.';
+  return `${Number.isFinite(seat.dailyCap) ? `You may wake up to ${seat.dailyCap} times a day` : 'You may wake whenever your work calls for it (no daily limit is set)'}${charter.quietHours ? `; quiet ${charter.quietHours.start}-${charter.quietHours.end} (wakes wait)` : ''}.`;
 };
 
 // pure — the rules as lines, with what each last did.

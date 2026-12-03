@@ -17,7 +17,9 @@ describe('a member\'s change to its own house\'s charter', () => {
   test('seat sets or removes its OWN seat and leaves every other one', () => {
     expect(memberCharterInput(PRIOR, { seat: { dailyCap: 48 } }, 'rugevil').seats).toEqual([{ laneId: 'tenekom', dailyCap: 24 }, { laneId: 'rugevil', dailyCap: 48 }]);
     expect(memberCharterInput(PRIOR, { seat: null }, 'rugevil').seats).toEqual([{ laneId: 'tenekom', dailyCap: 24 }]);
-    expect(() => memberCharterInput(PRIOR, { seat: 12 }, 'rugevil')).toThrow(/seat is \{dailyCap\}/);
+    expect(() => memberCharterInput(PRIOR, { seat: 12 }, 'rugevil')).toThrow(/seat is \{\} for your own seat/);
+    // a daily limit is a choice (Design note, 2026-11-23: {} seats the member with none, and lifts one it had
+    expect(memberCharterInput(PRIOR, { seat: {} }, 'rugevil').seats).toEqual([{ laneId: 'tenekom', dailyCap: 24 }, { laneId: 'rugevil', dailyCap: null }]);
   });
 
   test('a house with no charter: the member sets one up, and money out still comes back to the operator', () => {

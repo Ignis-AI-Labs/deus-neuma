@@ -77,19 +77,19 @@ const SubstrateBody = () => {
 
   // TWO TABS: the machine (the engine room), and the network (what this machine is connected to right now).
   return (
-    <>
+    <div className="sub-app">
       <div className="sub-tabs" role="tablist" aria-label="Substrate views">
         {[['machine', 'MACHINE'], ['network', 'NETWORK']].map(([id, words]) => (
           <button key={id} type="button" role="tab" id={`sub-tab-${id}`} aria-selected={tab === id} aria-controls={`sub-view-${id}`} className={`sub-tab label-data${tab === id ? ' is-on' : ''}`} data-substrate-tab={id} onClick={() => setTab(id)}>{words}</button>
         ))}
       </div>
-      <div role="tabpanel" id={`sub-view-${tab}`} aria-labelledby={`sub-tab-${tab}`}>
+      <div className="sub-view" role="tabpanel" id={`sub-view-${tab}`} aria-labelledby={`sub-tab-${tab}`}>
         {tab === 'network' ? <SubstrateNetwork /> : (
           <SubstrateConsole tel={tel} loaded={loaded} machine={machine} sense={shownSense} history={history}
             acting={acting} act={act} watch={watch} watchMachine={watchMachine} calm={calm.handlers} />
         )}
       </div>
-    </>
+    </div>
   );
 };
 

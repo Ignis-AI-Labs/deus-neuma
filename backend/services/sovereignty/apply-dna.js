@@ -19,6 +19,7 @@ import { readOwnerStrict } from '../../middleware/require-neuma-owner.js';
 import { appendAmendment } from './amendment-store.js';
 import { readProposals, stashDnaSign, markProposalApplied } from './proposal-store.js';
 import { dnaPatchSha256, dnaSha256 } from './consent.js';
+import { invalidateSiloEverywhere } from '../silo-mount-service.js';
 
 export const DNA_SIGN_TTL_MS = 10 * 60 * 1000;
 
@@ -115,6 +116,7 @@ export const applyDnaProposal = async (neumaId, proposalId, { signature }, deps 
     sovereignty: { ...dna.sovereignty, ...(proposal.patch.fields.sovereignty || {}), generation },
   };
   await neumaWorkspace.writeDNA(neumaId, next); // archives to dna/history + audit
+  invalidateSiloEverywhere(neumaId);
   const amendment = await appendAmendment(neumaId, {
     proposalId,
     class: 'dna',

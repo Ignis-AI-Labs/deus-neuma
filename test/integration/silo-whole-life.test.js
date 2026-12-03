@@ -7,6 +7,8 @@
  * ceiling is shown refusing the same layer. The digest is the one it always was, so every kept manifest still verifies.
  */
 import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import crypto from 'node:crypto';
 import process from 'node:process';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
@@ -24,8 +26,12 @@ beforeAll(async () => {
   previousKey = process.env.DNA_ENCRYPTION_KEY;
   process.env.DNA_ENCRYPTION_KEY = 'silo-whole-life-key-long-enough-for-real';
   resetWorkspaceCryptoKey();
-  // Not /tmp: on this machine /tmp is memory, and this lane is tens of MB.
-  root = await fs.mkdtemp('/var/tmp/silo-whole-life-');
+  // Prefer /var/tmp on hosts where /tmp is tmpfs; fall back to os.tmpdir() when /var/tmp is read-only.
+  try {
+    root = await fs.mkdtemp('/var/tmp/silo-whole-life-');
+  } catch {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'silo-whole-life-'));
+  }
   setWorkspacesRoot(root);
   await workspace.create(NEUMA);
   await workspace.writeNeumaDEK(NEUMA, 'd'.repeat(64));
@@ -43,7 +49,7 @@ afterAll(async () => {
   if (previousKey === undefined) delete process.env.DNA_ENCRYPTION_KEY;
   else process.env.DNA_ENCRYPTION_KEY = previousKey;
   resetWorkspaceCryptoKey();
-  await fs.rm(root, { recursive: true, force: true });
+  if (root) await fs.rm(root, { recursive: true, force: true });
 });
 
 describe('a being whose conversations are past 32 MB still opens a new sitting', () => {

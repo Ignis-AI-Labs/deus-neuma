@@ -58,7 +58,16 @@ describe('what a charter can never say', () => {
   });
   test('an act is never both allowed and escalated', () => refuse({ allow: ['web/web_fetch'], escalate: ['web/web_fetch'] }, /both/));
   test('a seat must be a being of this house', () => refuse({}, /not a being of this house/, { ownedLanes: ['optio-lane'] }));
-  test('a seat needs a daily cap', () => refuse({ seats: [{ laneId: 'optio-lane' }] }, /dailyCap/));
+  // NO DAILY LIMIT BY DEFAULT (Design note, 2026-11-23: a seat named without one wakes as its work calls; a limit, when set, is 1 to 48
+  test('a seat without a daily cap has no daily limit', () => {
+    expect(normalizeCharter({ ...base(), seats: [{ laneId: 'optio-lane' }, { laneId: 'scribe-lane', dailyCap: 3 }] }).seats)
+      .toEqual([{ laneId: 'optio-lane', dailyCap: null }, { laneId: 'scribe-lane', dailyCap: 3 }]);
+  });
+  test('a daily cap, when set, is a whole number from 1 to 48', () => {
+    refuse({ seats: [{ laneId: 'optio-lane', dailyCap: 0 }] }, /dailyCap/);
+    refuse({ seats: [{ laneId: 'optio-lane', dailyCap: 49 }] }, /dailyCap/);
+    refuse({ seats: [{ laneId: 'optio-lane', dailyCap: 2.5 }] }, /dailyCap/);
+  });
   test('a seat is named once', () => refuse({ seats: [{ laneId: 'a', dailyCap: 1 }, { laneId: 'a', dailyCap: 2 }] }, /twice/));
   test('no seats, no charter', () => refuse({ seats: [] }, /at least one seat/));
   test('no goal, no charter', () => refuse({ goal: '  ' }, /goal/));

@@ -50,6 +50,11 @@ data/network/
 data/ram-keeper.lock
 # Chat watches (chat-watch.js) — which conversation waits on what; machine-local state.
 data/watches/
+# Generated 3D work: concept packages (concept-sheet/) and Tripo jobs (tripo/) — pictures and models, never source.
+data/concept/
+data/model3d/
+# Runtime LP signer nonces when tests use a repo-relative workspace root
+lp-nonces/
 # Run records + delivery manifests name beings and wallets — local, like arenas
 data/team-runs/
 data/team-deliveries/

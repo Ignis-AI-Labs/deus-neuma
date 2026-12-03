@@ -28,6 +28,8 @@ export const cardGallery = async (brand, wallet) => {
   const others = brands.map((b) => b.brand).filter((b) => b !== brand);
   const names = [...new Set([...shared, ...own.map((d) => d.name)])].sort();
   const otherOwn = new Map(await Promise.all(others.map(async (b) => [b, new Set((await listDesigns(b, wallet)).map((d) => d.name))])));
+  // A company that retired a shared card does not draw it (card-set.js): it is not one of the companies this card looks like.
+  const otherRetired = new Map(await Promise.all(others.map(async (b) => [b, new Set(await readRetired(b, wallet))])));
 
   const cards = [];
   for (const name of names) {
@@ -37,6 +39,7 @@ export const cardGallery = async (brand, wallet) => {
     for (const other of others) {
       // Another company draws this card type only if it is shared or that company designed one.
       if (!shared.includes(name) && !otherOwn.get(other).has(name)) continue;
+      if (otherRetired.get(other).has(name) && !otherOwn.get(other).has(name)) continue;
       const theirs = await loadTemplate(name, { brand: other, wallet });
       if (!theirs.ok) continue;
       const score = mine.source === 'shared' && theirs.source === 'shared' ? 1 : layoutLikeness(mine.svg, theirs.svg);

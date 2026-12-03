@@ -46,30 +46,16 @@ const boundedOptions = (input = {}) => {
   return options;
 };
 
-const stringMetrics = (value, field) => {
-  let utf8Bytes = 0;
-  let jsonBytes = 2;
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code >= 0xd800 && code <= 0xdbff) {
-      const next = value.charCodeAt(index + 1);
-      if (next < 0xdc00 || next > 0xdfff) {
-        throw new Error(`${field} contains an unpaired surrogate`);
-      }
-      index += 1;
-      utf8Bytes += 4;
-      jsonBytes += 4;
-    } else if (code >= 0xdc00 && code <= 0xdfff) {
-      throw new Error(`${field} contains an unpaired surrogate`);
-    } else {
-      utf8Bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : 3;
-      if (code === 0x22 || code === 0x5c || code === 0x08 || code === 0x09
-        || code === 0x0a || code === 0x0c || code === 0x0d) jsonBytes += 2;
-      else if (code <= 0x1f) jsonBytes += 6;
-      else jsonBytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : 3;
-    }
+const MAX_INT = Number.MAX_SAFE_INTEGER;
+
+const encodeValidatedString = (value, field, maxBytes, needJsonBytes) => {
+  if (!value.isWellFormed()) throw new Error(`${field} contains an unpaired surrogate`);
+  if (maxBytes < MAX_INT && (value.length * 3 > maxBytes || value.length > maxBytes)) {
+    if (Buffer.byteLength(value, 'utf8') > maxBytes) return null;
   }
-  return { utf8Bytes, jsonBytes };
+  const encoded = JSON.stringify(value);
+  const jsonBytes = needJsonBytes ? Buffer.byteLength(encoded, 'utf8') : encoded.length;
+  return { encoded, jsonBytes };
 };
 
 const reflectContainer = (value, field) => {
@@ -132,28 +118,33 @@ const rejection = (policy, value, field) => {
 
 // `emit` receives the canonical text in order, a whole token at a time (null: walk only). The hash is fed as the
 // walk goes, so hashing never builds the whole text as one string.
-const inspectPlainData = (root, input, emit) => {
+const inspectPlainData = (root, input, emit, collectContainers = false) => {
   const options = boundedOptions(input);
+  const boundedOutput = options.maxOutputBytes < MAX_INT;
   const stack = [{ kind: 'value', value: root, depth: 0, field: options.field }];
   const active = new WeakSet();
   const observed = new WeakSet();
-  const containers = [];
+  const containers = collectContainers ? [] : null;
   let scheduledNodes = 1;
   let outputBytes = 0;
   const append = (text, bytes = text.length) => {
-    if (bytes > options.maxOutputBytes - outputBytes) {
-      throw new Error(`${options.field} exceeds the plain-data UTF-8 output limit`);
+    if (boundedOutput) {
+      if (bytes > options.maxOutputBytes - outputBytes) {
+        throw new Error(`${options.field} exceeds the plain-data UTF-8 output limit`);
+      }
+      outputBytes += bytes;
     }
-    outputBytes += bytes;
     if (emit) emit(text);
   };
-  const appendQuoted = (value, bytes, suffix = '') => {
-    if (bytes + suffix.length > options.maxOutputBytes - outputBytes) {
-      throw new Error(`${options.field} exceeds the plain-data UTF-8 output limit`);
+  const appendEncoded = (encoded, bytes, suffix = '') => {
+    if (boundedOutput) {
+      if (bytes + suffix.length > options.maxOutputBytes - outputBytes) {
+        throw new Error(`${options.field} exceeds the plain-data UTF-8 output limit`);
+      }
+      outputBytes += bytes + suffix.length;
     }
-    outputBytes += bytes + suffix.length;
     if (emit) {
-      emit(JSON.stringify(value));
+      emit(encoded);
       if (suffix) emit(suffix);
     }
   };
@@ -168,19 +159,17 @@ const inspectPlainData = (root, input, emit) => {
       continue;
     }
     if (frame.kind === 'key') {
-      appendQuoted(frame.value, frame.jsonBytes, ':');
+      appendEncoded(frame.encoded, frame.jsonBytes, ':');
       continue;
     }
     const { value, depth, field } = frame;
     if (depth > options.maxDepth) throw new Error(`${field} exceeds the plain-data depth limit`);
     if (value === null) append('null');
     else if (typeof value === 'string') {
-      const metrics = stringMetrics(value, field);
-      if (metrics.utf8Bytes > options.maxStringBytes) {
-        throw new Error(`${field} exceeds the plain-data string limit`);
-      }
+      const checked = encodeValidatedString(value, field, options.maxStringBytes, boundedOutput);
+      if (!checked) throw new Error(`${field} exceeds the plain-data string limit`);
       rejection(options.rejectString, value, field);
-      appendQuoted(value, metrics.jsonBytes);
+      appendEncoded(checked.encoded, checked.jsonBytes);
     } else if (typeof value === 'boolean') append(value ? 'true' : 'false');
     else if (typeof value === 'number') {
       if (!Number.isFinite(value)) throw new Error(`${field} must be a finite JSON number`);
@@ -195,7 +184,7 @@ const inspectPlainData = (root, input, emit) => {
       const reflected = reflectContainer(value, field);
       observed.add(value);
       active.add(value);
-      containers.push({ value, field });
+      if (containers) containers.push({ value, field });
       scheduledNodes += reflected.entries.length;
       if (scheduledNodes > options.maxNodes) {
         throw new Error(`${options.field} exceeds the plain-data node limit`);
@@ -205,12 +194,10 @@ const inspectPlainData = (root, input, emit) => {
       }
       const entries = reflected.array ? reflected.entries : reflected.entries.map((entry) => {
         const keyField = `${field}.${entry.key}`;
-        const metrics = stringMetrics(entry.key, `${field} key`);
-        if (metrics.utf8Bytes > options.maxKeyBytes) {
-          throw new Error(`${field} contains an oversized JSON key`);
-        }
+        const checked = encodeValidatedString(entry.key, `${field} key`, options.maxKeyBytes, boundedOutput);
+        if (!checked) throw new Error(`${field} contains an oversized JSON key`);
         rejection(options.rejectKey, entry.key, keyField);
-        return { ...entry, field: keyField, jsonBytes: metrics.jsonBytes };
+        return { ...entry, field: keyField, encoded: checked.encoded, jsonBytes: checked.jsonBytes };
       }).sort((left, right) => left.key < right.key ? -1 : left.key > right.key ? 1 : 0);
       append(reflected.array ? '[' : '{');
       stack.push({ kind: 'leave', value });
@@ -224,7 +211,7 @@ const inspectPlainData = (root, input, emit) => {
           field: reflected.array ? `${field}[${index}]` : entry.field,
         });
         if (!reflected.array) {
-          stack.push({ kind: 'key', value: entry.key, jsonBytes: entry.jsonBytes });
+          stack.push({ kind: 'key', encoded: entry.encoded, jsonBytes: entry.jsonBytes });
         }
         if (index > 0) stack.push({ kind: 'token', text: ',' });
       }
@@ -274,7 +261,7 @@ export const canonicalAuthoritySha256 = (
 export const isSha256 = (value) => typeof value === 'string' && SHA256.test(value);
 
 export const deepFreezePlainData = (value, options = {}) => {
-  const { containers } = inspectPlainData(value, options, null);
+  const { containers } = inspectPlainData(value, options, null, true);
   for (let index = containers.length - 1; index >= 0; index -= 1) {
     const container = containers[index];
     try {

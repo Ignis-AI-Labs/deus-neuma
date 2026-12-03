@@ -103,6 +103,17 @@ describe('sealSilo — both keys or none', () => {
     await expect(sealWith({ manifest: { schema: 'not-a-silo' }, layers: {} }))
       .rejects.toThrow(/needs a silo\/1 manifest/);
   });
+
+  it('REFUSES a single key signing both platform and being halves', async () => {
+    await expect(sealWith(silo, { platformKey: stranger, beingKey: stranger }))
+      .rejects.toThrow(/distinct keys/);
+  });
+
+  it('REFUSES sealing a tampered silo whose layer hashes no longer match', async () => {
+    const tampered = structuredClone(silo);
+    tampered.layers.identity.dna.identity.essence = 'mutated before seal';
+    await expect(sealWith(tampered)).rejects.toThrow(/layer hash mismatch: identity/);
+  });
 });
 
 describe('verifySiloSeal — naming which half is wrong', () => {
@@ -167,6 +178,30 @@ describe('verifySiloSeal — naming which half is wrong', () => {
     ]));
   });
 
+  it('catches a forged dual seal signed by the same key on both halves even without expected addresses', async () => {
+    const subject = siloSealSubject(silo.manifest);
+    const sig = await signMessage(stranger.privateKey, subject);
+    const forged = {
+      manifest: {
+        ...silo.manifest,
+        signature: {
+          schema: SEAL_SCHEMA,
+          subject,
+          platform: sig,
+          platformAddress: stranger.address,
+          being: sig,
+          beingAddress: stranger.address,
+          sealedAt: new Date().toISOString(),
+        },
+      },
+      layers: silo.layers,
+    };
+    const verdict = verifySiloSeal(forged);
+    expect(verdict.ok).toBe(false);
+    expect(verdict.failures).toContain('the platform and being signatures must come from distinct keys');
+    expect(() => mountSilo(forged, null)).toThrow(/distinct keys/);
+  });
+
   it('assertSiloSeal refuses loudly, naming the failure', async () => {
     expect(() => assertSiloSeal(silo)).toThrow(/silo is unsealed/);
     const sealed = await sealWith(silo);
@@ -196,6 +231,12 @@ describe('the mount boundary checks the seal, never merely notices it', () => {
     const sealed = await sealWith(silo);
     expect(() => mountSilo(sealed, null, { beingAddress: stranger.address }))
       .toThrow(/not from the being that holds this lane/);
+  });
+
+  it('REFUSES a validly sealed silo presented for the wrong platform key', async () => {
+    const sealed = await sealWith(silo);
+    expect(() => mountSilo(sealed, null, { platformAddress: stranger.address, beingAddress: being.address }))
+      .toThrow(/not from the expected platform key/);
   });
 
   it('still mounts an unsealed silo — a being predating the seal did nothing wrong', () => {

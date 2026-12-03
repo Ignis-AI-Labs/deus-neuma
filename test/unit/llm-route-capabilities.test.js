@@ -4,6 +4,10 @@
  * observed on the wire, never through a mock.
  */
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import process from 'node:process';
 import http from 'http';
 import { GENERATED_PROVIDERS } from '../../backend/services/provider-catalog-data.js';
 import {
@@ -13,12 +17,18 @@ import {
 
 let server;
 let base;
+let tmp;
+let previousVisionPath;
 let propsHits = 0;
 let modelHits = 0;
 let stallProps = false;
 let barePropsMode = false;
 
 beforeAll(async () => {
+  previousVisionPath = process.env.NEUMA_VISION_PATH;
+  tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'neuma-route-vision-'));
+  process.env.NEUMA_VISION_PATH = path.join(tmp, 'vision.json');
+  await fs.writeFile(process.env.NEUMA_VISION_PATH, '{"enabled":true}\n');
   server = http.createServer((req, res) => {
     if (req.url === '/props') {
       propsHits += 1;
@@ -57,7 +67,13 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${server.address().port}`;
 });
 
-afterAll(() => server?.close());
+afterAll(async () => {
+  server?.closeAllConnections();
+  if (server?.listening) await new Promise((resolve) => server.close(resolve));
+  if (previousVisionPath === undefined) delete process.env.NEUMA_VISION_PATH;
+  else process.env.NEUMA_VISION_PATH = previousVisionPath;
+  if (tmp) await fs.rm(tmp, { recursive: true, force: true });
+});
 
 const route = () => ({ provider: 'llama-server', endpoint: base, apiKey: '', model: 'test-vl' });
 

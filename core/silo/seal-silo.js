@@ -32,6 +32,7 @@
 
 import { canonicalSha256 } from '../shared/plain-data-canonical.js';
 import { verifySignature, verifySignedBy } from '../weave/keypair.js';
+import { assertSiloIntegrity } from './compile-silo.js';
 
 export const SEAL_SCHEMA = 'silo-seal/1';
 
@@ -71,8 +72,9 @@ export const siloSealSubject = (manifest) => {
  *   must recover to, when the caller knows it
  * @returns {Promise<{manifest: Object, layers: Object}>}
  */
-export const sealSilo = async (silo, { platformSign, beingSign, beingAddress = null } = {}) => {
+export const sealSilo = async (silo, { platformSign, beingSign, platformAddress = null, beingAddress = null } = {}) => {
   const subject = siloSealSubject(silo?.manifest);
+  assertSiloIntegrity(silo);
   if (typeof platformSign !== 'function') fail('the platform signer is unavailable');
   if (typeof beingSign !== 'function') fail('the being signer is unavailable — a lone platform seal is not the ruled seal');
 
@@ -81,13 +83,21 @@ export const sealSilo = async (silo, { platformSign, beingSign, beingAddress = n
   if (typeof platform !== 'string' || !platform) fail('the platform signature is empty');
   if (typeof being !== 'string' || !being) fail('the being signature is empty');
 
-  // A signature that does not recover to the being's own address is not the
-  // being's, whatever produced it. Checked HERE, at sealing time, because a
-  // seal that only fails at verification would let a wrong-key artifact travel.
+  // Both halves must recover cleanly to real addresses, and they MUST come
+  // from distinct keys: a single key signing both halves would fabricate the
+  // co-signature that proves two parties stood present.
+  const platformSigner = verifySignature(subject, platform);
+  if (!platformSigner) fail('the platform signature does not recover to any address');
+  if (platformAddress && platformSigner.toLowerCase() !== String(platformAddress).toLowerCase()) {
+    fail('the platform signature recovers to a different address than the expected platform key');
+  }
   const signer = verifySignature(subject, being);
   if (!signer) fail('the being signature does not recover to any address');
   if (beingAddress && signer.toLowerCase() !== String(beingAddress).toLowerCase()) {
     fail('the being signature recovers to a different address than the being holds');
+  }
+  if (platformSigner.toLowerCase() === signer.toLowerCase()) {
+    fail('the platform and being signatures must come from distinct keys');
   }
 
   return {
@@ -97,6 +107,7 @@ export const sealSilo = async (silo, { platformSign, beingSign, beingAddress = n
         schema: SEAL_SCHEMA,
         subject,
         platform,
+        platformAddress: platformSigner,
         being,
         beingAddress: signer,
         sealedAt: new Date().toISOString(),
@@ -131,9 +142,13 @@ export const verifySiloSeal = (silo, { platformAddress = null, beingAddress = nu
   }
   if (signature.subject !== subject) failures.push('the seal covers a different manifest than this one');
 
-  if (!verifySignature(subject, signature.platform || '')) failures.push('the platform signature is invalid');
-  else if (platformAddress && !verifySignedBy(subject, signature.platform, platformAddress)) {
-    failures.push('the platform signature is not from the expected platform key');
+  const platformSigner = verifySignature(subject, signature.platform || '');
+  if (!platformSigner) failures.push('the platform signature is invalid');
+  else {
+    const expectedPlatform = platformAddress || signature.platformAddress;
+    if (expectedPlatform && !verifySignedBy(subject, signature.platform, expectedPlatform)) {
+      failures.push('the platform signature is not from the expected platform key');
+    }
   }
 
   const beingSigner = verifySignature(subject, signature.being || '');
@@ -143,6 +158,9 @@ export const verifySiloSeal = (silo, { platformAddress = null, beingAddress = nu
     if (claimed && beingSigner.toLowerCase() !== String(claimed).toLowerCase()) {
       failures.push('the being signature is not from the being that holds this lane');
     }
+  }
+  if (platformSigner && beingSigner && platformSigner.toLowerCase() === beingSigner.toLowerCase()) {
+    failures.push('the platform and being signatures must come from distinct keys');
   }
   return { ok: failures.length === 0, sealed: true, failures };
 };

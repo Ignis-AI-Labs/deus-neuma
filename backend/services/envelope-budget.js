@@ -92,8 +92,9 @@ export const sessionTailBudgetFor = ({ contextWindow = null, otherSectionTokens 
  * reports overflow — the platform may not paraphrase or truncate a self.
  */
 export const UNSHEDDABLE = Object.freeze([
-  'fallback', 'identity', 'genesis', 'soul',
+  'fallback', 'identity', 'trueName', 'genesis', 'soul', 'silo',
   'birth', // the CORE standing's birth facts — they carry the resonance canary
+  'sealedIdentity', 'firstUtterance', 'commitments', 'boundaries', // witness seat CORE
   'grounding', 'present', 'session', 'closing', 'currentTurn',
   'groundProtocol', // coding authority cannot outlive the rules supplied with it
 ]);

@@ -326,7 +326,8 @@ export const draftFromCharter = (charter, lanes) => ({
     ...(charter?.seats ?? []).map((s) => s.laneId),
   ].map((id) => {
     const seat = charter?.seats?.find((s) => s.laneId === id);
-    return [id, { on: Boolean(seat), cap: String(seat?.dailyCap ?? 3) }];
+    // A daily limit is off unless it is turned on for that member (Design note, 2026-11-23; the number is kept ready for when it is.
+    return [id, { on: Boolean(seat), limit: Number.isFinite(seat?.dailyCap), cap: String(seat?.dailyCap ?? 24) }];
   })),
   quietOn: Boolean(charter?.quietHours),
   quietStart: charter?.quietHours?.start ?? '22:00',
@@ -351,7 +352,7 @@ export const draftFromCharter = (charter, lanes) => ({
 export const charterFromDraft = (draft) => ({
   goal: draft.goal.trim(),
   linesOfWork: lines(draft.linesOfWork),
-  seats: Object.entries(draft.seats).filter(([, s]) => s.on).map(([laneId, s]) => ({ laneId, dailyCap: Number(s.cap) })),
+  seats: Object.entries(draft.seats).filter(([, s]) => s.on).map(([laneId, s]) => (s.limit ? { laneId, dailyCap: Number(s.cap) } : { laneId })),
   quietHours: draft.quietOn ? { start: draft.quietStart, end: draft.quietEnd } : null,
   cadence: draft.cadenceOn ? { everyHours: Number(draft.cadenceHours) } : null,
   delegation: { teamPlans: draft.teamPlans, maxMembers: Number(draft.maxMembers), maxSteps: Number(draft.maxSteps), maxProgrammeRuns: Number(draft.maxProgrammeRuns ?? 3) },
@@ -371,7 +372,7 @@ export const charterLines = (charter, names) => [
   { label: 'LINES OF WORK', value: charter.linesOfWork?.length ? charter.linesOfWork.join(' · ') : 'none named' },
   {
     label: 'MAY WAKE',
-    value: charter.seats.map((s) => `${nameOf(names, s.laneId)} — up to ${s.dailyCap} a day`).join(' · '),
+    value: charter.seats.map((s) => `${nameOf(names, s.laneId)} — ${Number.isFinite(s.dailyCap) ? `up to ${s.dailyCap} a day` : 'no daily limit'}`).join(' · '),
   },
   { label: 'QUIET HOURS', value: charter.quietHours ? `${charter.quietHours.start} to ${charter.quietHours.end}, nothing wakes` : 'none' },
   { label: 'OPTIO REVIEW', value: charter.cadence ? `every ${charter.cadence.everyHours} hours` : 'no regular review' },

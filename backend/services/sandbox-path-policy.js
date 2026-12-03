@@ -135,7 +135,7 @@ const holds = (target, place) => segmentsBelow(target, place) !== null;
  * @returns {string|null} the refusal, or null when the write is the being's own work
  */
 export const laneStateWriteReason = (filePath, { grounds = [], lanes = [], walls = platformWriteWalls() } = {}) => {
-  const walled = platformWallWriteReason(filePath, walls);
+  const walled = platformWallWriteReason(filePath, walls, process.platform, { repoGateBases: [...lanes, ...grounds] });
   if (walled) return walled;
   const target = wallSpelling(filePath);
   const ownLanes = lanes.map(wallSpelling);
