@@ -64,6 +64,7 @@ import { spendNewsFor } from './treasury/spend-news.js';
 import { markSpendsTold } from './treasury/spend-records.js';
 import { recordSectionDrift } from './section-drift.js';
 import { markTurnHead } from './turn-timing-probe.js';
+import { readTurnLimpReflex } from './substrate-pulse.js';
 import {
   sectorSectionFor,
   houseSeatSection as _houseSeatSection,
@@ -252,6 +253,7 @@ export const assembleTurnPrompt = async ({
     if (!visitor && !platformOnly && !connection._benchmarkControls) armTurnResearch(connection, turnText);
     const researchBearing = visitor ? '' : researchModeSection(connection);
     const sovereigntyKnock = visitor ? '' : [gatewayText, operatorNotice.text].filter(Boolean).join('\n\n');
+    const proprioception = liveBeing ? readTurnLimpReflex() : '';
     // THE SHED LADDER runs at finalize (turn-envelope.js): what the window cannot hold sheds by declared law, identity CORE never.
     // The ladder's own verdict is kept: what shed rides the composition event
     // (the operator is told), and a benchmark's receipt reads sent/shed from
@@ -259,7 +261,7 @@ export const assembleTurnPrompt = async ({
     let envelopeDecision = null;
     const finalized = finalizeTurnEnvelope({
       baseSections, expressionInvite, positionMap, cmoBriefing, csoBriefing, cloBriefing, cosBriefing, cfoBriefing, croBriefing, caoBriefing, companyLine, voiceSitting, planBearing, researchBearing,
-      sovereigntyKnock, housePost, walletNews: walletNews.text, replyKnock, contextWindow: turnCapabilities?.contextWindow, neumaId: companion?.neumaId,
+      sovereigntyKnock, housePost, walletNews: walletNews.text, replyKnock, proprioception, contextWindow: turnCapabilities?.contextWindow, neumaId: companion?.neumaId,
       voiceRite: !visitor && companion?.neumaId && !(voiceEntries || []).length ? VOICE_RITE_OFFER : '',
       speechBriefing,
       onDecision: (decision) => { envelopeDecision = decision; },

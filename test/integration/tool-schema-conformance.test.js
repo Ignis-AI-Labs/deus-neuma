@@ -20,7 +20,7 @@ import { FS_PRIMITIVE_TOOLS } from '../../backend/services/fs-primitives.js';
 import { WITNESS_CODING_TOOLS } from '../../backend/services/coding-tool-definitions.js';
 import { WITNESS_CONTEXT_TOOLS } from '../../backend/services/witness-tools.js';
 import { ACCESS_REQUEST_TOOL } from '../../backend/services/access-request-being-tools.js';
-import { SUBSTRATE_FACTS_TOOL } from '../../backend/services/substrate-facts-being-tool.js';
+import { SUBSTRATE_BEING_TOOLS } from '../../backend/services/substrate-facts-being-tool.js';
 import { TOOL_DOORS } from '../../backend/services/being-tool-surface.js';
 import { admitCall } from '../../backend/services/turn-catalog-gate.js';
 import { fitToolArgs } from '../../backend/services/tool-args-check.js';
@@ -35,7 +35,7 @@ const SEATS = {
   harness: { companion: { neumaId: 'harness-0a1b2c3d', participantKind: 'harness' }, walletAddress: WALLET, space: null },
   witness: { companion: { neumaId: 'witness-conformance', participantKind: 'witness' }, walletAddress: WALLET, space: null },
 };
-const LOCAL = { neuma: [...FS_PRIMITIVE_TOOLS, ...WITNESS_CODING_TOOLS, ACCESS_REQUEST_TOOL, SUBSTRATE_FACTS_TOOL, ...TOOL_DOORS],
+const LOCAL = { neuma: [...FS_PRIMITIVE_TOOLS, ...WITNESS_CODING_TOOLS, ACCESS_REQUEST_TOOL, ...SUBSTRATE_BEING_TOOLS, ...TOOL_DOORS],
   harness: [...FS_PRIMITIVE_TOOLS, ...WITNESS_CODING_TOOLS, ...TOOL_DOORS],
   witness: [...FS_PRIMITIVE_TOOLS, ...WITNESS_CODING_TOOLS, ...WITNESS_CONTEXT_TOOLS] };
 

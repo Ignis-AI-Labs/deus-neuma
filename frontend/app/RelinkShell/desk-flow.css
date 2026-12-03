@@ -4,9 +4,9 @@
 
 .desk-flow {
   position: absolute;
-  top: 38px; /* just under the status strip's register */
-  left: 24px;
-  right: 24px;
+  top: 38px; /* seals the bottom edge of the 38px status instrument bar */
+  left: 16px;
+  right: 16px;
   height: 1px;
   background: var(--line);
   z-index: var(--z-sticky); /* rides with the strip it reports on */

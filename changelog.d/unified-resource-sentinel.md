@@ -1,2 +1,0 @@
-Added
-- Neuma now coordinates directly with the workstation's unified hardware queue and sentinel (`rq`): it holds back model preflight and idle pool re-fits while another GPU benchmark or training job owns the card, automatically relights your standing focus model once a cooperatively parked queue finishes, and surfaces live RAM, VRAM, swap, thermal, PCIe AER, and emergency runaway-memory alerts on your desk without duplicate memory cards.

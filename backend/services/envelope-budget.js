@@ -110,6 +110,7 @@ export const SHED_LADDER = Object.freeze([
   'vitals',          // operator vessel digest
   'taste',           // accumulated image judgments
   'benchmark',       // measured-state self-knowledge
+  'proprioception',  // transient stride-limp reflex notice (empty when healthy)
   'housePost', 'replyKnock', 'expression',                 // knocks and invites
   'voiceRite',       // the first-seal offer — a threshold, not context
   'cmoOffice', 'csoOffice', 'cloOffice', 'cfoOffice', 'cosOffice', // office briefings

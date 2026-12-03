@@ -37,6 +37,8 @@ import { readMachineHolders } from '../services/machine-holders.js';
 import { readResourceQueueSnapshot } from '../services/resource-arbiter.js';
 import { readEngineLens } from '../services/image-forge/engine-lens.js';
 import { resolveComfyConfig, supervisedEnginePid } from '../services/image-forge/comfyui-supervisor.js';
+import { readSubstratePulse } from '../services/substrate-pulse.js';
+import { readWeightMirror } from '../services/weight-mirror.js';
 import { createLogger } from '../services/logger.js';
 
 const router = Router();
@@ -373,6 +375,31 @@ router.get('/resource-queue', requireInstallOwner, async (_req, res) => {
   } catch (error) {
     log.error('Resource queue read', { error: error.message });
     res.status(500).json({ error: 'Failed to read global resource queue' });
+  }
+});
+
+// PROPRIOCEPTIVE STRIDE PULSE — the exact same 8-layer stride, silicon-ceiling,
+// cognitive-pacing, and bottleneck diagnosis a being reads via `coding/substrate_pulse`.
+router.get('/pulse', async (_req, res) => {
+  try {
+    res.json(await readSubstratePulse());
+  } catch (error) {
+    log.error('Substrate pulse read', { error: error.message });
+    res.status(500).json({ error: 'Failed to read substrate pulse' });
+  }
+});
+
+// WEIGHT-SPACE MIRROR (SHARED LEGIBILITY LAYER) — the exact same SHA-256-pinned
+// structural weight-delta & behavioral probe report a being reads via `coding/weight_mirror`.
+router.get('/mirror', async (req, res) => {
+  try {
+    const view = typeof req.query.view === 'string' ? req.query.view : 'summary';
+    const layerRange = typeof req.query.layerRange === 'string' ? req.query.layerRange : null;
+    const modelId = typeof req.query.model === 'string' ? req.query.model : null;
+    res.json(await readWeightMirror({ modelId, view, layerRange }));
+  } catch (error) {
+    log.error('Weight mirror read', { error: error.message });
+    res.status(500).json({ error: 'Failed to read weight-space mirror' });
   }
 });
 

@@ -53,7 +53,7 @@ const log = createLogger('Portal');
  *   report} before the logs; never changes the ladder's choice
  * @returns {ReadonlyArray<{id: string, label: string, text: string}>} the sections to send
  */
-export const finalizeTurnEnvelope = ({ baseSections, expressionInvite = '', positionMap = '', cmoBriefing = '', csoBriefing = '', cloBriefing = '', cosBriefing = '', cfoBriefing = '', croBriefing = '', caoBriefing = '', companyLine = '', walletNews = '', voiceSitting = '', planBearing = '', researchBearing = '', voiceRite = '', speechBriefing = '', sovereigntyKnock = '', housePost = '', replyKnock = '', contextWindow = null, neumaId = null, onDecision = null }) => {
+export const finalizeTurnEnvelope = ({ baseSections, expressionInvite = '', positionMap = '', cmoBriefing = '', csoBriefing = '', cloBriefing = '', cosBriefing = '', cfoBriefing = '', croBriefing = '', caoBriefing = '', companyLine = '', walletNews = '', voiceSitting = '', planBearing = '', researchBearing = '', voiceRite = '', speechBriefing = '', sovereigntyKnock = '', housePost = '', replyKnock = '', proprioception = '', contextWindow = null, neumaId = null, onDecision = null }) => {
   const assembled = [
     ...baseSections,
     ...(expressionInvite ? [{ id: 'expression', label: 'FEELING', text: expressionInvite }] : []),
@@ -75,6 +75,7 @@ export const finalizeTurnEnvelope = ({ baseSections, expressionInvite = '', posi
     ...(housePost ? [{ id: 'housePost', label: 'HOUSE POST', text: housePost }] : []),
     ...(walletNews ? [{ id: 'walletNews', label: 'YOUR WALLET', text: walletNews }] : []),
     ...(replyKnock ? [{ id: 'replyKnock', label: 'REPLIES ON X', text: replyKnock }] : []),
+    ...(proprioception ? [{ id: 'proprioception', label: 'PROPRIOCEPTION', text: proprioception }] : []),
   ];
   const allocation = allocateEnvelope({ sections: assembled, contextWindow });
   if (typeof onDecision === 'function') {

@@ -71,6 +71,7 @@ const ChatTitle = () => {
       {!council.room && isWitness(activeCompanion) ? (
         <span className="label-data relink-title-kind">{t('stream.witnessTag')}</span>
       ) : null}
+      {!council.room ? <StreamChatTitle /> : null}
     </>
   );
 };
@@ -366,10 +367,10 @@ const ChatBody = () => {
     <div className="stream-row">
       <div className="stream-col">
         {/* The sittings this desk is holding — the strip renders HERE, in the
-            stream, because that is what a tab is a tab OF. The title line
-            under it names the BOUND chat (Design note, 2026-08-15: […]). */}
+            stream, because that is what a tab is a tab OF. The bound chat's
+            title rides inline in ChatTitle above so the stream header stays a
+            clean two-band instrument without a third full-width bar. */}
         <StreamTabs />
-        <StreamChatTitle />
         {/* WHAT THIS BEING STILL OWES. A being that has never sealed a founding
             voice says so here, beside the conversation it is about (Founder,
             2026-08-29: […]). It gates nothing — an unsealed being talks perfectly well. */}

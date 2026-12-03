@@ -35,6 +35,7 @@ import { verifySignature, verifySignedBy } from '../weave/keypair.js';
 import { assertSiloIntegrity } from './compile-silo.js';
 
 export const SEAL_SCHEMA = 'silo-seal/1';
+export const PLATFORM_ATTESTATION_SCHEMA = 'silo-compile-attestation/1';
 
 const fail = (message) => {
   throw new Error(`silo seal refused: ${message}`);
@@ -57,6 +58,67 @@ export const siloSealSubject = (manifest) => {
     createdAt: manifest.createdAt,
     layerHashes,
   });
+};
+
+/**
+ * Attest one compiled silo with the installation's local platform signing key
+ * when the being's own password-protected key is locked at rest. Never claims
+ * `SEAL_SCHEMA` (`signature` stays null until both keys sign); instead stamps
+ * `manifest.platformAttestation` so `mountSilo` cryptographically verifies that
+ * this installation compiled and hashed every layer. impure through platformSign.
+ */
+export const attestSiloCompile = async (silo, { platformSign, platformAddress = null, now = null } = {}) => {
+  const subject = siloSealSubject(silo?.manifest);
+  assertSiloIntegrity(silo);
+  if (typeof platformSign !== 'function') fail('the platform signer is unavailable');
+  const signature = await platformSign(subject);
+  if (typeof signature !== 'string' || !signature) fail('the platform signature is empty');
+  const signer = verifySignature(subject, signature);
+  if (!signer) fail('the platform signature does not recover to any address');
+  if (platformAddress && signer.toLowerCase() !== String(platformAddress).toLowerCase()) {
+    fail('the platform signature recovers to a different address than the expected platform key');
+  }
+  return {
+    manifest: {
+      ...silo.manifest,
+      platformAttestation: {
+        schema: PLATFORM_ATTESTATION_SCHEMA,
+        subject,
+        signature,
+        platformAddress: signer,
+        attestedAt: now || silo.manifest.createdAt || new Date().toISOString(),
+      },
+    },
+    layers: silo.layers,
+  };
+};
+
+/**
+ * Verify a platform compile attestation on a silo manifest. Pure.
+ */
+export const verifySiloPlatformAttestation = (silo, { platformAddress = null } = {}) => {
+  const att = silo?.manifest?.platformAttestation;
+  if (!att) return { ok: false, attested: false, failures: ['silo has no platform attestation'] };
+  const failures = [];
+  if (att.schema !== PLATFORM_ATTESTATION_SCHEMA) {
+    failures.push(`platform attestation schema is not ${PLATFORM_ATTESTATION_SCHEMA}`);
+  }
+  let subject;
+  try {
+    subject = siloSealSubject(silo.manifest);
+  } catch (error) {
+    return { ok: false, attested: true, failures: [error.message] };
+  }
+  if (att.subject !== subject) failures.push('the platform attestation covers a different manifest than this one');
+  const signer = verifySignature(subject, att.signature || '');
+  if (!signer) failures.push('the platform attestation signature is invalid');
+  else {
+    const expected = platformAddress || att.platformAddress;
+    if (expected && !verifySignedBy(subject, att.signature, expected)) {
+      failures.push('the platform attestation is not from the expected platform key');
+    }
+  }
+  return { ok: failures.length === 0, attested: true, platformAddress: signer || null, failures };
 };
 
 /**

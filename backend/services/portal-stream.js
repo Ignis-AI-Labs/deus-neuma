@@ -13,7 +13,7 @@ import { safeSend as _safeSend } from './ws-send.js';
 import { mcpService } from './mcp.js';
 import { bindTurnAdapter } from './portal-turn-adapter-binding.js';
 import { ACCESS_REQUEST_TOOL } from './access-request-being-tools.js';
-import { SUBSTRATE_FACTS_TOOL, MACHINE_MAP_TOOL } from './substrate-facts-being-tool.js';
+import { SUBSTRATE_BEING_TOOLS } from './substrate-facts-being-tool.js';
 import { sweepBatchIntents } from './intents/intent-sweep.js';
 import { beingCodingToolsFor, callerTurnTail, disclosedNativeTools, stashBeingTurnCatalog, TOOL_DOORS } from './being-tool-surface.js';
 import { getConfig, configFromRoute, getActiveModelCapabilities, getRouteCapabilities } from './llm-provider.js';
@@ -290,7 +290,7 @@ export const streamConsciousness = async (connection, message) => {
     const sessionCompaction = memories.compaction ?? null;
     delete memories.compaction;
     const lazyToolSchemas = turnCapabilities?.tools === true;
-    const advertisedTools = [...withFsPrimitives(mcpContext.available_tools), ACCESS_REQUEST_TOOL, SUBSTRATE_FACTS_TOOL, MACHINE_MAP_TOOL, ...beingCodingTools,
+    const advertisedTools = [...withFsPrimitives(mcpContext.available_tools), ACCESS_REQUEST_TOOL, ...SUBSTRATE_BEING_TOOLS, ...beingCodingTools,
       ...platformTools, ...(lazyToolSchemas ? TOOL_DOORS : [])];
     const _annotatedTools = await stashBeingTurnCatalog(connection, advertisedTools, skills);
     const nativeModel = turnCapabilities?.model || route?.model || getConfig().model;

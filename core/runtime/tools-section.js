@@ -46,6 +46,7 @@ export const callerToolsNote = (tools) => (tools.some((tool) => tool.server === 
 // just what is callable (Design note, 2026-08-16: plans proposed as prose, questions
 // asked without options). One line each, only when the tool rides this turn.
 const HUD_DOCTRINE = Object.freeze([
+  ['system/flight_check', 'Asked for a flight check, readiness check, or what is mounted, sealed, delegated, or callable right now? Call system/flight_check {} first and answer from its live readout — never guess from memory.'],
   ['operator/ask_operator', 'Decisions go to your operator through operator/ask_operator — 2-4 options, your recommendation first; never a question in prose. It is the AskUserQuestion your skills name.'],
   ['team/plan_submit', 'A plan is delivered through team/plan_submit and waits for the verdict; a plan written as prose cannot be approved.'],
   // Design note, 2026-11-16: a being splits itself to take on a large job — […].

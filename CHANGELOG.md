@@ -6,6 +6,41 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.203] - 2026-12-03
+
+Notes: `docs/operations/release-notes-0.1.203.md`.
+
+### Added
+
+- **Models & Research — Investigative Deductive, Abductive & Forensic Reasoning:** Research mode now asks up front what scope and evidence matter to you, searches primary scientific and technical indexes (OpenAlex, arXiv, Crossref, Europe PMC, GitHub) alongside general search with provider content moderation off, applies multi-level deductive and abductive investigative reasoning with balanced skepticism, and saves every finished report as both Markdown and PDF with a clickable table of contents, verified inline citations, and a structured bottom source index; backed by 230 multi-hop deductive, concealed-truth abductive, false-lead control, and raw CSV/log/document forensic benchmarks (`investigative-deductive-100`, `investigative-abductive-100`, `investigative-raw-30`).
+- **NITE & Identity Silo — Local Platform Signing Key & All Seven Layers:** Issued an encrypted installation-local platform silo signing key (`platform-silo-key.js`) that attests every compiled silo locally and co-signs persistent `silo-seal/1` dual seals (`silo/seal.json`) whenever a being's wallet is unlocked; promoted `silo/1` compilation to carry all seven contract layers (`identity`, `memory`, `delegation`, `skills`, `voice`, `refinement`, `proof`) with zero deferred layers, added live `SILO & SEALS` and `DELEGATION` readouts to `system/flight_check` (wired directly in the Tool HUD), and added `SEAL ON THIS COMPUTER` to the NITE house standing table.
+- **Substrate & Proprioception — Live Substrate Pulse, Limp Reflex & Weight-Space Mirror:** Added `coding/substrate_pulse` and `coding/weight_mirror` (read-only) for sovereign beings alongside `GET /api/v1/substrate/pulse` and `GET /api/v1/substrate/mirror` pinned by `sharedReportSha256`, reporting per-phase token speed (`thinking` / `answer` / `tool` `tok/s`), Roofline silicon bandwidth ceiling %, cognitive pacing ratios, KV/prefix-cache/contention/PCIe root-cause classification, a zero-when-healthy volatile-tail Limp Reflex that preserves full KV prefix cache hits on healthy turns, and a 64-layer Weight-Space Mirror comparing tuned local weights against their base model.
+- **Substrate & Hardware — Unified Workstation Queue & Sentinel Coordination:** Neuma now coordinates directly with the workstation's unified hardware queue and sentinel (`rq`): it holds back model preflight and idle pool re-fits while another GPU benchmark or training job owns the card, automatically relights your standing focus model once a cooperatively parked queue finishes, and surfaces live RAM, VRAM, swap, thermal, PCIe AER, and emergency runaway-memory alerts on your desk without duplicate memory cards.
+- **House Orchestration — Direct Standing Lines Between Housemates:** Your Chief of Staff and housemates can message each other on persistent `LINE WITH <NAME>` chats with no chat open and no charter required; messages wake the recipient in the background and return answers to the originating chat or standing line while respecting house `PAUSE`, per-member reach rules, six-bounce idle rests, and operator approval gates.
+- **Voice — Tuned CSM-1B Checkpoint Support:** Added `CSM_MODEL_DIR` checkpoint override support in `voice-engines/csm/csm_stream.py` (documented in `voice-engines/csm/server.py`) so tuned `model.safetensors` voice checkpoints load directly into the CSM-1B streaming engine with zero runtime overhead and `58.4 ms` `p95` first-audio latency.
+- **Marketing & Brand Cards — Chart Cards & Wide/Tall Redesign:** Cards now render data-checked bar rankings, trend lines, and dials across redesigned wide (`1600×900` for X) and tall (`1080×1920` for vertical feeds) `Results`, `Trend`, `Scoreboard`, and `Drop` templates with source attribution and a dedicated `card-design` skill.
+- **Images, Video & 3D — HiDream-O1, Vertical Storyboard Videos & Tripo 3D:** Added `HiDream-O1` ~4 MP text-to-image (MIT license), single-card-approved `1080×1920` narrated vertical storyboard video production with pre-flight scene validation, and an optional off-by-default `Tripo 3D` connection (`Settings › API › 3D models`) as a fallback alongside the local 3D pipeline.
+
+### Changed
+
+- **Models & Inference — Qwen3.8-27B-Neuma-T7 Across All GPU Tiers:** Promoted `Qwen3.8-27B-Neuma-T7` (`IgnisAILabs/Qwen3.8-27B-Neuma-T7-GGUF`) as the default recommended local model across every graphics card tier from 12 GB up (`Q6_K` on 48 GB+, `IQ4_XS` on 32 GB, `IQ3_M` on 16–24 GB, and `IQ3_XXS` on 12 GB), improving raw-data forensics, concealed-truth abduction, coding accuracy, and median thinking speed.
+- **Images — FLUX 3 Image Klein Default Pipelines:** Migrated every image and portrait pipeline that previously ran on FLUX.2 onto `FLUX 3 Image Klein`, supporting multi-reference likeness portraits and up to three-image edits.
+- **House Charter — Opt-In Daily Wake Limit:** A member's daily wake limit is now off unless explicitly enabled via the charter's `DAILY LIMIT` switch, while `PAUSE` and quiet hours continue to hold.
+
+### Fixed
+
+- **Desk & Stream — Unified Top HUD Bar & Stream Heading:** Aligned the Explorer rail cleanly beneath the 38px top HUD instrument strip so its vertical border and void fill never cut through status readouts, moved the active chat's title and start timestamp inline into the stream window bar, gave header controls a uniform 22px height with a roster-switcher chevron, and fixed the tab strip's duplicate live dot, `+ TAB` wrapping, active top cap, and folder ground tag sizing.
+- **Desk Windows — Substrate Scrolling & Non-Switching Record Views:** Restored vertical scrolling under the `SUBSTRATE` window's `MACHINE` and `NETWORK` tabs, and kept the active stream bound when opening another housemate's `RECORD` sheet from `HOUSE`.
+- **Documents & Brand Cards — PDF Pipe Resilience & Chart Previews:** Fixed chart-card sample previews so chart templates can be previewed and saved cleanly, excluded retired shared-card companies from similarity lists, and guarded PDF report rendering against early headless Chromium DevTools pipe closure.
+
+### Removed
+
+- **Images — Archived FLUX.2 Klein:** Archived `FLUX.2 klein` text-to-image and editing pipelines out of the active pipeline list while keeping existing weights untouched on disk.
+
+### Security
+
+- **Research & Web Ingress — Fail-Closed HTTPS & Prompt-Injection Stripping:** Enforced HTTPS-only research fetches, URL hygiene, magic-byte binary rejection, and hidden DOM prompt-injection stripping while keeping explicit tool denials and web-off settings fail-closed.
+
 ## [0.1.199] - 2026-12-01
 
 Notes: `docs/operations/release-notes-0.1.199.md`.

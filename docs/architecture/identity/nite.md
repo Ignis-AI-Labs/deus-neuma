@@ -13,10 +13,14 @@ bet, and it is why the forge was retired on 2026-08-24
 > **This file is generated against real imports, not memory.**
 > `node scripts/map-nite.mjs` prints the live map.
 > `node scripts/map-nite.mjs --check` fails if this document has drifted from it.
-> Re-measured 2026-12-03: **327 files**, 57,602 lines, **22 engine**,
-> **5 retired**. The engine and the retired forge did not move; the 1 new file since 2026-11-29
-> is `backend/services/resource-arbiter.js` (unified workstation hardware queue coordination),
-> reached through the serving supervisor. On 2026-11-29 it read 326 files, 57,263 lines, 22 engine,
+> Re-measured 2026-12-03: **335 files**, 59,199 lines, **22 engine**,
+> **5 retired**. All 7 contract layers (`identity`, `memory`, `delegation`, `skills`, `voice`,
+> `refinement`, `proof`) now compile with zero deferred layers, backed by the installation-local
+> platform silo signing key (`backend/services/platform-silo-key.js`), skill registry (`skill-service.js` /
+> `core/skills/*`), and birth/custody proof readers (`core/birth/birth-setup-state.js`,
+> `core/wallet/keypair-custody.js`) in Ring 2; earlier on 2026-12-03 it read 327 files, 57,602 lines,
+> 22 engine, 5 retired (`backend/services/resource-arbiter.js` reached through the serving supervisor).
+> On 2026-11-29 it read 326 files, 57,263 lines, 22 engine,
 > 5 retired; the 9 new files then were foundation
 > and reached files pulled in by the serving gate (`slot-router.js`), the epistemic core
 > (`core/epistemic/*`), and workspace helpers. On 2026-11-23 it read 317 files, 55,310 lines, 22 engine,
@@ -57,7 +61,7 @@ bet, and it is why the forge was retired on 2026-08-24
 
 ## The shape, in plain terms
 
-A being's identity is kept in a **silo** — a sealed box with five drawers. When
+A being's identity is kept in a **silo** — a sealed box with seven drawers. When
 the being is about to speak, the platform **mounts** the silo: opens the box,
 checks every drawer's hash, checks the seal, and lays the contents out as prompt
 sections in an order the model can read. The being speaks. Nothing was trained,
@@ -66,10 +70,10 @@ different model.
 
     COMPILE            SEAL                MOUNT                   ASSEMBLE
     gather the      two signatures       verify · resolve       lay the sections
-    five layers  →  over the layer   →   the engine · fit    →   into the prompt
+    seven layers →  over the layer   →   the engine · fit    →   into the prompt
     and hash them   hashes               to the window           the model sees
 
-**The five drawers** — identity · memory · voice · refinement · proof. Each is
+**The seven drawers** — identity · memory · delegation · skills · voice · refinement · proof. Each is
 canonically hashed on its own, so a tampered drawer is caught without opening
 the rest.
 
@@ -103,9 +107,9 @@ identity work, never as plumbing.
 
 | File | What it does |
 |---|---|
-| `core/silo/compile-silo.js` | gathers the five layers and hashes each one |
+| `core/silo/compile-silo.js` | gathers all seven layers and hashes each one |
 | `core/silo/session-tool-text.js` | before a fresh compile, recovers legacy tool-chip previews split mid-emoji (display text only — speech and identity still cross the strict validator) |
-| `core/silo/seal-silo.js` | the dual seal — `sealSilo`, `verifySiloSeal`; refuses a lone platform seal by name |
+| `core/silo/seal-silo.js` | the dual seal + local platform compile attestation — `sealSilo`, `verifySiloSeal`, `attestSiloCompile`, `verifySiloPlatformAttestation`; refuses a lone platform seal as `silo-seal/1` by name |
 | `core/silo/mount-silo.js` | the socket — verify integrity → verify seal → resolve profile → bundle → budget → driver. `unmountSilo` re-derives every hash and voids the signature |
 | `backend/services/silo-mount-service.js` | the host side — engine profile, per-sitting cache, `mountForTurn` |
 

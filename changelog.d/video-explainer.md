@@ -1,3 +1,0 @@
-Added
-- A house member can now make a finished short video for TikTok from a storyboard. It writes the scenes (what is said, what is shown, and a few big words), and the app renders a picture for each scene, animates it, speaks the lines in the member's own voice, sets the words on screen as captions, and cuts one vertical 1080x1920 video ready to post. You approve one card for the whole video.
-- A storyboard that cannot be filmed is refused before you are asked anything, with the scene and the fix named: a line too long for one scene, a picture the content rules refuse, or a model that is not installed yet.

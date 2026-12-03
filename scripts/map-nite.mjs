@@ -54,6 +54,8 @@ export const ENGINE = Object.freeze([
 /** RING 2 — what the engine stands on. Owned elsewhere; NITE is a caller. */
 export const FOUNDATION = Object.freeze([
   'core/workspace/', 'core/weave/', 'core/shared/', 'core/identity/',
+  'core/skills/', 'core/wallet/', 'core/birth/birth-setup-state.js',
+  'backend/services/platform-silo-key.js', 'backend/services/skill-service.js',
   'backend/services/llm-', 'backend/services/provider-', 'backend/services/serving-',
   'backend/services/llama-server-supervisor.js', 'backend/services/model-catalog.js',
   'backend/services/substrate-', 'backend/services/served-model-truth.js',

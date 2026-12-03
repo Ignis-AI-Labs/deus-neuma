@@ -16,7 +16,15 @@ import { readMachineHolders } from './machine-holders.js';
 import { shapeMachineHolders } from './machine-holders-shape.js';
 import { supervisedEnginePid } from './image-forge/comfyui-supervisor.js';
 import { lineageEvidenceFor } from './model-catalog.js';
+import {
+  SUBSTRATE_PULSE_TOOL,
+  WEIGHT_MIRROR_TOOL,
+  isProprioceptionTool,
+  handleProprioceptionTool,
+} from './proprioception-being-tools.js';
 import { createLogger } from './logger.js';
+
+export { SUBSTRATE_PULSE_TOOL, WEIGHT_MIRROR_TOOL };
 
 const log = createLogger('SubstrateFacts');
 
@@ -43,16 +51,28 @@ export const MACHINE_MAP_TOOL = Object.freeze({
   inputSchema: Object.freeze({ type: 'object', properties: Object.freeze({}), additionalProperties: false }),
 });
 
+export const SUBSTRATE_BEING_TOOLS = Object.freeze([
+  SUBSTRATE_FACTS_TOOL,
+  MACHINE_MAP_TOOL,
+  SUBSTRATE_PULSE_TOOL,
+  WEIGHT_MIRROR_TOOL,
+]);
+
 const bareName = (match) => match.toolName || String(match.tool || '').replace(/^coding\//, '');
 export const isSubstrateFactsTool = (match) =>
-  bareName(match) === SUBSTRATE_FACTS_TOOL.name || bareName(match) === MACHINE_MAP_TOOL.name;
+  bareName(match) === SUBSTRATE_FACTS_TOOL.name
+  || bareName(match) === MACHINE_MAP_TOOL.name
+  || isProprioceptionTool(match);
 
 /**
  * The live serving facts for a being — observation only, no gate beyond the
  * lane itself. Impure (reads the claim, the catalog, the health probe).
  * @returns {Promise<{tool: string, status: string, content: string}>}
  */
-export const handleSubstrateFactsTool = async (ws, connection, match = null) => {
+export const handleSubstrateFactsTool = async (ws, connection, match = null, args = {}) => {
+  if (match && isProprioceptionTool(match)) {
+    return handleProprioceptionTool(match, args);
+  }
   if (match && bareName(match) === MACHINE_MAP_TOOL.name) {
     try {
       return { tool: 'coding/machine_map', status: 'ok', content: shapeMachineHolders(await readMachineHolders({ enginePid: supervisedEnginePid() })) };

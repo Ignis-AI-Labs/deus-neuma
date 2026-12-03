@@ -1,2 +1,0 @@
-Added
-- Tripo 3D, a new connection that starts off, and a place for your own Tripo key in Settings, API, 3D models. With both set, a concept image, or up to four views of it, can go to Tripo and come back as a textured 3D model, a game mesh with quads, and a rigged character if you ask. Every model spends your Tripo credits, and the files come straight back to your data folder. The local 3D pipeline stays the default; Tripo is the fallback for a model it cannot yet get right.

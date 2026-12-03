@@ -43,6 +43,7 @@ import { attStatus } from '../AttunementHost/attunement-client.js';
 import { loadStanding } from './nite-client.js';
 import { systemStages, ELSEWHERE } from './nite-view.js';
 import { NiteRoster } from './NiteRoster.jsx';
+import { BIRTH_SEALED_EVENT } from './seal-events.js';
 import { getRoster } from '../../utils/companion-data.js';
 import { isWitness } from './house-members.js';
 import { WitnessAttunementNotice } from '../AttunementHost/WitnessAttunementNotice.jsx';
@@ -108,7 +109,12 @@ const NiteBody = () => {
     setRite(BLANK_RITE); setNotice(null);
     refresh();
     refreshStanding();
-    return () => { live.current = false; };
+    const onBirthSealed = () => { refreshStanding(); refresh(); };
+    window.addEventListener(BIRTH_SEALED_EVENT, onBirthSealed);
+    return () => {
+      live.current = false;
+      window.removeEventListener(BIRTH_SEALED_EVENT, onBirthSealed);
+    };
   }, [refresh, refreshStanding, neumaId]);
 
   // THE ASK — the answer is shown as it ARRIVES, never as a finished page

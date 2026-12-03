@@ -141,7 +141,10 @@ export const BeingSwitcher = () => {
         aria-expanded={open}
         onClick={toggle}
       >
-        {(activeCompanion?.name || activeCompanion?.neumaId || 'WHO').toUpperCase()}
+        <span>{(activeCompanion?.name || activeCompanion?.neumaId || 'WHO').toUpperCase()}</span>
+        <svg className="being-switcher-caret" width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
+          <path d="M1.5 2.75 L4 5.25 L6.5 2.75" fill="none" stroke="currentColor" strokeWidth="1.2" />
+        </svg>
       </button>
       {open ? (
         <div className="cham being-switcher-pop" role="menu" aria-label="Switch being">

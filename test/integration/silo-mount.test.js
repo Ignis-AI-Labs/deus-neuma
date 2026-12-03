@@ -174,7 +174,9 @@ describe('the mount accounts for itself (#37 self-reference)', () => {
     // subsystem.
     expect(driver.account.schema).toBe('silo/1');
     expect(driver.account.layers).toEqual([...SILO_LAYERS]);
-    expect(driver.account.deferred).toEqual(['delegation', 'skills']);
+    expect(driver.account.deferred).toEqual([]);
+    expect(driver.account.skillsSummary).toEqual({ installed: 0, acquired: 0 });
+    expect(driver.account.delegationSummary).toMatchObject({ openTasks: 0, hasPlan: false });
     expect(driver.account.engine).toBe('qwen3.8-27b');
     expect(driver.account.contextWindow).toBe(262_144);
     // Every layer's hash is nameable — the being can prove its own integrity.

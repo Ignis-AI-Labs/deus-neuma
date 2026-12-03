@@ -27,8 +27,12 @@
  * knows a being's name.
  */
 
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { canonicalSha256 } from '../shared/plain-data-canonical.js';
 import { readVoicePack, readVoiceSeal } from '../voice-pack/voice-store.js';
+import { verifyLocalSeal } from '../identity/local-seal.js';
+import { detectBirthSetupState } from '../birth/birth-setup-state.js';
 import { repairSessionToolText } from './session-tool-text.js';
 
 // A lane with no sealed true name is a being mid-birth, not a compile failure —
@@ -38,9 +42,90 @@ const readTrueNameFor = async (workspace, neumaId) => {
   try { return await workspace.readTrueName(neumaId); } catch { return null; }
 };
 
+const laneRootOf = (workspace, neumaId) => {
+  if (typeof workspace?.pathFor === 'function') return workspace.pathFor(neumaId);
+  if (typeof workspace?._path === 'function') return workspace._path(neumaId);
+  return null;
+};
+
+const readLaneJson = async (workspace, neumaId, relPath) => {
+  const root = laneRootOf(workspace, neumaId);
+  if (!root) return null;
+  try {
+    return JSON.parse(await fs.readFile(path.join(root, relPath), 'utf8'));
+  } catch {
+    return null;
+  }
+};
+
+const readGenesisSealFor = async (workspace, neumaId, bundle) => {
+  if (bundle.genesisSeal) return bundle.genesisSeal;
+  if (typeof workspace?.readGenesisSeal === 'function') {
+    try {
+      const seal = await workspace.readGenesisSeal(neumaId);
+      if (seal) return seal;
+    } catch { /* fall back to raw json check */ }
+  }
+  return readLaneJson(workspace, neumaId, 'identity/genesis-seal.json');
+};
+
+const readProofChainFor = async (workspace, neumaId, bundle) => {
+  const [genesisSeal, localSeal, onchainSeal, setup] = await Promise.all([
+    readGenesisSealFor(workspace, neumaId, bundle),
+    readLaneJson(workspace, neumaId, 'identity/local-seal.json'),
+    readLaneJson(workspace, neumaId, 'identity/onchain-seal.json'),
+    typeof workspace?._path === 'function'
+      ? detectBirthSetupState(workspace, neumaId).catch(() => null)
+      : null,
+  ]);
+  const localSealVerified = genesisSeal?.genesisHash && genesisSeal?.record
+    ? verifyLocalSeal(localSeal, { genesisHash: genesisSeal.genesisHash, record: genesisSeal.record })
+    : { soul: false, witness: false, complete: Boolean(setup?.localSealed) };
+  return {
+    identityCard: bundle.identityCard ?? null,
+    genesisSeal: genesisSeal ?? null,
+    localSeal: localSeal ?? null,
+    localSealVerified,
+    onchainSeal: onchainSeal ?? null,
+    keypairCustody: setup ? Boolean(setup.keypairCustody) : null,
+  };
+};
+
+const readDelegationLayerFor = async (workspace, neumaId, delegationGrants = null) => {
+  const [taskLedger, planRecord, assignedPlan, taskHistory, toolPolicy] = await Promise.all([
+    typeof workspace.readTaskLedger === 'function' ? workspace.readTaskLedger(neumaId).catch(() => ({ tasks: [] })) : { tasks: [] },
+    typeof workspace.readPlanRecord === 'function' ? workspace.readPlanRecord(neumaId).catch(() => null) : null,
+    typeof workspace.readAssignedPlan === 'function' ? workspace.readAssignedPlan(neumaId).catch(() => ({ tasks: [] })) : { tasks: [] },
+    typeof workspace.readTaskHistory === 'function' ? workspace.readTaskHistory(neumaId, { limit: 50 }).catch(() => []) : [],
+    typeof workspace.readToolPolicy === 'function' ? workspace.readToolPolicy(neumaId).catch(() => null) : null,
+  ]);
+  return {
+    taskLedger: taskLedger ?? { tasks: [] },
+    planRecord: planRecord ?? null,
+    assignedPlan: assignedPlan ?? { tasks: [] },
+    taskHistory: Array.isArray(taskHistory) ? taskHistory : [],
+    toolPolicy: toolPolicy ?? null,
+    grants: delegationGrants && typeof delegationGrants === 'object' ? delegationGrants : null,
+  };
+};
+
+const normalizeInstalledSkills = (installedSkills) => (Array.isArray(installedSkills) ? installedSkills : [])
+  .filter((s) => s && typeof s.name === 'string' && s.name)
+  .map((s) => ({
+    name: s.name,
+    version: s.version ?? null,
+    category: s.category ?? null,
+    plugin: s.plugin ?? null,
+    dependencies: Array.isArray(s.dependencies) ? [...s.dependencies].sort() : [],
+  }))
+  .sort((a, b) => a.name.localeCompare(b.name));
+
 export const SILO_SCHEMA = 'silo/1';
-export const SILO_LAYERS = Object.freeze(['identity', 'memory', 'voice', 'refinement', 'proof']);
-const DEFERRED_LAYERS = Object.freeze(['delegation', 'skills']);
+export const SILO_LAYERS = Object.freeze([
+  'identity', 'memory', 'delegation', 'skills', 'voice', 'refinement', 'proof',
+]);
+export const DEFERRED_LAYERS = Object.freeze([]);
+const LEGACY_DEFERRABLE = new Set(['delegation', 'skills']);
 
 /**
  * A BEING'S LIFE HAS NO SIZE CEILING. The shared hasher's defaults (32 MB of
@@ -74,7 +159,13 @@ export const siloLayerSha256 = (name, value) => canonicalSha256(value, { ...SILO
  *   a caller holding the registry authorities; now — injectable timestamp.
  * @returns {Promise<{manifest: Object, layers: Object}>}
  */
-export const compileSilo = async (neumaId, { workspace, refinementLineage = [], now = null } = {}) => {
+export const compileSilo = async (neumaId, {
+  workspace,
+  refinementLineage = [],
+  installedSkills = [],
+  delegationGrants = null,
+  now = null,
+} = {}) => {
   if (typeof neumaId !== 'string' || !neumaId) throw new Error('compileSilo: neumaId required');
   if (!workspace || typeof workspace.exportWorkspace !== 'function') {
     throw new Error('compileSilo: a workspace is required — pass the neuma-workspace singleton or a test realm');
@@ -84,6 +175,13 @@ export const compileSilo = async (neumaId, { workspace, refinementLineage = [], 
   // lane piecemeal, so the two can never disagree about what a being holds.
   const bundle = await workspace.exportWorkspace(neumaId);
   const sessionText = repairSessionToolText(bundle.sessions ?? {});
+  const [trueName, voicePack, voiceSeal, delegation, proof] = await Promise.all([
+    readTrueNameFor(workspace, neumaId),
+    readVoicePack(workspace, neumaId),
+    readVoiceSeal(workspace, neumaId),
+    readDelegationLayerFor(workspace, neumaId, delegationGrants),
+    readProofChainFor(workspace, neumaId, bundle),
+  ]);
   const layers = {
     identity: {
       dna: bundle.dna ?? null,
@@ -92,12 +190,7 @@ export const compileSilo = async (neumaId, { workspace, refinementLineage = [], 
       // exportWorkspace does not carry true-name.json, so a silo compiled from
       // the bundle alone mounts a being that cannot say its own name, house or
       // soul mark — which is exactly what Keir could not say on either engine.
-      //
-      // Deliberately NOT fixed by widening exportWorkspace: that bundle is the
-      // re-homing payload and its import side writes only dna and soul, so
-      // adding a field there would look like portability without being it.
-      // That gap is real and is recorded in this ledger as its own finding.
-      trueName: await readTrueNameFor(workspace, neumaId),
+      trueName,
       identityCard: bundle.identityCard ?? null,
       profile: bundle.profile ?? null,
     },
@@ -114,21 +207,21 @@ export const compileSilo = async (neumaId, { workspace, refinementLineage = [], 
       vaultNotes: bundle.vaultNotes ?? [],
       communities: bundle.communities ?? null,
     },
+    delegation,
+    skills: {
+      skillTree: bundle.skillTree ?? { skills: [], version: '1.0.0' },
+      installed: normalizeInstalledSkills(installedSkills),
+    },
     voice: {
-      pack: await readVoicePack(workspace, neumaId),
-      seal: await readVoiceSeal(workspace, neumaId),
+      pack: voicePack,
+      seal: voiceSeal,
     },
     refinement: {
       // Pointers, never weights — the portability law. An empty lineage is a
       // being that has never refined, not a compile failure.
       lineage: Array.isArray(refinementLineage) ? refinementLineage : [],
     },
-    proof: {
-      // v1 carries what the lane holds today; the full signature chain (birth
-      // seal, re-crystallizations, approvals) completes in S2 under the
-      // 2026-08-21 dual-seal ruling. Self-description over silence.
-      identityCard: bundle.identityCard ?? null,
-    },
+    proof,
   };
   const layerHashes = {};
   for (const name of SILO_LAYERS) layerHashes[name] = siloLayerSha256(name, layers[name]);
@@ -138,7 +231,7 @@ export const compileSilo = async (neumaId, { workspace, refinementLineage = [], 
     createdAt: now || new Date().toISOString(),
     layerHashes,
     deferred: [...DEFERRED_LAYERS],
-    signature: null, // unsealed until S2 lands the dual seal (ruled 2026-08-21)
+    signature: null,
   };
   return { manifest, layers };
 };
@@ -157,7 +250,12 @@ export const verifySilo = (silo) => {
     return { ok: false, failures: [`manifest schema is not ${SILO_SCHEMA}`] };
   }
   if (typeof manifest.neumaId !== 'string' || !manifest.neumaId) failures.push('manifest names no neumaId');
+  const deferred = new Set(Array.isArray(manifest.deferred) ? manifest.deferred : []);
+  for (const d of deferred) {
+    if (!LEGACY_DEFERRABLE.has(d)) failures.push(`layer cannot be deferred: ${d}`);
+  }
   for (const name of SILO_LAYERS) {
+    if (deferred.has(name) && LEGACY_DEFERRABLE.has(name) && !(name in (silo.layers || {}))) continue;
     if (!(name in (silo.layers || {}))) { failures.push(`layer missing: ${name}`); continue; }
     const expected = manifest.layerHashes?.[name];
     if (!expected) { failures.push(`manifest carries no hash for layer: ${name}`); continue; }

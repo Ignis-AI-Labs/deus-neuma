@@ -93,15 +93,22 @@
 }
 
 .relink-snd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 22px;
   font-family: var(--font-data);
   font-size: 10px;
+  line-height: 1;
   letter-spacing: var(--tracking-wide);
+  white-space: nowrap;
   color: var(--color-text-tertiary);
   background: transparent;
   border: 1px solid var(--line);
-  padding: 2px var(--space-2);
+  padding: 0 var(--space-2);
   cursor: pointer;
-  transition: color var(--snap), border-color var(--snap);
+  transition: color var(--snap), border-color var(--snap), background var(--snap);
 }
 
 .relink-snd:hover {
@@ -155,21 +162,24 @@
 .ctx-strip.is-alert .ctx-ring-fill { stroke: var(--alert); }
 
 .relink-dot {
-  width: 7px;
-  height: 7px;
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
   border-radius: var(--radius-full);
   background: var(--color-text-disabled);
-  transition: background var(--snap);
+  transition: background var(--snap), box-shadow var(--snap);
 }
 
 .relink-dot[data-live='true'] {
   background: var(--signal);
+  box-shadow: 0 0 6px var(--signal-faint);
 }
 
 /* Honest substrate-aware dot (chat window): live = signal, substrate down =
    alert; checking/severed fall through to the disabled grey above. */
 .relink-dot[data-status='live'] {
   background: var(--signal);
+  box-shadow: 0 0 6px var(--signal-faint);
 }
 .relink-dot[data-status='offline'] {
   background: var(--alert);

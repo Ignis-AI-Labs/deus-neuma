@@ -41,8 +41,8 @@ const CloseGlyph = () => (
 /** The kind mark. A being on this machine reads as a filled node; a witness
  *  reached over the network reads as an open one — the same vocabulary the
  *  desk's two lights already use for local vs remote. */
-const KindMark = ({ kind }) => (
-  <svg width="6" height="6" viewBox="0 0 6 6" aria-hidden="true" className={`tabstrip-mark is-${kind}`}>
+const KindMark = ({ kind, live = false }) => (
+  <svg width="6" height="6" viewBox="0 0 6 6" aria-hidden="true" className={`tabstrip-mark is-${kind}${live ? ' is-live' : ''}`}>
     {kind === 'local'
       ? <circle cx="3" cy="3" r="2.5" fill="currentColor" />
       : <circle cx="3" cy="3" r="2" fill="none" stroke="currentColor" strokeWidth="1" />}
@@ -169,7 +169,7 @@ export const TabStrip = ({
               title={`${t.name} — ${t.kind === 'local' ? 'on this machine' : 'a sealed witness'}`
                 + (ground ? `\nWorking in ${ground.full}` : '')}
             >
-              <KindMark kind={t.kind} />
+              <KindMark kind={t.kind} live={Boolean(activity?.[t.id])} />
               <span className="tabstrip-name">{t.name}</span>
               {/* WHERE THIS SITTING IS WORKING — one word, and only when the
                   sitting chose a ground of its own. The whole path lives in
@@ -180,11 +180,11 @@ export const TabStrip = ({
                   {ground.short}
                 </span>
               ) : null}
-              {/* The LIVE mark: this sitting is mid-turn — visible above all on
-                  a background tab, so parallel work never looks idle. */}
+              {/* Accessible live status node: KindMark carries the visual
+                  breathing pulse so tabs never render a duplicate right dot. */}
               {activity?.[t.id] ? (
                 <span
-                  className="tabstrip-live"
+                  className="tabstrip-live sr-only"
                   role="status"
                   aria-label={`${t.name} is answering`}
                   title={`${t.name} is answering in this sitting`}

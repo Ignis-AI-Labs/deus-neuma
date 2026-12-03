@@ -68,7 +68,7 @@ export const GLOBAL_DEFAULTS = Object.freeze({
   // a being surface. The `.git` path stays hard-denied to the file tools
   // (never promptable), so no grant can route around this table.
   coding: {
-    allowed: ['sandbox_status', 'inspect', 'execute', 'substrate_facts', 'machine_map'],
+    allowed: ['sandbox_status', 'inspect', 'execute', 'substrate_facts', 'machine_map', 'substrate_pulse', 'weight_mirror'],
     denied: [],
     requireApproval: ['ground_git', 'ground_sync', 'sandbox_recover'],
   },

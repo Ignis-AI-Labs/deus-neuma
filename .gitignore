@@ -35,6 +35,7 @@ data/dna-cache/
 data/retired-masters.json
 data/.retired-masters-healed
 data/master-check.json
+data/platform-silo-key.json
 data/memory-store/
 data/temp/
 # Runtime logs (prefix/section drift, summon checks) — written by the running app, never source.

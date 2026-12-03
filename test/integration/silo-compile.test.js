@@ -40,6 +40,7 @@ beforeAll(async () => {
   silo = await compileSilo(BEING_A, {
     workspace,
     refinementLineage: [{ adapterId: 'aster-voice-1', baseModel: 'gemma-4-31b', artifactSha256: 'a'.repeat(64) }],
+    installedSkills: [{ name: 'sc-research', version: '1.0.0', category: 'research', dependencies: [] }],
     now: '2026-08-20T08:00:00.000Z',
   });
 });
@@ -65,9 +66,25 @@ describe('complete and keyed by id', () => {
     ]);
   });
 
-  test('v1 declares its own gaps inside the artifact', () => {
-    expect(silo.manifest.deferred).toEqual(['delegation', 'skills']);
+  test('carries all 7 contract layers with zero deferred gaps, and leaves raw compile signature null until signed', () => {
+    expect(SILO_LAYERS).toEqual(['identity', 'memory', 'delegation', 'skills', 'voice', 'refinement', 'proof']);
+    expect(silo.manifest.deferred).toEqual([]);
     expect(silo.manifest.signature).toBeNull();
+    expect(silo.layers.skills.installed).toEqual([
+      { name: 'sc-research', version: '1.0.0', category: 'research', plugin: null, dependencies: [] },
+    ]);
+    expect(silo.layers.delegation.taskLedger).toBeDefined();
+    expect(silo.layers.proof).toMatchObject({ keypairCustody: false });
+  });
+
+  test('backwards-verifies a legacy 5-layer silo/1 artifact that declared delegation & skills deferred', () => {
+    const legacy = structuredClone(silo);
+    delete legacy.layers.delegation;
+    delete legacy.layers.skills;
+    delete legacy.manifest.layerHashes.delegation;
+    delete legacy.manifest.layerHashes.skills;
+    legacy.manifest.deferred = ['delegation', 'skills'];
+    expect(verifySilo(legacy)).toEqual({ ok: true, failures: [] });
   });
 
   test('two beings compile DISTINCT silos — nothing keys off a name', async () => {

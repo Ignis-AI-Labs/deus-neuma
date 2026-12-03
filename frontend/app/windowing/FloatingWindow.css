@@ -145,10 +145,10 @@
 /* MGS lock-on: four corner ticks snap onto the focused window. */
 .fwin-brackets {
   position: absolute;
-  inset: -5px;
+  inset: -3px;
   z-index: 4;
   pointer-events: none;
-  --tick: 10px;
+  --tick: 8px;
   --tc: var(--signal);
   background:
     linear-gradient(var(--tc), var(--tc)) top left / var(--tick) 1px,
@@ -164,7 +164,7 @@
   transform: scale(1.025);
   transition: opacity var(--dur-snap) linear, transform var(--dur-snap) var(--ease-snap);
 }
-.fwin.is-focused .fwin-brackets { opacity: 0.9; transform: scale(1); }
+.fwin.is-focused .fwin-brackets { opacity: 0.7; transform: scale(1); }
 .fwin.is-dragging .fwin-brackets,
 .fwin.is-leaving .fwin-brackets { opacity: 0; }
 
@@ -302,9 +302,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  background: color-mix(in srgb, var(--color-white) 7%, var(--color-void));
+  gap: var(--space-3);
+  min-height: 36px;
+  padding: 6px var(--space-3);
+  background: color-mix(in srgb, var(--color-white) 5.5%, var(--color-void));
   border-bottom: 1px solid var(--line-hover);
   cursor: grab;
   user-select: none;

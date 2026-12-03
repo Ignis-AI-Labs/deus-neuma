@@ -151,8 +151,8 @@ export const READ_TOOLS = Object.freeze(new Set([
   'flight_check', 'get_telemetry', 'get_view', 'tool_search', 'call', 'skill_search',
   'plan_present', 'ask_operator', 'read_architecture', 'substrate_facts', 'retrieve_result',
   'browser_look', 'browser_close', 'sovereignty_proposals',
-  // Reading the image engine and the machine's holders changes nothing; steering the engine (forge_control) acts.
-  'forge_status', 'machine_map',
+  // Reading the image engine, machine holders, live stride pulse, and weight-space mirror changes nothing; steering acts.
+  'forge_status', 'machine_map', 'substrate_pulse', 'weight_mirror',
   // A being reading its own refinement state is pure observation; the dial
   // (refinement_dial) acts, so observe mode holds it like any acting tool.
   'refinement_sense',
@@ -220,7 +220,7 @@ export const OBSERVATION_TOOLS = Object.freeze(new Set([
   'mandate_read', 'company_updates', 'treasury_board', 'house_state', 'board_list', 'external_roster',
   'unreal_status', 'unreal_look', 'unreal_toolsets', 'unreal_fab_library', 'unreal_more', 'unreal_tool_read',
   'skies_read', 'genome_read', 'post_check', 'open_chats', 'refinement_sense', 'wallet_view', 'lp_market', 'lp_book', 'market_map',
-  'flight_check', 'get_telemetry', 'get_view', 'tool_search', 'use_skill', 'inspect', 'sandbox_status', 'ground_git', 'forge_status', 'machine_map',
+  'flight_check', 'get_telemetry', 'get_view', 'tool_search', 'use_skill', 'inspect', 'sandbox_status', 'ground_git', 'forge_status', 'machine_map', 'substrate_pulse', 'weight_mirror',
   'check_email_inbox', 'read_email', 'list_email_labels', 'media_watch', 'media_listen', 'social_check', 'legal_cite_check', 'seal_list',
   // Handing the operator a list REACHES NOTHING — no egress, no store, no
   // change to anything but this conversation's own card. Observe mode holds

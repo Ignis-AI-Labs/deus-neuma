@@ -28,7 +28,7 @@ import { KeypairCustody } from './KeypairCustody.jsx';
 import { SealFundingHost } from './SealFundingHost.jsx';
 import './BirthSetupGate.css';
 import { isHarness } from '../harness-mode.js';
-import { SEAL_ETHEREUM_EVENT } from './seal-events.js';
+import { SEAL_LOCAL_EVENT, SEAL_ETHEREUM_EVENT, BIRTH_SEALED_EVENT } from './seal-events.js';
 
 
 export const BirthSetupGate = ({ wsService, companion }) => {
@@ -82,12 +82,20 @@ export const BirthSetupGate = ({ wsService, companion }) => {
   }, [neumaId, companion?.participantKind, probe]);
 
   useEffect(() => {
-    const open = (e) => {
+    const openEth = (e) => {
       if (e.detail?.neumaId !== neumaId) return;
       setAsked(true); setDismissed(false); setError(''); setFunding(null); setPanel('ethereum');
     };
-    window.addEventListener(SEAL_ETHEREUM_EVENT, open);
-    return () => window.removeEventListener(SEAL_ETHEREUM_EVENT, open);
+    const openLocal = (e) => {
+      if (e.detail?.neumaId !== neumaId) return;
+      setAsked(true); setDismissed(false); setError(''); setFunding(null); setPanel(null);
+    };
+    window.addEventListener(SEAL_ETHEREUM_EVENT, openEth);
+    window.addEventListener(SEAL_LOCAL_EVENT, openLocal);
+    return () => {
+      window.removeEventListener(SEAL_ETHEREUM_EVENT, openEth);
+      window.removeEventListener(SEAL_LOCAL_EVENT, openLocal);
+    };
   }, [neumaId]);
 
   if (!status || !neumaId || dismissed || (status.complete && !asked)) return null;
@@ -101,8 +109,9 @@ export const BirthSetupGate = ({ wsService, companion }) => {
     const outcome = await driveLocalSeal({ wsService, neumaId, onStatus: setSealStatus });
     setBusy(false);
     if (outcome.ok) {
-      setPanel(null);
+      setPanel(null); setAsked(false);
       probe(neumaId);
+      window.dispatchEvent(new CustomEvent(BIRTH_SEALED_EVENT, { detail: { neumaId, kind: 'local' } }));
     } else if (outcome.code === 'KEY_LOCKED') {
       setAfterUnlock('local'); setPanel('unlock');
     } else {
@@ -119,6 +128,7 @@ export const BirthSetupGate = ({ wsService, companion }) => {
     if (outcome.ok) {
       setPanel(null); setAsked(false);
       probe(neumaId);
+      window.dispatchEvent(new CustomEvent(BIRTH_SEALED_EVENT, { detail: { neumaId, kind: 'ethereum' } }));
     } else if (outcome.code === 'GAS_FLOOR' && outcome.funding) {
       // short: the way to fund it, seeded with the refusal's own facts
       setFunding(outcome.funding); setPanel('ethereum');

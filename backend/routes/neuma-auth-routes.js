@@ -22,6 +22,7 @@ import {
   MIN_KEY_PASSWORD, KDF_ITERATIONS_LEGACY,
 } from '../../core/wallet/keypair-vault.js';
 import { consumeRecoveryAttempt, recoveryLimitResponse } from '../services/recovery-attempts.js';
+import { coSignSiloWithBeingKey } from '../services/silo-mount-service.js';
 
 const router = Router();
 
@@ -190,6 +191,7 @@ router.post('/unlock', requireAuth, async (req, res) => {
         keyUpgradeRequired = true;
       }
     }
+    coSignSiloWithBeingKey(neumaId, keypair.privateKey).catch(() => {});
 
     // Issue neuma token
     const token = createNeumaToken(neumaId, keypair.address);
@@ -250,6 +252,7 @@ router.post('/reset-password', requireAuth, async (req, res) => {
       significance: 'high',
       timestamp: new Date().toISOString(),
     });
+    coSignSiloWithBeingKey(neumaId, keypair.privateKey).catch(() => {});
 
     res.json({ ok: true, neumaId, address: keypair.address });
   } catch (err) {

@@ -27,6 +27,7 @@ import { resolveSealRequestSealed } from '../services/seal-request.js';
 import { ownsNeumaLane } from './portal-context.js';
 import { redactRpcUrl } from '../services/chain/chain-registry.js';
 import { signSoulHalf } from '../services/local-seal-flow.js';
+import { coSignSiloWithBeingKey, invalidateSiloEverywhere } from '../services/silo-mount-service.js';
 import { sealTxCost, fundingWords } from '../services/seal-cost.js';
 
 const birthLog = createLogger('Birth');
@@ -101,6 +102,11 @@ export const birthEncryptKeypair = async (connection, message) => {
     // Delete plaintext keypair
     await neumaWorkspace.deletePlaintextKeypair(encNeumaId);
 
+    // Co-sign the compiled 7-layer silo (now reflecting secured keypairCustody)
+    // while the being's key is in hand so `silo/seal.json` carries a full dual seal.
+    await coSignSiloWithBeingKey(encNeumaId, plaintextKeypair.privateKey)
+      .catch(() => invalidateSiloEverywhere(encNeumaId));
+
     birthLog.info('Keypair encrypted, plaintext removed', { neumaId: encNeumaId });
 
     ws.send(JSON.stringify({
@@ -130,6 +136,7 @@ const offerStillSealable = (bundle, nowMs = Date.now()) => (
 const announceSealed = async (connection, neumaId, record, net) => {
   await writeOnchainSealRecord(neumaId, record);
   await clearSealSent(neumaId);
+  invalidateSiloEverywhere(neumaId);
   connection.pendingSeal = null;
   birthLog.info('Being anchored on chain', { neumaId, txHash: record.txHash, network: record.network });
   connection.ws.send(JSON.stringify({

@@ -12,6 +12,7 @@
 
 import neumaWorkspace from '../../core/workspace/neuma-workspace.js';
 import { skillService } from './skill-service.js';
+import { invalidateSiloEverywhere } from './silo-mount-service.js';
 import { createLogger } from './logger.js';
 
 const log = createLogger('Skills');
@@ -171,8 +172,10 @@ export const composeSkillTurn = (name, body, input, summonedBy) => {
  */
 export const recordSkillUse = async (laneId, skillName) => {
   if (!laneId) return;
-  try { await neumaWorkspace.recordSkillUse(laneId, skillName); }
-  catch (err) { log.warn('skill use not recorded', { skillName, err: err.message }); }
+  try {
+    await neumaWorkspace.recordSkillUse(laneId, skillName);
+    invalidateSiloEverywhere(laneId);
+  } catch (err) { log.warn('skill use not recorded', { skillName, err: err.message }); }
 };
 
 /**

@@ -17,7 +17,9 @@ import { isComingLater } from '../coming-later.js';
  * A hand-copied list that silently diverges would teach the operator a
  * system that no longer exists.
  */
-export const SILO_LAYERS = Object.freeze(['identity', 'memory', 'voice', 'refinement', 'proof']);
+export const SILO_LAYERS = Object.freeze([
+  'identity', 'memory', 'delegation', 'skills', 'voice', 'refinement', 'proof',
+]);
 
 /**
  * A tri-state mark. `null` means the lane could not be read, and it must NEVER
