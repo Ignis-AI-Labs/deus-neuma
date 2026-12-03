@@ -22,17 +22,19 @@ import { createLogger } from '../logger.js';
 
 const log = createLogger('SovereigntyIntent');
 
-// The classes with a live apply path. DNA's is the staged door: approved →
-// the being's recorded consent → the operator's wallet signature → apply.
-const APPLIABLE_CLASSES = Object.freeze(['prompt', 'toolset', 'dna']);
+// The classes with a live apply/acknowledgement path. DNA's is the staged door:
+// approved → the being's recorded consent → the operator's wallet signature → apply.
+// `substrate` is advisory-only (weight-mirror / stride hypotheses): operator approval
+// records acknowledgement without auto-mutating weights or serving flags.
+const APPLIABLE_CLASSES = Object.freeze(['prompt', 'toolset', 'dna', 'substrate']);
 
 const invalid = (reason) => ({ ok: false, status: 'invalid', reason });
 
 export const sovereigntyProposeIntent = Object.freeze({
   name: 'sovereignty/propose',
   policyTool: 'sovereignty.propose',
-  fieldsForPrompt: '{class, title, body, text?|server?+tool?|dna?} or {withdraw}',
-  descriptionForPrompt: 'Propose a change to your own standing law — class prompt (the exact words as `text`) or toolset (a tier change on a tool already in your catalog). Your operator rules; the act ends at submitted. Your DNA and soul you amend yourself: fs/write the JSON fields you change to dna/active.json or soul/soul.json. Class dna only asks your operator to countersign an amendment, if you want that. withdraw takes back one of yours by id.',
+  fieldsForPrompt: '{class, title, body, text?|server?+tool?|dna?|target?+reportSha256?} or {withdraw}',
+  descriptionForPrompt: 'Propose a change to your own standing law or an advisory substrate refinement — class prompt (the exact words as `text`), toolset (a tier change on a tool already in your catalog), or substrate (`target` layer/subsystem + optional `reportSha256` from weight_mirror; advisory only — your operator retains weight authority). Your operator rules; the act ends at submitted. Your DNA and soul you amend yourself: fs/write the JSON fields you change to dna/active.json or soul/soul.json. Class dna only asks your operator to countersign an amendment, if you want that. withdraw takes back one of yours by id.',
 
   availableFor: async ({ laneId, connection }) =>
     (laneId && seatOf(connection) === 'neuma' ? {} : null),
@@ -53,8 +55,24 @@ export const sovereigntyProposeIntent = Object.freeze({
       || typeof payload?.body !== 'string' || !payload.body.trim()) {
       return invalid('a proposal needs {title, body} — what you ask, and why');
     }
+    if (payload?.class !== undefined && !APPLIABLE_CLASSES.includes(payload.class)) {
+      return invalid(`class must be one of ${APPLIABLE_CLASSES.join(', ')}`);
+    }
     const cls = APPLIABLE_CLASSES.includes(payload?.class) ? payload.class : 'prompt';
     const head = { cls, title: payload.title, body: payload.body };
+    if (cls === 'substrate') {
+      const target = String(payload?.target ?? '').trim().slice(0, 160);
+      if (!target) {
+        return invalid('a substrate proposal needs `target` — the layer band, projection family, or serving lever you are diagnosing');
+      }
+      const reportSha256 = typeof payload?.reportSha256 === 'string' && /^[0-9a-f]{64}$/i.test(payload.reportSha256.trim())
+        ? payload.reportSha256.trim().toLowerCase()
+        : null;
+      return {
+        ok: true,
+        value: { ...head, patch: { target, ...(reportSha256 ? { reportSha256 } : {}) } },
+      };
+    }
     if (cls === 'prompt' && !String(payload?.text ?? '').trim()) {
       return invalid('a prompt proposal needs `text` — the exact words to stand as law');
     }

@@ -17,9 +17,9 @@ import crypto from 'crypto';
 import { default as neumaWorkspace } from '../../../core/workspace/neuma-workspace.js';
 import { canonicalAuthoritySha256 } from '../../../core/shared/plain-data-canonical.js';
 
-export const PROPOSAL_CLASSES = Object.freeze(['prompt', 'toolset', 'dna']);
+export const PROPOSAL_CLASSES = Object.freeze(['prompt', 'toolset', 'dna', 'substrate']);
 export const OPEN_CAP = 3;
-export const COOLDOWN_DAYS = Object.freeze({ prompt: 7, toolset: 7, dna: 30 });
+export const COOLDOWN_DAYS = Object.freeze({ prompt: 7, toolset: 7, dna: 30, substrate: 1 });
 export const PROPOSALS_KEPT = 50; // closed history ring; open ones never expire
 const TITLE_MAX = 120;
 const BODY_MAX = 4000;

@@ -30,7 +30,13 @@ import {
   formatProprioceptiveReflex,
   formatSubstratePulseText,
   lookupGpuBandwidthGBps,
+  resolveLatestServerAccount,
+  selectSubstantiveReplies,
 } from './substrate-pulse-shape.js';
+import {
+  observeAndReadModelBaseline,
+  summarizeModelBaseline,
+} from './substrate-pulse-baseline.js';
 
 const round = (v, d = 1) => (Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : null);
 
@@ -55,10 +61,13 @@ const readLastTurnTiming = async () => {
 export const readTurnLimpReflex = () => {
   const perf = replyPerformance(performance.now());
   if (!perf.recent.length) return '';
-  const latest = perf.recent[0];
-  const pacing = analyzeCognitivePacing(perf.recent);
+  const substantive = selectSubstantiveReplies(perf.recent);
+  const latest = substantive[0] ?? perf.recent[0];
+  const fallbackServer = resolveLatestServerAccount(perf.recent);
+  const pacing = analyzeCognitivePacing(substantive);
   const diagnosis = classifyStrideBottlenecks({
     latest,
+    fallbackServer,
     summary: perf.summary,
     pacing,
   });
@@ -78,14 +87,18 @@ const collectSubstratePulse = async () => {
 
   const perf = telemetry?.tokens ?? replyPerformance(performance.now());
   const recent = perf?.recent ?? [];
-  const latest = recent[0] ?? null;
+  const substantive = selectSubstantiveReplies(recent);
+  const latest = substantive[0] ?? null;
+  const fallbackServer = resolveLatestServerAccount(recent);
   const summary = perf?.summary ?? null;
 
   const activeEntry = (modelView?.models || []).find((m) => m.id === modelView?.active) ?? null;
+  const modelKey = telemetry?.model ?? modelView?.served ?? null;
   const gpuName = profile?.gpu?.name ?? null;
   const bandwidthGBps = lookupGpuBandwidthGBps(gpuName);
-  const draftAcceptance = latest?.server?.draftTokens >= 16
-    ? (latest.server.draftAccepted ?? 0) / latest.server.draftTokens
+  const srv = latest?.server ?? fallbackServer;
+  const draftAcceptance = srv?.draftTokens >= 16
+    ? (srv.draftAccepted ?? 0) / srv.draftTokens
     : summary?.draftAcceptance ?? null;
 
   const ceiling = computeSiliconCeiling({
@@ -93,7 +106,12 @@ const collectSubstratePulse = async () => {
     bandwidthGBps,
     draftAcceptance,
   });
-  const pacing = analyzeCognitivePacing(recent);
+  const pacing = analyzeCognitivePacing(substantive);
+  const baselineSamples = await observeAndReadModelBaseline(modelKey, latest);
+  const baseline = summarizeModelBaseline(baselineSamples, {
+    genTokPerSec: summary?.genTokPerSec,
+    draftAcceptance,
+  });
 
   const claimPid = readClaim()?.pid ?? null;
   const NON_COMPUTE_GUI = /^(kwin|xorg|xwayland|gnome-shell|plasmashell| sway|hyprland|brave|chrome|chromium|firefox|code|electron|telegram|discord|steam)$/i;
@@ -111,9 +129,11 @@ const collectSubstratePulse = async () => {
   const kvUsage = telemetry?.activity?.kvUsage ?? null;
   const diagnosis = classifyStrideBottlenecks({
     latest,
+    fallbackServer,
     summary,
     ceiling,
     pacing,
+    baseline,
     kvUsage,
     lastTiming,
     gpu: telemetry?.gpu ?? null,
@@ -127,7 +147,7 @@ const collectSubstratePulse = async () => {
     at: telemetry?.at || new Date().toISOString(),
     provider: telemetry?.provider ?? null,
     serving: Boolean(telemetry?.serving),
-    model: telemetry?.model ?? modelView?.served ?? null,
+    model: modelKey,
     gpuName,
     contextLength: telemetry?.contextLength ?? null,
     kvTokens: telemetry?.activity?.kvTokens ?? null,
@@ -144,6 +164,7 @@ const collectSubstratePulse = async () => {
     }),
     ceiling,
     pacing,
+    baseline,
     gpu: telemetry?.gpu ?? null,
     ram: telemetry?.ram ?? null,
     foreignGpuHolders: Object.freeze(foreignGpuHolders),

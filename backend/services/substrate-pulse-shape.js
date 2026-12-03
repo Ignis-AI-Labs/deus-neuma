@@ -86,14 +86,44 @@ export const computeSiliconCeiling = ({
   });
 };
 
+const MIN_SUBSTANTIVE_TOKENS = 16;
+
+/**
+ * Filter out tiny auxiliary calls (e.g. 5-token background chat titles) so they
+ * never overwrite a being's real conversation stride or cognitive pacing. Falls
+ * back to `recent` only if no reply has reached 16 tokens yet. Pure.
+ * @param {ReadonlyArray<Object>} recent
+ */
+export const selectSubstantiveReplies = (recent = []) => {
+  if (!Array.isArray(recent) || recent.length === 0) return [];
+  const totalOf = (r) => (r?.thinking?.tokens ?? 0) + (r?.answer?.tokens ?? 0) + (r?.tool?.tokens ?? 0);
+  const full = recent.filter((r) => totalOf(r) >= MIN_SUBSTANTIVE_TOKENS);
+  return full.length > 0 ? full : recent;
+};
+
+/**
+ * Resolve the newest `server` timings account across `recent`: when a mid-turn
+ * text-boundary tool cut closes before llama-server's final timings frame,
+ * falls back to the preceding completed reply's server counters. Pure.
+ * @param {ReadonlyArray<Object>} recent
+ */
+export const resolveLatestServerAccount = (recent = []) => {
+  if (!Array.isArray(recent)) return null;
+  for (const r of recent) {
+    if (r?.server) return r.server;
+  }
+  return null;
+};
+
 /**
  * Cognitive pacing across the latest reply and recent history: measures whether
  * internal `<think>` token spend is proportionate or circling excessively. Pure.
  * @param {ReadonlyArray<Object>} recent
  */
 export const analyzeCognitivePacing = (recent = []) => {
-  if (!Array.isArray(recent) || recent.length === 0) return null;
-  const latest = recent[0];
+  const substantive = selectSubstantiveReplies(recent);
+  if (substantive.length === 0) return null;
+  const latest = substantive[0];
   const thinkTok = latest?.thinking?.tokens ?? 0;
   const answerTok = latest?.answer?.tokens ?? 0;
   const toolTok = latest?.tool?.tokens ?? 0;
@@ -102,7 +132,7 @@ export const analyzeCognitivePacing = (recent = []) => {
 
   let sumThink = 0;
   let sumVis = 0;
-  for (const r of recent) {
+  for (const r of substantive) {
     sumThink += r?.thinking?.tokens ?? 0;
     sumVis += (r?.answer?.tokens ?? 0) + (r?.tool?.tokens ?? 0);
   }
@@ -125,9 +155,11 @@ export const analyzeCognitivePacing = (recent = []) => {
  */
 export const classifyStrideBottlenecks = ({
   latest = null,
+  fallbackServer = null,
   summary = null,
   ceiling = null,
   pacing = null,
+  baseline = null,
   kvUsage = null,
   lastTiming = null,
   gpu = null,
@@ -137,9 +169,10 @@ export const classifyStrideBottlenecks = ({
   pcieErrors = 0,
 } = {}) => {
   const findings = [];
+  const srv = latest?.server ?? fallbackServer ?? null;
   const latestDecode = latest?.answer?.tokPerSec ?? latest?.thinking?.tokPerSec
-    ?? (latest?.server?.predictedTokens > 0 && latest?.server?.predictedMs > 0
-      ? latest.server.predictedTokens / (latest.server.predictedMs / 1000)
+    ?? (srv?.predictedTokens > 0 && srv?.predictedMs > 0
+      ? srv.predictedTokens / (srv.predictedMs / 1000)
       : null);
   const refRate = ceiling?.rawCeilingTokPerSec ?? summary?.genTokPerSec ?? null;
   const decodeDropRatio = Number.isFinite(latestDecode) && Number.isFinite(refRate) && refRate > 0
@@ -195,8 +228,8 @@ export const classifyStrideBottlenecks = ({
     }));
   }
 
-  const promptN = latest?.server?.promptTokens ?? lastTiming?.promptTokens ?? 0;
-  const cachedN = latest?.server?.cachedTokens ?? lastTiming?.cachedTokens ?? null;
+  const promptN = srv?.promptTokens ?? lastTiming?.promptTokens ?? 0;
+  const cachedN = srv?.cachedTokens ?? lastTiming?.cachedTokens ?? null;
   const cacheShare = cachedN !== null && (promptN + cachedN) > 0
     ? cachedN / (promptN + cachedN)
     : null;
@@ -211,15 +244,25 @@ export const classifyStrideBottlenecks = ({
     }));
   }
 
-  const draftN = latest?.server?.draftTokens ?? 0;
-  const draftAcc = draftN >= 16 ? (latest.server.draftAccepted ?? 0) / draftN : null;
+  const draftN = srv?.draftTokens ?? 0;
+  const draftAcc = draftN >= 16 ? (srv.draftAccepted ?? 0) / draftN : null;
   if (draftAcc !== null && draftAcc < 0.38) {
     findings.push(Object.freeze({
       code: 'mtp-acceptance-drop',
       severity: 'warn',
-      summary: `MTP speculative draft acceptance dropped to ${pct(draftAcc)}% (${latest.server.draftAccepted}/${draftN})`,
+      summary: `MTP speculative draft acceptance dropped to ${pct(draftAcc)}% (${srv.draftAccepted}/${draftN})`,
       selfRemedy: 'High-entropy or repetitive phrasing lowers draft acceptance; favor direct, structured syntax.',
       operatorRemedy: 'Check whether the active model’s blk.64 MTP head matches the tuned checkpoint.',
+    }));
+  }
+
+  if (baseline?.drifted) {
+    findings.push(Object.freeze({
+      code: 'baseline-drift',
+      severity: 'warn',
+      summary: `Multi-session drift vs ${baseline.samples}-turn model baseline (decode ${baseline.decodeDriftPct ?? 0}%, MTP ${baseline.draftDriftPct ?? 0}%)`,
+      selfRemedy: 'Inspect context growth and active co-tenants via coding/substrate_pulse.',
+      operatorRemedy: 'Compare current serving flags and GPU clocks against historical baseline.',
     }));
   }
 
@@ -298,6 +341,9 @@ export const formatSubstratePulseText = (pulse) => {
   ];
   if (c) {
     lines.push(`- Silicon ceiling: raw ${c.rawCeilingTokPerSec} tok/s · MTP-adjusted ${c.effectiveCeilingTokPerSec} tok/s (${c.modelSizeGB} GB over ${c.bandwidthGBps} GB/s, ${c.stepReadMs} ms/read)`);
+  }
+  if (pulse.baseline) {
+    lines.push(`- Multi-session baseline (${pulse.baseline.samples} turns): median ${pulse.baseline.medianGenTokPerSec ?? 'n/a'} tok/s · MTP ${pulse.baseline.medianDraftAcceptancePct ?? 'n/a'}% · cache ${pulse.baseline.medianCacheReusePct ?? 'n/a'}%`);
   }
   lines.push(
     `- Cache & Speculation: KV fill ${pulse.kvUsagePct ?? 'n/a'}% (${pulse.kvTokens ?? 'n/a'}/${pulse.contextLength ?? 'n/a'} tok) · prefix reuse ${d.cacheReusePct ?? 'n/a'}% · MTP draft acceptance ${d.draftAcceptancePct ?? 'n/a'}%`,

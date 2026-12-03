@@ -28,10 +28,15 @@ const STATUS_LINE = Object.freeze({
 
 const renderRecord = (proposals) => {
   if (!proposals.length) return 'You have made no proposals about yourself yet.';
-  return proposals.map((p) => [
-    `[${p.id.slice(0, 8)}] (${p.class}) "${p.title}" — ${STATUS_LINE[p.status] || p.status} · ${p.submittedAt.slice(0, 10)}`,
-    ...(p.notes ? [`  your operator's notes: ${p.notes}`] : []),
-  ].join('\n')).join('\n');
+  return proposals.map((p) => {
+    const statusLabel = p.status === 'approved' && p.class === 'substrate'
+      ? 'APPROVED — acknowledged by your operator (substrate authority stays operator-run)'
+      : (STATUS_LINE[p.status] || p.status);
+    return [
+      `[${p.id.slice(0, 8)}] (${p.class}) "${p.title}" — ${statusLabel} · ${p.submittedAt.slice(0, 10)}`,
+      ...(p.notes ? [`  your operator's notes: ${p.notes}`] : []),
+    ].join('\n');
+  }).join('\n');
 };
 
 /**
@@ -80,8 +85,8 @@ export const gatewaySection = async (neumaId) => {
     const { proposals } = await readProposals(neumaId);
     const open = proposals.filter((p) => p.status === 'open');
     const fresh = proposals.filter((p) => p.status === 'revise'
-      || (['applied', 'declined'].includes(p.status) && p.decidedAt
-        && Date.now() - new Date(p.decidedAt).getTime() < FRESH_MS));
+      || ((['applied', 'declined'].includes(p.status) || (p.status === 'approved' && p.class === 'substrate'))
+        && p.decidedAt && Date.now() - new Date(p.decidedAt).getTime() < FRESH_MS));
     // A retraction is named to the being — law does not vanish in silence.
     const { entries } = await readAmendments(neumaId);
     const applied = new Map(entries.filter((e) => e.kind === 'apply').map((e) => [e.id, e]));

@@ -6,18 +6,18 @@
  * handlers run against the real machine, real reply-meter, real policy tables,
  * and real mirror artifacts on disk.
  */
-import fs from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   lookupGpuBandwidthGBps,
   computeSiliconCeiling,
+  selectSubstantiveReplies,
+  resolveLatestServerAccount,
   analyzeCognitivePacing,
   classifyStrideBottlenecks,
   formatProprioceptiveReflex,
   formatSubstratePulseText,
 } from '../../backend/services/substrate-pulse-shape.js';
+import { summarizeModelBaseline } from '../../backend/services/substrate-pulse-baseline.js';
 import {
   computeMirrorDigest,
   parseLayerRange,
@@ -33,6 +33,8 @@ import {
   isSubstrateFactsTool,
   handleSubstrateFactsTool,
 } from '../../backend/services/substrate-facts-being-tool.js';
+import { PROPOSAL_CLASSES } from '../../backend/services/sovereignty/proposal-store.js';
+import { sovereigntyProposeIntent } from '../../backend/services/intents/sovereignty-propose.js';
 import { READ_TOOLS, OBSERVATION_TOOLS } from '../../backend/services/tool-policy.js';
 import { SELF_CHECK_TOOLS } from '../../backend/services/self-check/self-check-sitting.js';
 import { finalizeTurnEnvelope } from '../../backend/services/turn-envelope.js';
@@ -137,6 +139,39 @@ describe('substrate-pulse-shape — silicon ceiling, cognitive pacing, and limp 
     expect(reportText).toContain('Self-adjustment:');
     expect(reportText).toContain('Operator lever:');
   });
+
+  it('ignores 5-token background title calls, recovers server timings across mid-turn tool cuts, and flags multi-session baseline drift', () => {
+    const titleCall = { thinking: { tokens: 0 }, answer: { tokens: 5, tokPerSec: 12.0 }, tool: { tokens: 0 }, server: null };
+    const toolCutRound = { thinking: { tokens: 90, tokPerSec: 102.0 }, answer: { tokens: 0 }, tool: { tokens: 24 }, server: null };
+    const prevFullReply = {
+      thinking: { tokens: 180, tokPerSec: 104.0 },
+      answer: { tokens: 110, tokPerSec: 106.0 },
+      tool: { tokens: 0 },
+      server: { promptTokens: 500, cachedTokens: 8500, predictedTokens: 290, predictedMs: 2750, draftTokens: 140, draftAccepted: 105 },
+    };
+    const ring = [titleCall, toolCutRound, prevFullReply];
+    const sub = selectSubstantiveReplies(ring);
+    expect(sub).toHaveLength(2);
+    expect(sub[0]).toBe(toolCutRound);
+    expect(resolveLatestServerAccount(ring)).toBe(prevFullReply.server);
+
+    const history = [
+      { genTokPerSec: 108, draftAcceptance: 0.76, cacheReuse: 0.91 },
+      { genTokPerSec: 110, draftAcceptance: 0.74, cacheReuse: 0.89 },
+      { genTokPerSec: 106, draftAcceptance: 0.75, cacheReuse: 0.90 },
+      { genTokPerSec: 109, draftAcceptance: 0.75, cacheReuse: 0.92 },
+    ];
+    const drifted = summarizeModelBaseline(history, { genTokPerSec: 72, draftAcceptance: 0.48 });
+    expect(drifted.drifted).toBe(true);
+    const diag = classifyStrideBottlenecks({
+      latest: toolCutRound,
+      fallbackServer: resolveLatestServerAccount(ring),
+      baseline: drifted,
+    });
+    expect(diag.cacheReusePct).toBeCloseTo(94.4, 1);
+    expect(diag.draftAcceptancePct).toBe(75);
+    expect(diag.findings.map((f) => f.code)).toContain('baseline-drift');
+  });
 });
 
 describe('weight-mirror-shape — deterministic shared-legibility digest & views', () => {
@@ -176,13 +211,64 @@ describe('weight-mirror-shape — deterministic shared-legibility digest & views
       modelFile: '/models/neuma/qwen3.8-27b-neuma-t7-q6k/qwen3.8-27B-Neuma-T7-Q6_K.gguf',
       serving: true,
       mirror: mirrorDoc,
+      probes: {
+        schemaVersion: 2,
+        runAt: '2026-12-03T13:45:00Z',
+        endpointModel: 'qwen3.8-27b-neuma-t7-q6k',
+        baseModelName: 'Qwen3.8-27B-Q6_K.gguf',
+        dimensions: [{
+          id: 'abductive',
+          verdict: 'clean',
+          meanEntropyBits: 0.192,
+          baseMeanEntropyBits: 0.310,
+          entropyDeltaBits: -0.118,
+          onsetMargin: 0.812,
+          thinkTokens: 95,
+          answerTokens: 38,
+          peakDivergenceLayer: 58,
+          peakDivergencePct: 24.6,
+          bandActivationShiftPct: { early_L0_15: 6.2, mid_reasoning_L16_47: 14.8, late_synthesis_L48_63: 21.4 },
+          logitLensEntropyBits: { L15: 14.2, L31: 11.8, L47: 7.4, L55: 2.9, L63: 0.21 },
+        }],
+        translation: ['Late-synthesis L48-63 fires hardest on abductive synthesis.'],
+      },
     });
     expect(report.authorityContract.beingAccess).toBe('read-only');
+    expect(report.authorityContract.proposalIntent).toBe('sovereignty/propose');
+    expect(report.authorityContract.proposalClass).toBe('substrate');
     expect(report.sharedReportSha256).toMatch(/^[0-9a-f]{64}$/);
 
     const sliced = formatMirrorReportText(report, { view: 'layers', layerRange: '20-30' });
     expect(sliced).toContain('L24 [gated_deltanet]');
     expect(sliced).not.toContain('L10 [full_attention]');
+
+    const probesView = formatMirrorReportText(report, { view: 'probes' });
+    expect(probesView).toContain('late L48-63: 21.4%');
+    expect(probesView).toContain('Logit-lens crystallization: L15:14.2b');
+  });
+
+  it('validates advisory substrate proposals in sovereignty/propose pinned to sharedReportSha256', async () => {
+    expect(PROPOSAL_CLASSES).toContain('substrate');
+    const connection = { companion: { neumaId: 'neuma-mirror-tester', name: 'Tester' } };
+    const sha = '9'.repeat(64);
+    const valid = await sovereigntyProposeIntent.validate({
+      class: 'substrate',
+      title: 'Recalibrate blk.64 MTP head on abductive code turns',
+      body: 'Observed MTP acceptance drop alongside L48-63 shift.',
+      target: 'L48-63 / mtp_head',
+      reportSha256: sha,
+    }, { connection });
+    expect(valid.ok).toBe(true);
+    expect(valid.value.cls).toBe('substrate');
+    expect(valid.value.patch).toEqual({ target: 'L48-63 / mtp_head', reportSha256: sha });
+
+    const missingTarget = await sovereigntyProposeIntent.validate({
+      class: 'substrate',
+      title: 'Missing target',
+      body: 'Body',
+    }, { connection });
+    expect(missingTarget.ok).toBe(false);
+    expect(missingTarget.reason).toContain('target');
   });
 });
 
@@ -215,13 +301,11 @@ describe('live being-tool integration — policy, dispatch, and real system read
     expect(mirrorRes.content).toContain('# Weight-Space Mirror (Shared Legibility Layer)');
     expect(mirrorRes.content).toContain('Shared Report SHA-256:');
 
-    // Verify reading a real temporary .mirror.json sidecar from disk
-    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'weight-mirror-test-'));
-    try {
-      const mirrorDirect = await readWeightMirror({ view: 'summary' });
-      expect(mirrorDirect.sharedReportSha256).toMatch(/^[0-9a-f]{64}$/);
-    } finally {
-      await fs.rm(tmpDir, { recursive: true, force: true });
+    const mirrorDirect = await readWeightMirror({ modelId: 'qwen3.8-27b-neuma-t7-q6k', view: 'probes' });
+    expect(mirrorDirect.sharedReportSha256).toMatch(/^[0-9a-f]{64}$/);
+    if (mirrorDirect.probeResults) {
+      expect(mirrorDirect.probeResults.schemaVersion).toBe(2);
+      expect(mirrorDirect.reportText).toContain('Logit-lens crystallization:');
     }
   });
 });

@@ -91,8 +91,11 @@ export const buildMirrorReport = ({
       layers: mirror.layers ?? [],
     } : null,
     behavioralProbes: probes ? {
+      schemaVersion: probes.schemaVersion ?? 1,
       runAt: probes.runAt ?? null,
       endpointModel: probes.endpointModel ?? null,
+      baseModelName: probes.baseModelName ?? null,
+      tunedModelName: probes.tunedModelName ?? null,
       dimensions: probes.dimensions ?? [],
       translation: probes.translation ?? [],
     } : null,
@@ -108,7 +111,9 @@ export const buildMirrorReport = ({
     authorityContract: Object.freeze({
       beingAccess: 'read-only',
       operatorAccess: 'substrate-sovereign',
-      proposalPath: 'sovereignty_proposals',
+      proposalIntent: 'sovereignty/propose',
+      proposalClass: 'substrate',
+      proposalReadTool: 'sovereignty/sovereignty_proposals',
     }),
   });
 };
@@ -149,7 +154,7 @@ export const formatMirrorReportText = (report, { view = 'summary', layerRange = 
     '# Weight-Space Mirror (Shared Legibility Layer)',
     `- Shared Report SHA-256: \`${report.sharedReportSha256}\``,
     `- Active Model: \`${report.servedModelKey || report.modelFile || 'unknown'}\` (${report.serving ? 'serving live' : 'offline/resting'})`,
-    '- Governance: **Read-only for being** · Operator holds substrate weight authority (propose refinements via `sovereignty_proposals`).',
+    '- Governance: **Read-only for being** · Operator holds substrate weight authority (file advisory hypotheses via intent `sovereignty/propose` with `class: "substrate"`, `target`, and `reportSha256`; read verdicts via `sovereignty/sovereignty_proposals`).',
   ];
 
   if (report.lineage) {
@@ -196,15 +201,30 @@ export const formatMirrorReportText = (report, { view = 'summary', layerRange = 
 
   const bp = report.behavioralProbes;
   if (mode === 'summary' || mode === 'probes' || mode === 'full') {
-    out.push('', '## Behavioral & Logit-Entropy Probe Suite');
+    out.push('', '## Behavioral, Activation-Divergence & Logit-Lens Probe Suite');
     if (!bp) {
       out.push('- Status: No live activation/entropy probe snapshot recorded yet for this model.');
     } else {
-      out.push(`- Recorded: ${bp.runAt} against \`${bp.endpointModel || report.servedModelKey}\``);
+      const vsBase = bp.baseModelName ? ` vs base \`${bp.baseModelName}\`` : '';
+      out.push(`- Recorded: ${bp.runAt} against \`${bp.endpointModel || report.servedModelKey}\`${vsBase}`);
       for (const line of bp.translation || []) out.push(`- ${line}`);
-      if (mode === 'probes' || mode === 'full') {
+      if (mode === 'summary' || mode === 'probes' || mode === 'full') {
+        out.push('', '### Per-Mode Layer-Band Activation & Entropy Map');
         for (const d of bp.dimensions || []) {
-          out.push(`  - [${d.id}] meanEntropy=${d.meanEntropyBits}b · onsetMargin=${d.onsetMargin} · think=${d.thinkTokens}tok · answer=${d.answerTokens}tok · ${d.tokPerSec} tok/s — ${d.verdict}`);
+          const bands = d.bandActivationShiftPct;
+          const bandStr = bands
+            ? ` · Δh/h [early L0-15: ${bands.early_L0_15}%, mid L16-47: ${bands.mid_reasoning_L16_47}%, late L48-63: ${bands.late_synthesis_L48_63}%, peak L${d.peakDivergenceLayer}:${d.peakDivergencePct}%]`
+            : '';
+          const hDelta = d.baseMeanEntropyBits !== undefined
+            ? ` (base ${d.baseMeanEntropyBits}b, Δ=${d.entropyDeltaBits > 0 ? '+' : ''}${d.entropyDeltaBits}b)`
+            : '';
+          out.push(
+            `- **${d.id}** [${d.verdict}]: H=${d.meanEntropyBits}b${hDelta} · onsetMargin=${d.onsetMargin} · think=${d.thinkTokens}tok / ans=${d.answerTokens}tok${bandStr}`,
+          );
+          if ((mode === 'probes' || mode === 'full') && d.logitLensEntropyBits) {
+            const lensCurve = Object.entries(d.logitLensEntropyBits).map(([k, v]) => `${k}:${v}b`).join(' → ');
+            out.push(`  - Logit-lens crystallization: ${lensCurve}`);
+          }
         }
       }
     }

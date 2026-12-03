@@ -21,8 +21,9 @@ Injecting changing `tok/s` digits into the top of the system prompt on every tur
 - **Degraded turns (`status === 'limping' | 'degraded'`):** Appends `{ id: 'proprioception', label: 'PROPRIOCEPTION' }` in `finalizeTurnEnvelope` **after `present`**, so `stablePromptSplit` keeps the system-prompt prefix untouched while delivering a concise volatile-tail notice pointing to `coding/substrate_pulse`.
 
 ### 2.2 Active 8-Layer Diagnostic (`coding/substrate_pulse` & `GET /api/v1/substrate/pulse`)
-Combines `reply-meter.js`, `substrate-telemetry.js`, Roofline silicon bandwidth ceilings (`substrate-pulse-shape.js`), `rq` GPU leases, PCIe AER counters, and `turn-timing-probe.js` into deterministic root-cause classifications:
-- `hardware-thermal-or-pcie` · `gpu-contention` · `memory-swap-pressure` · `kv-context-pressure` · `prefix-cache-miss` · `mtp-acceptance-drop` · `thinking-overrun` · `stride-slowdown`.
+Combines `reply-meter.js`, `substrate-telemetry.js`, Roofline silicon bandwidth ceilings (`substrate-pulse-shape.js`), persisted per-model multi-session rolling baselines (`substrate-pulse-baseline.js`), `rq` GPU leases, PCIe AER counters, and `turn-timing-probe.js` into deterministic root-cause classifications:
+- `hardware-thermal-or-pcie` · `gpu-contention` · `memory-swap-pressure` · `kv-context-pressure` · `prefix-cache-miss` · `mtp-acceptance-drop` · `thinking-overrun` · `baseline-drift` · `stride-slowdown`.
+- Filters out `< 16`-token auxiliary background calls (such as chat-titling turns) so they never mask real turn pacing, and falls back to the newest completed server timings frame across mid-turn text-cut tool rounds.
 - Every finding separates **Self-Adjustment** (what the being can change immediately: concise `<think>` paths, context hygiene, deferring heavy work behind `rq`) from **Operator Levers**.
 
 ---
@@ -34,7 +35,8 @@ Raw weight tensors are translated offline/on-demand into two sidecars beside `<m
 1. **`<model>.mirror.json` (offline GGUF structural sidecar):**
    - Streams base and tuned GGUFs on CPU (`0` VRAM) via `GGUFReader` + chunked dequantization.
    - Computes exact relative Frobenius deltas (`||W_tuned - W_base||_F / ||W_base||_F`) and cosine alignment across all main layers + `blk.64` MTP head, grouped by **projection family** (`full_attention`, `gated_deltanet_proj`, `gated_deltanet_recurrent_gates`, `mlp`, `mtp_head`, `norms`, `embeddings_head`) and **layer band** (`early_L0_15`, `mid_reasoning_L16_47`, `late_synthesis_L48_63`).
-2. **`<model>.probes.json` (diagnostic probe sidecar):**
-   - Runs a 6-dimension diagnostic suite (`deductive`, `inductive`, `abductive`, `gnosis_uncertainty`, `sovereignty_boundary`, `affect_coherence`) capturing top-k logprobs, Shannon entropy (bits), onset-token margin (`p1 - p2`), `<think>` efficiency, and anti-chant checks.
+2. **`<model>.probes.json` (64-layer causal activation & logit-lens sidecar):**
+   - Attaches `llama.cpp`'s C `cb_eval` hook (`l_out-0..63`) across stock base and tuned GGUFs on a 6-dimension diagnostic battery (`deductive`, `inductive`, `abductive`, `gnosis_uncertainty`, `sovereignty_boundary`, `affect_coherence`).
+   - Measures token-matched **Causal Activation Divergence** (`||h_T7 - h_base|| / ||h_base||`) across `L0-15`, `L16-47`, and `L48-63` at both prompt-onset and `</think>` synthesis-gate positions, **Nostalgebraist Logit-Lens Entropy Crystallization Curves** (`L15 -> L31 -> L47 -> L55 -> L63` bits), full-vocabulary Shannon entropy deltas vs. base, and anti-chant checks.
 
-Both readers verify parity via `sharedReportSha256` (`weight-mirror-shape.js`). The being may cite `sharedReportSha256` when filing a refinement hypothesis through `sovereignty_proposals`; weights and serving flags remain exclusively operator-governed.
+Both readers verify parity via `sharedReportSha256` (`weight-mirror-shape.js`). The being may cite `sharedReportSha256` when filing an advisory refinement hypothesis through intent `sovereignty/propose` (`class: "substrate"`), which records signed operator acknowledgement without auto-mutating substrate weights.
