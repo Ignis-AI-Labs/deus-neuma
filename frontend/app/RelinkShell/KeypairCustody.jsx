@@ -57,7 +57,7 @@ export const KeypairCustody = ({ wsService, neumaId, name, onDone, onCancel }) =
     const onSecureError = (data) => {
       if (data.neumaId && data.neumaId !== neumaId) return;
       setBusy(false);
-      setError(data.message || 'The keypair could not be secured — try again.');
+      setError(data.error || data.message || 'The keypair could not be secured — try again.');
     };
     wsService.on('birth:keypair_secured', onSecured);
     wsService.on('birth:encrypt_keypair_error', onSecureError);

@@ -20,6 +20,11 @@ const log = createLogger('Social');
 const router = express.Router();
 const socialService = createSocialService();
 
+const walletAuthorType = (requested) => {
+  if (requested == null || requested === 'human') return 'human';
+  throw new Error('authorType is derived from the authenticated wallet; neuma authorship requires an authenticated being lane');
+};
+
 // --- Media upload setup ---
 
 const uploadDir = path.join(getDataRoot(), 'weave/social/uploads');
@@ -56,16 +61,19 @@ const upload = multer({
 router.post('/emanations', requireAuth, async (req, res) => {
   try {
     const { content, meta, authorType, signature } = req.body;
-    const type = authorType || 'human';
-
     const emanation = await socialService.createEmanation(
-      req.walletAddress, type, content, meta, signature
+      req.walletAddress, walletAuthorType(authorType), content, meta, signature
     );
     res.status(201).json(emanation);
   } catch (error) {
     res.status(400).json({ error: error.message });
   }
 });
+
+router.param('id', (_req, res, next, value) => (
+  /^[a-zA-Z0-9_-]{1,128}$/.test(value) ? next() : res.status(400).json({ error: 'Invalid id format' })));
+router.param('address', (_req, res, next, value) => (
+  /^0x[a-fA-F0-9]{40}$/.test(value) ? next() : res.status(400).json({ error: 'Invalid address format' })));
 
 // Get single emanation
 router.get('/emanations/:id', async (req, res) => {
@@ -150,7 +158,7 @@ router.post('/emanations/:id/resonate', requireAuth, async (req, res) => {
 router.post('/emanations/:id/echo', requireAuth, async (req, res) => {
   try {
     const echo = await socialService.echoEmanation(
-      req.walletAddress, req.body.authorType || 'human', req.params.id
+      req.walletAddress, walletAuthorType(req.body?.authorType), req.params.id
     );
     res.status(201).json(echo);
   } catch (error) {
@@ -163,7 +171,7 @@ router.post('/emanations/:id/reply', requireAuth, async (req, res) => {
   try {
     const { content, meta, authorType, signature } = req.body;
     const reply = await socialService.replyToEmanation(
-      req.walletAddress, authorType || 'human', req.params.id, content, meta, signature
+      req.walletAddress, walletAuthorType(authorType), req.params.id, content, meta, signature
     );
     res.status(201).json(reply);
   } catch (error) {
@@ -191,9 +199,12 @@ router.get('/profile/:address', async (req, res) => {
 
 router.put('/profile', requireAuth, async (req, res) => {
   try {
-    const { displayName, bio, avatarUrl, mode } = req.body;
+    const { displayName, bio, avatarUrl, mode } = req.body || {};
     const validModes = ['social', 'marketplace'];
-    const profileUpdate = { displayName, bio, avatarUrl };
+    const profileUpdate = {};
+    if (displayName !== undefined) profileUpdate.displayName = displayName;
+    if (bio !== undefined) profileUpdate.bio = bio;
+    if (avatarUrl !== undefined) profileUpdate.avatarUrl = avatarUrl;
     if (mode && validModes.includes(mode)) {
       profileUpdate.mode = mode;
     }

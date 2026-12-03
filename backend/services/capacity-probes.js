@@ -17,11 +17,19 @@
  * A per-level measurement produced by the scan runner.
  * @typedef {Object} CapacitySample
  * @property {number} concurrency - ladder level (simultaneous requests fired)
- * @property {number} aggregateTokPerSec - summed completion tok/s across the level
+ * @property {number} aggregateTokPerSec - completion tokens the level delivered
+ *   per second of its generation window (first token to last end)
  * @property {number} perAgentLatencyMs - median per-request wall-clock latency
+ * @property {number} [slowestLatencyMs] - median across waves of the slowest
+ *   request's latency (absent on scans stored before #23)
  * @property {boolean} ok - whether every request at this level completed
  * @property {string} tokenSource - how tokens were counted (provenance)
  */
+
+// THE HOUSE'S MAXIMUM (Design note, 2026-11-28: […]). Past four at once each conversation's speed falls without the house's total gaining
+// (the serving log of 2026-11-27: ~120 tok/s alone, ~107 each at 3-4, ~43 each at six, the total falling from
+// ~400 to ~260). However wide a knee reads, no ceiling is more than this; a cut here is named 'house-max'.
+export const CAPACITY_MAX = 4;
 
 export const DEFAULT_KNEE_OPTS = Object.freeze({
   plateauGainThreshold: 0.15, // < 15% aggregate gain over the prior level = plateau
@@ -97,12 +105,14 @@ const sampleAt = (samples, concurrency) =>
  * @param {number} [opts.ladderCap]
  * @param {?string} [opts.truncatedBy] - 'probe-budget' | 'deadline' | 'aborted'
  *   when the runner stopped the ladder early for that reason
+ * @param {number} [opts.max] - the most the ceiling may be (the house's maximum, CAPACITY_MAX); Infinity reads the
+ *   curve's own shape
  * @returns {Readonly<{ ceiling: ?number, limitedBy: string, incomplete: boolean,
  *   throughputKnee: ?number, latencyKnee: ?number,
  *   aggregateTokPerSecAtCeiling: ?number, perAgentLatencyAtCeiling: ?number }>}
  */
 export const deriveCeiling = (samples, opts = {}) => {
-  const { plateauGainThreshold, latencyDegradeFactor, truncatedBy = null } =
+  const { plateauGainThreshold, latencyDegradeFactor, truncatedBy = null, max = CAPACITY_MAX } =
     { ...DEFAULT_KNEE_OPTS, ...opts };
 
   // No measurements → no number. "Not measured" is first-class, never a default.
@@ -139,6 +149,13 @@ export const deriveCeiling = (samples, opts = {}) => {
     ceiling = clean[clean.length - 1].concurrency;
     limitedBy = truncatedBy || 'ladder-cap';
     incomplete = true;
+    if (!truncatedBy && ceiling >= max) { limitedBy = 'house-max'; incomplete = false; }
+  }
+
+  if (ceiling > max) {
+    ceiling = max;
+    limitedBy = 'house-max';
+    incomplete = false; // nothing past the house's maximum is wanted, so nothing is missing
   }
 
   const atCeiling = ceiling > 0 ? sampleAt(clean, ceiling) : null;
@@ -176,7 +193,8 @@ export const deriveCeiling = (samples, opts = {}) => {
 export const classifyBound = (samples, opts = {}) => {
   const { latencyRatioB, gainB, nearCapRatio } = { ...DEFAULT_BOUND_OPTS, ...opts };
   const ladderCap = opts.ladderCap ?? DEFAULT_KNEE_OPTS.ladderCap;
-  const verdict = deriveCeiling(samples, opts);
+  // The SHAPE is the hardware's, read uncapped: the house's maximum is a ruling, not a measurement.
+  const verdict = deriveCeiling(samples, { ...opts, max: Infinity });
 
   // Nothing measured or nothing sustained: no serialization signature to read,
   // and no evidence of config headroom — the tentative hardware read applies.
@@ -189,9 +207,12 @@ export const classifyBound = (samples, opts = {}) => {
     // COMPLETED: a config-bound server queues the second request and answers it
     // slowly. An errored level-2 (latency from a timeout, not a queue) is a
     // different failure — never let it masquerade as "single slot configured".
+    // The SLOWEST request carries the queue: in a one-slot queue the median of
+    // two is 1.5× (one waited, one did not) and the signature never fired (#23).
+    const level2Latency = level2?.slowestLatencyMs ?? level2?.perAgentLatencyMs;
     const serialized =
       level1 && level2 && level2.ok && level1.perAgentLatencyMs > 0 &&
-      level2.perAgentLatencyMs >= latencyRatioB * level1.perAgentLatencyMs &&
+      level2Latency >= latencyRatioB * level1.perAgentLatencyMs &&
       gainOver(level1, level2) < gainB;
     return serialized ? 'B' : 'C';
   }
@@ -212,7 +233,8 @@ export const describeCapacity = (capacity) => {
   const ceiling = capacity?.ceiling;
   if (!Number.isInteger(ceiling) || ceiling < 1) return '';
   const date = typeof capacity.runAt === 'string' ? capacity.runAt.slice(0, 10) : '';
-  const when = date ? ` (measured ${date})` : '';
+  const on = capacity.carriedFrom ? ` with ${capacity.carriedFrom}` : '';
+  const when = date || on ? ` (measured${date ? ` ${date}` : ''}${on})` : '';
 
   if (ceiling === 1) {
     return capacity.boundClass === 'B'

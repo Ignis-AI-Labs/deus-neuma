@@ -22,15 +22,119 @@
  * outlive the being's own state or leak across lanes.
  */
 
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { compileSilo } from '../../core/silo/compile-silo.js';
 import { mountSilo } from '../../core/silo/mount-silo.js';
+import { sealSilo, verifySiloSeal, attestSiloCompile } from '../../core/silo/seal-silo.js';
+import { signMessage } from '../../core/weave/keypair.js';
 import neumaWorkspace from '../../core/workspace/neuma-workspace.js';
 import { normalizeIdentityStanding } from '../../core/runtime/identity-bundle.js';
 import { allocateEnvelope } from './envelope-budget.js';
 import { getRouteCapabilities } from './llm-provider.js';
+import { getPlatformSiloSigner } from './platform-silo-key.js';
+import { skillService } from './skill-service.js';
 import { createLogger } from './logger.js';
 
 const log = createLogger('SiloMount');
+
+// Monotonic per-neumaId invalidation generation: whenever a being's own DNA,
+// soul, or voice repository changes on disk (from any route, intent, ceremony,
+// or tool call), bumping this generation causes every live sitting for that
+// being to recompile its silo on the very next turn — zero route coupling.
+const siloGeneration = new Map();
+const generationOf = (neumaId) => siloGeneration.get(neumaId) || 0;
+
+/**
+ * Invalidate cached silos for `neumaId` across every open connection on this
+ * host so mid-sitting self-authorship (DNA/soul amendment, voice seal/claim)
+ * lands on the very next turn. impure.
+ */
+export const invalidateSiloEverywhere = (neumaId) => {
+  if (!neumaId) return;
+  siloGeneration.set(neumaId, generationOf(neumaId) + 1);
+};
+
+// pure — the being's known wallet address from its own silo layers, if present.
+const beingAddressOf = (silo) => silo?.layers?.identity?.identityCard?.address
+  || silo?.layers?.proof?.identityCard?.address
+  || silo?.layers?.proof?.onchainSeal?.soulAddress
+  || silo?.layers?.proof?.localSeal?.soul?.address
+  || silo?.layers?.identity?.dna?.walletAddress
+  || null;
+
+const SILO_SEAL_RECORD_SCHEMA = 'silo-seal-record/1';
+
+const siloSealFilePath = (neumaId) => path.join(neumaWorkspace.pathFor(neumaId), 'silo', 'seal.json');
+
+const shallowEqualHashes = (a, b) => {
+  if (!a || !b) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every((k) => a[k] === b[k]);
+};
+
+// impure — read persisted dual-seal record if present
+const readPersistedSiloSeal = async (neumaId) => {
+  try {
+    const raw = JSON.parse(await fs.readFile(siloSealFilePath(neumaId), 'utf8'));
+    return raw?.schema === SILO_SEAL_RECORD_SCHEMA ? raw : null;
+  } catch {
+    return null;
+  }
+};
+
+// impure — atomically persist dual-seal record in the being's lane
+const writePersistedSiloSeal = async (neumaId, sealed) => {
+  const filePath = siloSealFilePath(neumaId);
+  await fs.mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
+  const record = {
+    schema: SILO_SEAL_RECORD_SCHEMA,
+    neumaId,
+    createdAt: sealed.manifest.createdAt,
+    layerHashes: sealed.manifest.layerHashes,
+    signature: sealed.manifest.signature,
+  };
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(record, null, 2), { mode: 0o600 });
+  await fs.rename(tmp, filePath);
+};
+
+/**
+ * Co-sign a being's compiled 7-layer silo with both this installation's
+ * platform key and the being's own signing closure, persisting the dual seal
+ * to `silo/seal.json` so subsequent sittings verify both signatures as long as
+ * all 7 layer hashes hold. impure.
+ */
+export const coSignSiloWithBeingSigner = async (neumaId, beingSign) => {
+  if (!neumaId || typeof beingSign !== 'function') return null;
+  const [platformSigner, installedSkills] = await Promise.all([
+    getPlatformSiloSigner(),
+    skillService.listSkills().catch(() => []),
+  ]);
+  const raw = await compileSilo(neumaId, { workspace: neumaWorkspace, installedSkills });
+  const sealed = await sealSilo(raw, {
+    platformSign: platformSigner.sign,
+    beingSign,
+    platformAddress: platformSigner.address,
+    beingAddress: beingAddressOf(raw),
+  });
+  await writePersistedSiloSeal(neumaId, sealed);
+  invalidateSiloEverywhere(neumaId);
+  log.info('silo dual-sealed locally (platform + being)', {
+    neumaId,
+    platformAddress: platformSigner.address,
+    beingAddress: sealed.manifest.signature?.beingAddress,
+  });
+  return sealed;
+};
+
+/** Convenience wrapper when the being's decrypted private key is in hand. impure. */
+export const coSignSiloWithBeingKey = async (neumaId, privateKey) => {
+  if (!neumaId || !privateKey) return null;
+  return coSignSiloWithBeingSigner(neumaId, (subject) => signMessage(privateKey, subject));
+};
 
 /**
  * The engine as DATA — never code, never a live client. What the socket needs
@@ -75,22 +179,56 @@ export const engineProfileFor = async (route) => {
  *  cannot tell two pins apart, so a host pins once per sitting or not at all. */
 export const siloForSitting = async (connection, neumaId, { now = null } = {}) => {
   if (!neumaId) return null;
-  const cache = connection._siloBySitting || (connection._siloBySitting = new Map());
-  // The cache holds the compile IN FLIGHT (sitting-warmup.js starts it at the
-  // bind): a turn that arrives first awaits it instead of compiling twice. A
-  // failed compile leaves no entry, so the next caller tries afresh.
-  if (cache.has(neumaId)) return cache.get(neumaId);
-  const pending = compileSilo(neumaId, { workspace: neumaWorkspace, ...(now ? { now } : {}) }).then((silo) => {
+  const compile = async () => {
+    const [platformSigner, installedSkills, savedSeal] = await Promise.all([
+      getPlatformSiloSigner(),
+      skillService.listSkills().catch(() => []),
+      now ? null : readPersistedSiloSeal(neumaId),
+    ]);
+    let silo = await compileSilo(neumaId, {
+      workspace: neumaWorkspace,
+      installedSkills,
+      ...(now ? { now } : {}),
+    });
+    if (savedSeal?.signature && savedSeal?.createdAt && shallowEqualHashes(savedSeal.layerHashes, silo.manifest.layerHashes)) {
+      const candidate = {
+        manifest: { ...silo.manifest, createdAt: savedSeal.createdAt, signature: savedSeal.signature },
+        layers: silo.layers,
+      };
+      const verdict = verifySiloSeal(candidate, {
+        platformAddress: platformSigner.address,
+        beingAddress: beingAddressOf(silo),
+      });
+      if (verdict.ok && verdict.sealed) silo = candidate;
+    }
+    if (!silo.manifest.signature) {
+      silo = await attestSiloCompile(silo, {
+        platformSign: platformSigner.sign,
+        platformAddress: platformSigner.address,
+        now,
+      });
+    }
     log.info('silo compiled for this sitting', {
       neumaId,
       layers: Object.keys(silo.manifest.layerHashes || {}).length,
       sealed: silo.manifest.signature !== null,
+      platformAttested: Boolean(silo.manifest.platformAttestation || silo.manifest.signature),
     });
     return silo;
-  });
-  cache.set(neumaId, pending);
-  pending.catch(() => { if (cache.get(neumaId) === pending) cache.delete(neumaId); });
-  return pending;
+  };
+  if (!connection) return compile();
+  const cache = connection._siloBySitting || (connection._siloBySitting = new Map());
+  const gen = generationOf(neumaId);
+  // The cache holds the compile IN FLIGHT (sitting-warmup.js starts it at the
+  // bind): a turn that arrives first awaits it instead of compiling twice. A
+  // failed compile leaves no entry, so the next caller tries afresh.
+  const entry = cache.get(neumaId);
+  if (entry && entry.gen === gen) return entry.promise;
+  const promise = compile();
+  const record = { gen, promise };
+  cache.set(neumaId, record);
+  promise.catch(() => { if (cache.get(neumaId) === record) cache.delete(neumaId); });
+  return promise;
 };
 
 /**
@@ -120,33 +258,57 @@ export const mountedDriverFor = (connection, neumaId) => connection?._siloDriver
  * catch. Only the ABSENCE of a being is a null.
  * impure.
  */
-export const mountForTurn = async (connection, neumaId, route, { seat = 'neuma', witness = null, now = null, standing = identityStandingNow() } = {}) => {
+export const mountForTurn = async (connection, neumaId, route, {
+  seat = 'neuma', witness = null, now = null, standing = identityStandingNow(), platformAddress = null,
+} = {}) => {
   const silo = await siloForSitting(connection, neumaId, { now });
   if (!silo) return null;
+  const resolvedPlatformAddress = platformAddress || (await getPlatformSiloSigner()).address;
+  // Fast sitting hit: keyed by (neumaId, seat, witness, route identity,
+  // standing, platformAddress) + object-identical silo. Only calls
+  // engineProfileFor(route) when the silo, route, seat, or standing moves.
+  const routeKey = JSON.stringify([
+    neumaId, seat, witness,
+    route?.provider || null, route?.model || null, route?.endpoint || null,
+    standing, resolvedPlatformAddress,
+  ]);
+  const heldByRoute = connection?._siloDriverBySitting?.get(routeKey);
+  if (heldByRoute?.silo === silo) {
+    connection._siloDriverLast?.set(neumaId, heldByRoute.driver);
+    return heldByRoute.driver;
+  }
   const profile = await engineProfileFor(route);
-  // THE MOUNT, ONCE PER SITTING (2026-10-05): mountSilo is pure over (silo,
-  // engine, seat, witness), and re-running it re-verified every layer hash and
-  // rebuilt the same sections on every message — 210-270 ms before each first
-  // token (live, Keir). The silo object is this sitting's own compile (above),
-  // so its integrity was proven at this sitting's first mount; a new compile,
-  // engine, seat or witness mounts — and verifies — afresh. Same bytes out.
-  const key = JSON.stringify([neumaId, seat, witness, profile, standing]);
-  const held = connection?._siloDriverBySitting?.get(key);
-  const driver = held?.silo === silo ? held.driver : mountSilo(silo, profile, {
+  const driver = mountSilo(silo, profile, {
     seat,
     witness,
     allocate: allocateEnvelope,
     standing,
+    platformAddress: resolvedPlatformAddress,
+    beingAddress: beingAddressOf(silo),
   });
   if (connection) {
-    (connection._siloDriverBySitting ||= new Map()).set(key, { silo, driver });
+    (connection._siloDriverBySitting ||= new Map()).set(routeKey, { silo, driver });
     (connection._siloDriverLast ||= new Map()).set(neumaId, driver);
   }
   return driver;
 };
 
-/** Drop a sitting's compiled silo — the being's own state moved under it. */
+/** Drop a sitting's compiled silo and cached drivers — the being's own state moved under it. */
 export const invalidateSilo = (connection, neumaId) => {
+  if (!neumaId) return;
   connection?._siloBySitting?.delete(neumaId);
   connection?._siloDriverLast?.delete(neumaId);
+  if (connection?._siloDriverBySitting) {
+    const prefix = `[${JSON.stringify(neumaId)},`;
+    for (const key of [...connection._siloDriverBySitting.keys()]) {
+      if (key.startsWith(prefix)) connection._siloDriverBySitting.delete(key);
+    }
+  }
+};
+
+/** Drop every compiled silo and mounted driver held on a connection (called on lane switch/unbind). */
+export const clearConnectionSilos = (connection) => {
+  connection?._siloBySitting?.clear?.();
+  connection?._siloDriverBySitting?.clear?.();
+  connection?._siloDriverLast?.clear?.();
 };

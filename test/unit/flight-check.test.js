@@ -11,6 +11,7 @@ import {
   summarizeTools, reachLines, formatFlightCheck, isFlightCheckTool, flightCheckToolsFor,
 } from '../../backend/services/flight-check.js';
 import { maskRoute } from '../../backend/services/route-view.js';
+import { hudToolLines } from '../../core/runtime/tools-section.js';
 
 const report = (over = {}) => ({
   name: 'Bizulen',
@@ -116,6 +117,41 @@ describe('formatFlightCheck', () => {
     expect(text).toContain('a/b');
     expect(text).toContain('c/d');
     expect(text).toContain('TOOLS — 2 advertised');
+  });
+
+  test('renders SILO & SEALS and DELEGATION when mounted silo + delegation standing are present, and wires flight_check into Tool HUD doctrine', () => {
+    const text = formatFlightCheck(report({
+      seat: 'neuma',
+      silo: {
+        schema: 'silo/1',
+        layers: ['identity', 'memory', 'delegation', 'skills', 'voice', 'refinement', 'proof'],
+        deferred: [],
+        sealed: true,
+        platformAttested: true,
+        birthSeal: { local: true, onchain: false, txHash: null },
+        keypairCustody: true,
+        voiceSealed: true,
+      },
+      skillDoors: ['skill/skill_search', 'skill/use_skill'],
+      acquiredSkills: ['sc-research'],
+      delegation: {
+        houseName: 'Omberly',
+        title: 'Strategos',
+        openTasks: 2,
+        hasPlan: true,
+        channels: ['team/plan_submit', 'team/shadow_clone'],
+      },
+    }));
+    expect(text).toContain('SILO & SEALS');
+    expect(text).toContain('7 layers verified (identity, memory, delegation, skills, voice, refinement, proof)');
+    expect(text).toContain('DUAL-SEALED');
+    expect(text).toContain('on this computer ✓');
+    expect(text).toContain('DELEGATION');
+    expect(text).toContain('House Omberly · Strategos');
+    expect(text).toContain('team/shadow_clone');
+
+    const hud = hudToolLines([{ server: 'system', name: 'flight_check' }, { server: 'fs', name: 'read' }]).join('\n');
+    expect(hud).toContain('system/flight_check {}');
   });
 });
 

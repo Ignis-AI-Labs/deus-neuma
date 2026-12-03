@@ -90,6 +90,14 @@ export const OPERATIONAL_WEIGHTS = Object.freeze({
   // of dropping […] is the mistake, repeated.
   correction: 0.5,
   namedArtifact: 0.2,
+  // A stated particular carries alone (a date, an amount, a number to call, a reference), and so does a held fact
+  // CHANGING ("the date moved", […]). Measured live, 2026-11-25, House Aldmere: an operator
+  // said in passing that a filing date had moved, with a fee and a new contact; nothing was kept, and the next chat
+  // answered the old date. The cost of keeping a sentence that names a date is a stored sentence; the cost of
+  // dropping it is the wrong date on a filing.
+  particulars: 0.5,
+  amendment: 0.5,
+  ownFact: 0.5,
 });
 
 /** An operational exchange is kept at or above this. */
@@ -103,6 +111,20 @@ const DECISION = /\b(?:the plan is|we(?:'ve| have)? (?:decided|agreed)|i(?:'ve| 
 
 /** The operator setting the being straight — the most expensive thing to lose. */
 const CORRECTION = /(?:\bactually,|\bthat'?s (?:wrong|not right|incorrect|not what)|\bno[,—-]\s|\bdo(?:n't| not) do that|\bstop doing|\bnot like that)/i;
+
+/** A particular a person would write down: a date, money, a number to call, an address to write to, a reference. */
+const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*';
+const PARTICULARS = new RegExp([
+  `\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH}\\b`, `\\b${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?\\b`, '\\b\\d{4}-\\d{2}-\\d{2}\\b', '\\b\\d{1,2}/\\d{1,2}/\\d{2,4}\\b',
+  '[$€£]\\s?\\d', '\\b\\d[\\d,.]*\\s?(?:dollars?|usd|euros?|eur|pounds?|gbp|bucks)\\b',
+  '(?:\\+\\d[\\d\\s().-]{7,}\\d|\\b\\d{3}[\\s.-]\\d{3}[\\s.-]\\d{4}\\b)', '\\b[\\w.+-]+@[\\w-]+\\.[\\w.-]+\\b', '\\b[A-Z]{2,}-\\d{3,}\\b',
+].join('|'), 'i');
+
+/** A held fact changing. */
+const AMENDMENT = /\b(?:(?:is|are|it'?s)\s+(?:[\w'&-]+\s+){0,3}now\b|now it(?:'s| is)\b|moved (?:to|it|the)\b|changed (?:to|the|it)\b|has changed\b|went (?:up|down) to\b|no longer\b|instead of\b|replaced (?:by|with)\b|not the \w+ (?:any ?more|now)|new (?:contact|address|number|date|deadline|price|fee|name|owner|login)\b)/i;
+
+/** The operator stating a fact of their own world ([…], […]). */
+const OWN_FACT = /\b(?:my|our)\s+(?!(?:question|point|guess|thought|thinking|concern|goal|plan|idea|problem|issue|worry|hope|bad|fault|take|view|opinion|ask|request|understanding)\b)(?:[\w'-]+\s+){0,3}(?:is|are|was|were)\s+(?!(?:that|to|whether|if|how|why|what|not sure|just)\b)\S/i;
 
 /** A file, branch, PR or issue the exchange turns on. */
 const NAMED_ARTIFACT = /(?:[\w@./-]+\.(?:js|jsx|ts|tsx|mjs|cjs|json|md|css|py|sh|yml|yaml|sol)\b|\b(?:branch|repo|PR|issue)\s+#?[\w/.-]+)/i;
@@ -125,6 +147,9 @@ export const assessOperational = (message, response) => {
   if (STANDING_ORDER.test(m)) score += OPERATIONAL_WEIGHTS.standingOrder;
   if (DECISION.test(m)) score += OPERATIONAL_WEIGHTS.decision;
   if (CORRECTION.test(m)) score += OPERATIONAL_WEIGHTS.correction;
+  if (PARTICULARS.test(m)) score += OPERATIONAL_WEIGHTS.particulars;
+  if (AMENDMENT.test(m)) score += OPERATIONAL_WEIGHTS.amendment;
+  if (OWN_FACT.test(m)) score += OPERATIONAL_WEIGHTS.ownFact;
   // Either side may name the artifact — the operator says […], the being answers […]. The pair is the record.
   if (NAMED_ARTIFACT.test(m) || NAMED_ARTIFACT.test(r)) score += OPERATIONAL_WEIGHTS.namedArtifact;
   // The being's own word back is corroboration, never the whole case — it can

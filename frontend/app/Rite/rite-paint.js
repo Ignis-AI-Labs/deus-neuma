@@ -84,6 +84,7 @@ export const paintThreshold = (k, th) => {
       k.ctx.font = `${o.weight ?? 300} ${size}px ${k.font}`;
       k.ctx.letterSpacing = `${(size * o.tracking).toFixed(2)}px`;
       const wide = k.ctx.measureText(str).width;
+      if (!(wide > 0)) return;
       const side = (size * (half - gap)) / wide;
       if (side >= 8) k.text(str, o.align === 'right' ? ax - gap : ax + gap, y, { ...o, size: Math.min(size, side) });
       else k.text(str, ax, y, { ...o, align: 'center', size: Math.min(size, (size * 2 * half) / wide) });

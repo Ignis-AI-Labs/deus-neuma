@@ -74,8 +74,10 @@ export class WitnessCommitment {
         .catch((error) => {
           throw error.http ? new Error(`HTTP ${error.http}`) : error;
         });
+      if (!this.container) return;
 
       docsEl.textContent = '';
+      docsEl.classList.remove('covenant-docs-failed');
       this.docs = documents;
       this.totalDocs = documents.length;
       for (const [index, doc] of documents.entries()) {
@@ -87,9 +89,16 @@ export class WitnessCommitment {
       buildStepRail(this.container.querySelector('#commitment-steps'), this.steps, (i) => this.goTo(i));
       this.goTo(this.step);
     } catch (error) {
+      if (!this.container) return;
       console.error('Binding documents unavailable:', error);
-      docsEl.textContent = 'THE BINDING DOCUMENTS COULD NOT BE RETRIEVED — THE CEREMONY CANNOT PROCEED WITHOUT THEM.';
+      docsEl.textContent = 'THE BINDING DOCUMENTS COULD NOT BE RETRIEVED — THE CEREMONY CANNOT PROCEED WITHOUT THEM. ';
       docsEl.classList.add('covenant-docs-failed');
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'btn btn-secondary';
+      retryBtn.textContent = 'RETRY';
+      retryBtn.addEventListener('click', () => this.loadBindingDocuments());
+      docsEl.appendChild(retryBtn);
     }
   }
 

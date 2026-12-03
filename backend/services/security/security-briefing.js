@@ -4,11 +4,30 @@ import { bySeverityThenNewest } from './threat-lifecycle.js';
 import { watchStoreFor } from './watch-store.js';
 import { readScanState } from './security-scheduler.js';
 import { readSecurityTelemetry } from './traffic-monitor.js';
+import { readNetwork } from '../network/network-watch.js';
+import { recentHardwareAlerts } from '../hardware/pcie-health.js';
+import { tripwire } from './tripwire/tripwire.js';
 import { createLogger } from '../logger.js';
 
 const log = createLogger('Security.Briefing');
 const BRIEFING_CAP = 15;
 const REMEDY_SHOWN = 160;
+const PULSE_TTL_MS = 20_000;
+let cachedPulse = null;
+let cachedPulseAt = 0;
+
+// impure — short-TTL cache so CSO prompt assembly never spawns ss/firewall-cmd on every turn.
+const readBriefingPulse = async () => {
+  const now = Date.now();
+  if (cachedPulse && now - cachedPulseAt < PULSE_TTL_MS) return cachedPulse;
+  const [net, tw] = await Promise.all([
+    readNetwork().catch(() => null),
+    tripwire.status().catch(() => null),
+  ]);
+  cachedPulse = { net, tw };
+  cachedPulseAt = now;
+  return cachedPulse;
+};
 // Each line carries its fix, cut short: the whole remedy is one
 // security_threat_get away, and the briefing rides every CSO turn.
 const remedyTail = (remedy) => (remedy
@@ -39,12 +58,15 @@ export const csoBriefingSection = async (connection) => {
   if (!neumaId || !wallet) return '';
   try {
     if (!(await csoDesignation.holds(wallet, neumaId))) return '';
-    const [entries, scan, watch, telemetry] = await Promise.all([
+    const [entries, scan, watch, telemetry, pulse] = await Promise.all([
       threatLedgerFor(wallet).then((ledger) => ledger.load()),
       readScanState(wallet).catch(() => null),
       watchStoreFor(wallet).then((store) => store.load()).catch(() => null),
       readSecurityTelemetry({ windowSeconds: 60, logLimit: 5, wallet }).catch(() => null),
+      readBriefingPulse(),
     ]);
+    const { net, tw } = pulse;
+    const hwAlerts = recentHardwareAlerts();
     // Worst and newest first: the briefing shows only the head of each lane,
     // and in file order that head was August's medium advisories while the
     // house's criticals sat unseen below the cap.
@@ -64,6 +86,11 @@ export const csoBriefingSection = async (connection) => {
       '',
       '### The pulse',
       ...pulseLines(telemetry),
+      net?.measured
+        ? `Machine network: ${net.counts.leaving || 0} internet outbound (${net.counts.leavingOurs || 0} platform, ${net.counts.leavingThirdParty || 0} third-party, ${net.counts.telemetryDaemons || 0} telemetry daemon(s)) · ${net.counts.open || 0} open port(s) · firewall ${net.firewall?.read ? net.firewall.backend || 'active' : 'unread'}. Inspect with security_network_map / security_network_history.`
+        : 'Machine network: unmeasured (inspect with security_network_map).',
+      tw ? `Tripwire: ${tw.enabled ? `${tw.mode} (${tw.frozen?.length || 0} frozen process(es))` : 'OFF'}.` : null,
+      hwAlerts.length ? `Hardware PCIe AER alerts: ${hwAlerts.length} recent rising error alert(s) (latest: ${hwAlerts[0].summary}) — inspect with security_hardware_health.` : 'Hardware PCIe AER: no rising error alerts.',
       '',
       '### New threats awaiting YOUR assessment',
       fresh.length

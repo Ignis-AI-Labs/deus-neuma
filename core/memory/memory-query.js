@@ -95,6 +95,7 @@ export const shapeSearchResults = ({ hits, totalMatched }, { limit }) => {
     const snippet = sanitizeMemoryForPrompt(h.memory || '', SNIPPET_MAX);
     return `${i + 1}. ${ref ?? NO_DEEPER_RECORD} · ${when} · space:${h.space} · ${provenance}\n   ${snippet}`;
   });
+  if (hits.length > 1) lines.push('Where two of these disagree, the later one stands: read the dates before you answer.');
   const overflow = totalMatched - hits.length;
   if (overflow > 0) {
     lines.push(`${overflow} more matched — narrow with a more specific query, before/after, or space.`);
@@ -230,12 +231,16 @@ export const deriveRelatedRefs = ({ sessionId, epochMs, sha8, docs, communities,
     : [];
   const inFocusCommunity = (d) => focusCommunities.some((c) => c.memberIds.includes(d.obsId));
 
+  const spaceIdOf = (s) => (typeof s === 'string' ? s : s?.id || null);
+  const focusSpaceId = spaceIdOf(focus?.space);
+
   const candidates = [];
   for (const d of docs) {
     if (focus && d.obsId === focus.obsId) continue;
     const ref = formatMemoryRef(d.anchor);
     if (!ref) continue;
-    const priority = d.anchor.sessionId === sessionId ? 0 : inFocusCommunity(d) ? 1 : focus && d.space === focus.space ? 2 : 3;
+    const sameSpace = Boolean(focusSpaceId && spaceIdOf(d.space) === focusSpaceId);
+    const priority = d.anchor.sessionId === sessionId ? 0 : inFocusCommunity(d) ? 1 : sameSpace ? 2 : 3;
     if (priority === 3) continue;
     const deltaMs = Math.abs(Date.parse(d.anchor.span.fromTs) - epochMs);
     candidates.push({ ref, occurredAt: d.occurredAt, memory: d.memory, priority, deltaMs, obsId: String(d.obsId) });

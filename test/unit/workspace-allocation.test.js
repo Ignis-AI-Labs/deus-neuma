@@ -107,9 +107,9 @@ describe('listNeuma honors the lane.json kind marker (the sovereignty boundary)'
     expect((await ws.listNeuma()).sort()).toEqual(['fenna', 'galen']);
   });
 
-  test('an unreadable marker reads as a being — a corrupt file must never hide a neuma', async () => {
+  test('an unreadable marker fails closed — a corrupt lane.json must never elevate a non-neuma lane', async () => {
     await writeDir('cael');
     await fs.writeFile(path.join(root, 'cael', 'lane.json'), 'not json');
-    expect(await ws.listNeuma()).toEqual(['cael']);
+    expect(await ws.listNeuma()).toEqual([]);
   });
 });

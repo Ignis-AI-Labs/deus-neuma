@@ -94,6 +94,9 @@ router.put('/binding', async (req, res) => {
     if (error.message === 'Invalid neumaId') {
       return res.status(400).json({ error: error.message });
     }
+    if (/cannot hold account custody/.test(error.message)) {
+      return res.status(403).json({ error: error.message });
+    }
     log.error('Email bind failed', { error: error.message });
     res.status(500).json({ error: 'Failed to bind email account' });
   }

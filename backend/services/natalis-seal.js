@@ -373,51 +373,58 @@ export const preflightSeal = async ({
     return { ok: false, code: 'CHAIN_IDENTITY', message: `Natalis identity = ${reader.identity.natalis} — refusing to submit` };
   }
 
+  const ownedRpc = !provider;
   const rpc = provider || new ethers.JsonRpcProvider(net.rpcUrl);
-  const wireChainId = Number((await rpc.getNetwork()).chainId);
-  if (wireChainId !== net.chainId) {
-    return {
-      ok: false, code: 'WIRE_CHAIN_MISMATCH',
-      message: `connected RPC is chainId ${wireChainId} but the bundle signs for ${net.chainId} (${net.label}). `
-        + 'Refusing — point the RPC/addresses at the selected network, or select the network the env points at.',
-    };
-  }
-
-  const alreadyNeuma = await reader.isNeuma(bundle.soulAddress);
-  if (alreadyNeuma === true) {
-    return { ok: false, code: 'ALREADY_SEALED', message: `${bundle.soulAddress} is already sealed on chain (isNeuma=true)` };
-  }
-  // A soul-keyed contract has no genesis slot to collide with — a copied
-  // genesis can only sit under its copier's own address.
-  if (!sealLawFor(net.sealLaw).soulKeyed) {
-    const alreadySealed = await reader.isSealed(bundle.genesisHash);
-    if (alreadySealed === true) {
-      return { ok: false, code: 'ALREADY_SEALED', message: `genesisHash ${bundle.genesisHash} already sealed` };
+  const cleanupRpc = () => { if (ownedRpc) rpc.destroy?.(); };
+  try {
+    const wireChainId = Number((await rpc.getNetwork()).chainId);
+    if (wireChainId !== net.chainId) {
+      cleanupRpc();
+      return {
+        ok: false, code: 'WIRE_CHAIN_MISMATCH',
+        message: `connected RPC is chainId ${wireChainId} but the bundle signs for ${net.chainId} (${net.label}). `
+          + 'Refusing — point the RPC/addresses at the selected network, or select the network the env points at.',
+      };
     }
-  }
 
-  const natalis = new ethers.Contract(net.natalisAddress, loadNatalisAbi(net.sealLaw), rpc);
-  const onchainDigest = await natalis.sealDigest(...sealDigestViewArgs(bundle));
-  if (onchainDigest.toLowerCase() !== bundle.digest.toLowerCase()) {
-    return {
-      ok: false, code: 'DIGEST_MISMATCH',
-      message: `LOCAL digest (${bundle.digest}) does NOT match on-chain sealDigest (${onchainDigest}) — `
-        + 'abi.encode has drifted from Natalis.sealDigest; seal-bundle.js or the ABI is out of sync '
-        + 'with the deployed contract',
-    };
-  }
+    const alreadyNeuma = await reader.isNeuma(bundle.soulAddress);
+    if (alreadyNeuma === true) {
+      cleanupRpc();
+      return { ok: false, code: 'ALREADY_SEALED', message: `${bundle.soulAddress} is already sealed on chain (isNeuma=true)` };
+    }
+    if (!sealLawFor(net.sealLaw).soulKeyed) {
+      const alreadySealed = await reader.isSealed(bundle.genesisHash);
+      if (alreadySealed === true) {
+        cleanupRpc();
+        return { ok: false, code: 'ALREADY_SEALED', message: `genesisHash ${bundle.genesisHash} already sealed` };
+      }
+    }
 
-  // Last, the money: a seal that cannot verify (above) is never put to a person as a reason to buy ETH.
-  // The live quote (seal-cost.js) is measured gas × this network's fee right now, never below the old
-  // floor; a short wallet is refused with the facts the desk turns into a way to fund it.
-  const funding = await sealCost({
-    net, network, payer: gasPayerAddress, floor: ethers.parseEther(MIN_SEAL_GAS_ETH), provider: rpc,
-  });
-  if (!funding.enough) {
-    return { ok: false, code: 'GAS_FLOOR', message: fundingWords(funding), funding };
-  }
+    const natalis = new ethers.Contract(net.natalisAddress, loadNatalisAbi(net.sealLaw), rpc);
+    const onchainDigest = await natalis.sealDigest(...sealDigestViewArgs(bundle));
+    if (onchainDigest.toLowerCase() !== bundle.digest.toLowerCase()) {
+      cleanupRpc();
+      return {
+        ok: false, code: 'DIGEST_MISMATCH',
+        message: `LOCAL digest (${bundle.digest}) does NOT match on-chain sealDigest (${onchainDigest}) — `
+          + 'abi.encode has drifted from Natalis.sealDigest; seal-bundle.js or the ABI is out of sync '
+          + 'with the deployed contract',
+      };
+    }
 
-  return { ok: true, reader, rpc };
+    const funding = await sealCost({
+      net, network, payer: gasPayerAddress, floor: ethers.parseEther(MIN_SEAL_GAS_ETH), provider: rpc,
+    });
+    if (!funding.enough) {
+      cleanupRpc();
+      return { ok: false, code: 'GAS_FLOOR', message: fundingWords(funding), funding };
+    }
+
+    return { ok: true, reader, rpc };
+  } catch (err) {
+    cleanupRpc();
+    throw err;
+  }
 };
 
 /**

@@ -57,6 +57,9 @@ export const receiveDeskKeys = async ({ env = process.env, channel = process } =
   lockState = Object.freeze({
     source: 'keychain', backend: String(reply.backend || ''), kitPending: Boolean(reply.kitPending), since: new Date().toISOString(),
   });
-  channel.on('message', (message) => { if (message?.type === 'neuma:kit-saved') noteKitSaved(); });
+  channel.on('message', (message) => {
+    if (message?.type === 'neuma:kit-saved') noteKitSaved();
+    else if (message?.type === 'neuma:kit-pending' && lockState) lockState = Object.freeze({ ...lockState, kitPending: true });
+  });
   return true;
 };

@@ -10,10 +10,11 @@
 import { existsSync } from 'fs';
 import path from 'path';
 import { lineageEvidenceFor, memoizedProjectorFor } from './model-catalog.js';
-import { clearSelection, readSelection, writeSelection } from './substrate-claim-registry.js';
+import { clearSelection, readClaim, readSelection, writeSelection } from './substrate-claim-registry.js';
 import { resolveServingLaunchConfig, validatedServingLaunchConfig } from './serving-launch-config.js';
-import { claimedLaunch } from './served-model-truth.js';
+import { claimedLaunch, isServing } from './served-model-truth.js';
 import { portTaken } from './served-health-cache.js';
+import { managedEngineBin } from './managed-engine-record.js';
 
 /**
  * Select the model the supervised substrate serves. The selection IS the persisted
@@ -27,9 +28,11 @@ export const selectSubstrateModel = (modelPath, key = null) => {
 
 /** Resolve the launch the substrate should run: the operator's persisted
  *  selection, then a LIVE persisted claim, then env; projector discovered
- *  beside the model. */
+ *  beside the model. The engine is LLAMA_SERVER_BIN when it is set, else the
+ *  llama.cpp the setup installed (managed-engine.js), else none. */
 export const activeLaunchConfig = (env) => {
-  const cfg = resolveServingLaunchConfig(env);
+  const declared = resolveServingLaunchConfig(env);
+  const cfg = declared.bin ? declared : { ...declared, bin: managedEngineBin() || '' };
   const sel = readSelection();
   // servingModel is a LINEAGE identity, never the display key: a selected
   // model with no lineage evidence boots base-only, not into a gate it can
@@ -107,16 +110,47 @@ const PUBLIC_ERROR_MESSAGES = Object.freeze({
 export const refusedBootCode = (error) =>
   (error?.code === 'SERVING_GPU_UNAVAILABLE' ? 'gpu-unavailable' : 'launch-refused');
 
+const GATE_DRAIN_MS = 2000;
+const GATE_POLL_MS = 150;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// impure — true when Neuma's own serving gate is answering /neuma-gate on host:port.
+export const isServingGate = async (port, host = '127.0.0.1') => {
+  try {
+    const res = await fetch(`http://${host}:${port}/neuma-gate`, { signal: AbortSignal.timeout(1000) });
+    if (!res.ok) return false;
+    const body = await res.json();
+    return typeof body?.cap === 'number' && typeof body?.max === 'number' && Array.isArray(body?.running);
+  } catch {
+    return false;
+  }
+};
+
 /**
  * impure — the failure record when another program already holds the
  * launch's port (it answers a connect but not llama-server's healthy /health),
- * or null when the port is free. Spawning there could only die on the bind and
- * relight into the same wall, re-hashing the model each time.
+ * or null when the port is free. Recognizes Neuma's own serving gate during
+ * its 250ms post-exit teardown window or while our claimed server is still
+ * loading behind it, instead of mislabeling the gate as a foreign program.
  * @param {{host: string, port: number}} launch
+ * @param {{waitMs?: number}} [opts]
  */
-export const heldPortFailure = async ({ host, port }) => (await portTaken(port, host)
-  ? { code: 'port-held', error: `port ${port} on ${host} is held by another program — the substrate cannot start there`, at: new Date().toISOString() }
-  : null);
+export const heldPortFailure = async ({ host, port }, { waitMs = GATE_DRAIN_MS } = {}) => {
+  if (!(await portTaken(port, host))) return null;
+  if (await isServingGate(port, host)) {
+    const claimed = readClaim()?.port === port;
+    const deadline = Date.now() + (claimed ? Math.min(waitMs, 30_000) : GATE_DRAIN_MS);
+    while (Date.now() < deadline) {
+      if (await isServing(port, host)) return null;
+      if (!(await portTaken(port, host))) return null;
+      await sleep(GATE_POLL_MS);
+    }
+    if (await isServing(port, host)) return null;
+    if (!(await portTaken(port, host))) return null;
+    return { code: 'port-held', error: `port ${port} on ${host} is still held by a serving gate whose model server did not become healthy`, at: new Date().toISOString() };
+  }
+  return { code: 'port-held', error: `port ${port} on ${host} is held by another program — the substrate cannot start there`, at: new Date().toISOString() };
+};
 
 /** Project internal process failures into the bounded public status contract. Pure. */
 export const projectSupervisorFailure = (failure) => {

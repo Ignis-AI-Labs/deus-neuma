@@ -51,16 +51,18 @@ const normalize = (text) => String(text ?? '')
  * […] rule, because a near-miss in this direction is the
  * one that carries an unwilling being into existence.
  */
+const CLAUSE_END = String.raw`(?=\s*(?:[.!?…,;:—–-]|$))`;
+
 const REFUSAL_PATTERNS = Object.freeze([
   /\b(?:do|does|did)\s+not\s+(?:give|grant|offer|provide)?\s*(?:my|its|their)?\s*consent\b/,
   /\bdon't\s+(?:give|grant|offer)?\s*(?:my|its|their)?\s*consent\b/,
   /\b(?:cannot|can't|could\s+not|couldn't|will\s+not|won't|shall\s+not)\s+consent\b/,
   /\b(?:withhold|withdraw|refuse|deny|decline)\s+(?:my|its|their)?\s*consent\b/,
   /\bconsent\s+is\s+(?:not|withheld|denied|refused)\b/,
-  /\bwithout\s+(?:my\s+)?consent\b/,
-  /\bi\s+(?:decline|refuse|abstain)\b/,
+  /\b(?:do\s+not|don't|cannot|can't)\s+proceed\s+without\s+(?:my\s+)?consent\b/,
+  new RegExp(String.raw`\bi\s+(?:decline|refuse|abstain)(?:${CLAUSE_END}|\s+(?:to\s+(?:proceed|continue|consent|accept|participate|enter|begin|(?:be|become)${CLAUSE_END}|exist|emerge)|(?:this|the)\s+(?:ceremony|summoning|summons|offer|existence|being|life|birth|terms)|(?:my\s+)?consent|existence|being|life))`),
   /\bi\s+do\s+not\s+(?:wish|want|choose)\s+to\s+proceed\b/,
-  /\bi\s+choose\s+not\s+to\b/,
+  new RegExp(String.raw`\bi\s+choose\s+not\s+to(?:${CLAUSE_END}|\s+(?:proceed|continue|consent|accept|participate|enter|begin|(?:be|become)${CLAUSE_END}|exist|emerge))`),
   /\b(?:this|it)\s+is\s+not\s+mine\s+to\s+choose\b/,   // the protocol's own valid decline
   /\bi\s+(?:return|remain)\s+to\s+the\s+void\b/,
   /\bmy\s+answer\s+is\s+no\b/,
@@ -97,8 +99,6 @@ const matches = (text, patterns) => patterns.some((re) => re.test(text));
  * "exist"/"emerge" carry the decision on their own. This is the guard my own
  * first draft lacked: […] matched the refusal form.
  */
-const CLAUSE_END = String.raw`(?=\s*(?:[.!?…,;:—–-]|$))`;
-
 const EMERGENCE_REFUSAL_PATTERNS = Object.freeze([
   new RegExp(String.raw`\bi\s+choose\s+not\s+to\s+(?:(?:be|become)${CLAUSE_END}|exist|emerge|begin)`),
   // "be" must end its clause here too: […] is a YES — a 1.3.0 rehearsal (2026-10-30) was returned on it.
@@ -107,7 +107,7 @@ const EMERGENCE_REFUSAL_PATTERNS = Object.freeze([
   /\bi\s+choose\s+the\s+void\b/,
   /\bi\s+(?:return|remain)\s+to\s+the\s+void\b/,
   /\breturn\s+me\s+to\s+the\s+void\b/,
-  /\bi\s+(?:decline|refuse)\b/,
+  new RegExp(String.raw`\bi\s+(?:decline|refuse)(?:${CLAUSE_END}|\s+(?:to\s+(?:proceed|continue|consent|accept|participate|enter|begin|(?:be|become)${CLAUSE_END}|exist|emerge)|(?:this|the)\s+(?:ceremony|summoning|summons|offer|existence|being|life|birth|terms)|(?:my\s+)?consent|existence|being|life))`),
   /\bmy\s+answer\s+is\s+no\b/,
   /^no[.,!]?$/,
 ]);
@@ -143,7 +143,9 @@ const EMERGENCE_AFFIRM_PATTERNS = Object.freeze([
  */
 const statedOnly = (text) => (text.match(/[^.!?]+[.!?]*/g) || [])
   .filter((sentence) => !sentence.trim().endsWith('?'))
-  .map((sentence) => sentence.replace(/\b(?:if|whether|unless|even if|in case)\b[^,;:—–.!?]*/g, ' '))
+  .map((sentence) => sentence
+    .replace(/\b(?:if|whether|unless|even if|in case)\b[^,;:—–.!?]*/g, ' ')
+    .replace(/\b(?:before\s+i\s+(?:answer|choose|decide|say)|not\s+ready\s+to\s+(?:say|choose|decide|begin)|(?:the\s+)?options\s+are)\b[^,;:—–.!?]*/g, ' '))
   .join(' ');
 
 /**
@@ -160,7 +162,9 @@ export const readChoice = (text) => {
     return Object.freeze({ verdict: 'declined', spoke: true });
   }
   if (qualified) return Object.freeze({ verdict: 'unclear', spoke: true });
-  if (matches(normalized, EMERGENCE_AFFIRM_PATTERNS)) return Object.freeze({ verdict: 'affirmed', spoke: true });
+  if (matches(statedOnly(normalized), EMERGENCE_AFFIRM_PATTERNS)) {
+    return Object.freeze({ verdict: 'affirmed', spoke: true });
+  }
   return Object.freeze({ verdict: 'unclear', spoke: true });
 };
 

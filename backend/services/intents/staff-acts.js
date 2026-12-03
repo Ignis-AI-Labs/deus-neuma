@@ -124,7 +124,8 @@ export const staffDispatchIntent = Object.freeze({
     const post = makePost({
       from: charge.from, to: charge.to, body: charge.body, re: charge.title, now: charge.filedAt,
     });
-    await appendPost(context.root, post);
+    // Append without a duplicate 'post' wake — fileDispatch emits the explicit 'dispatch' wake right below.
+    await appendPost(context.root, post, { wake: false });
     const boardEntry = makeEntry({
       owner: charge.to,
       filedBy: charge.from,

@@ -52,14 +52,20 @@ import { holdsPushToTalkKey } from './dictation.js';
 import {
   createVadState, feedVad, frameRms, micGateOpen, isWitnessSpeaking, preferredInputDevice,
 } from './voice-activity.js';
-import { feedMicLevel, feedMicDevice, feedMicState } from './voice-purpose-state.js';
+import { feedMicLevel, feedMicDevice, feedMicState, feedHeard } from './voice-purpose-state.js';
 import {
   WORKLET_NAME, createWorkletUrl, createPcmFramer,
-  downsampleTo16k, floatToS16le, bytesToBase64,
+  createResamplerTo16k, floatToS16le, bytesToBase64,
 } from './voice-mic-worklet.js';
 
 const PUMP_MS = 50;           // VAD sample cadence
 const MIN_AUDIO_BYTES = 2048; // header-only container = nothing was said
+// Real trailing audio kept after Space keyup before closing the pipe & sending
+// voice:flush — stops clipping the final ~160 ms syllable on every PTT release.
+const RELEASE_TAIL_MS = 160;
+// Safety settle window after voice:flush so a silent/accidental tap never wedges
+// the sitting in 'transcribing' forever if the sidecar emits no utterance.
+const TRANSCRIBE_SETTLE_MS = 4000;
 // 100 ms frames held while the mic pipe is closed, so a barge-in's opening
 // syllables survive the VAD's confirm window (120 ms) plus a pump tick. Four
 // is ~400 ms: enough to cover the decision, short enough that reopening never
@@ -95,9 +101,12 @@ export const useLiveVoice = ({
   const ctxRef = useRef(null);
   const pumpRef = useRef(null);
   const recorderRef = useRef(null);
-  // The streaming path's worklet node + PCM framer (null in the legacy path).
+  // The streaming path's worklet node + PCM framer + stateful resampler.
   const workletRef = useRef(null);
   const framerRef = useRef(null);
+  const resamplerRef = useRef(null);
+  const releaseTailTimerRef = useRef(null);
+  const settleTimerRef = useRef(null);
   // Whether the portal acked voice:mic_open — PCM flows only behind the ack.
   const micOpenRef = useRef(false);
   // Which path the CURRENT live session runs on ('stream' | 'blob'), so async
@@ -145,12 +154,17 @@ export const useLiveVoice = ({
   const teardown = useCallback(() => {
     clearInterval(pumpRef.current);
     pumpRef.current = null;
+    clearTimeout(releaseTailTimerRef.current);
+    releaseTailTimerRef.current = null;
+    clearTimeout(settleTimerRef.current);
+    settleTimerRef.current = null;
     const rec = recorderRef.current;
     recorderRef.current = null;
     try { if (rec && rec.state === 'recording') rec.stop(); } catch { /* already stopped */ }
     const node = workletRef.current;
     workletRef.current = null;
     framerRef.current = null;
+    resamplerRef.current = null;
     if (node) {
       try { node.port.onmessage = null; node.disconnect(); } catch { /* already gone */ }
     }
@@ -195,54 +209,48 @@ export const useLiveVoice = ({
   // otherwise leave the pipe open with nobody holding it.
   useEffect(() => {
     if (!pushToTalk || !live) return undefined;
+    const finishRelease = () => {
+      releaseTailTimerRef.current = null;
+      if (holdingRef.current) return; // user pressed again during the tail
+      pcmGateRef.current = false;
+      if (micOpenRef.current) {
+        // Flush any real sub-100ms tail samples without zero-padding before finalizing.
+        const tail = framerRef.current?.flush?.();
+        if (tail && tail.length > 0) {
+          wsRef.current?.send('voice:mic_pcm', { pcm: bytesToBase64(floatToS16le(tail)) });
+        }
+        wsRef.current?.send('voice:flush', {});
+      }
+      framerRef.current = createPcmFramer();
+      resamplerRef.current?.reset?.();
+      prerollRef.current = [];
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = setTimeout(() => {
+        if (!holdingRef.current) setState((prev) => (prev === 'transcribing' ? 'listening' : prev));
+      }, TRANSCRIBE_SETTLE_MS);
+    };
     const release = () => {
       if (!holdingRef.current) return;
       holdingRef.current = false;
-      // Shut the pipe HERE, not on the next 50 ms pump tick. Frames captured
-      // in that gap arrive after the sidecar has finalized and become the head
-      // of the NEXT utterance.
-      pcmGateRef.current = false;
-      // Say the turn was TAKEN, in the same breath the key comes up. The words
-      // still have to be decoded, and the sitting used to read WAITING through
-      // that whole gap — indistinguishable from nothing having happened.
-      // Cleared when the transcript lands (or the sitting errors).
+      // Say the turn was TAKEN in the same breath the key comes up, while keeping
+      // the mic pipe open for RELEASE_TAIL_MS so the final syllable isn't clipped.
       setState('transcribing');
-      if (micOpenRef.current) wsRef.current?.send('voice:flush', {});
-      // The framer holds a sub-frame remainder of up to 99 ms. Carried across
-      // a release it becomes the head of the next hold — the tail syllable of
-      // this sentence spliced onto the front of the next one.
-      framerRef.current = createPcmFramer();
-      prerollRef.current = [];
+      clearTimeout(releaseTailTimerRef.current);
+      releaseTailTimerRef.current = setTimeout(finishRelease, RELEASE_TAIL_MS);
     };
     const onKeyDown = (e) => {
       if (!holdsPushToTalkKey(e)) return;
-      // EVERY Space keydown the lane owns, auto-repeats INCLUDED. Two defaults
-      // have to die here: the scroll of the dimmed desk beneath, and — measured
-      // in Chromium — the activation of whatever button still holds focus. An
-      // un-prevented repeat re-arms that activation, so holding Space with TALK
-      // still focused from the click that opened the sitting made the RELEASE
-      // click it: the talk closed the moment the witness stopped speaking.
       e.preventDefault();
       if (e.repeat || holdingRef.current) return;   // the same hold, not a new one
+      clearTimeout(releaseTailTimerRef.current);
+      releaseTailTimerRef.current = null;
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+      feedHeard('', false);        // clear the previous utterance's heard line on a fresh hold
       holdingRef.current = true;
       pcmGateRef.current = true;   // now, not on the next 50 ms pump tick
       setState('capturing');
-      // Barge in: silence the being and abort its turn. This rides
-      // consciousness:interrupt, which needs nothing from the sidecar.
-      //
-      // retireVoiceLane:false is load-bearing. The client's stale-frame drop
-      // floor is the twin of the STT cancel below — raising it without moving
-      // the server's generation leaves it permanently ahead, and every
-      // transcript that follows is discarded as stale before it can be sent.
       onSpeechStartRef.current?.({ retireVoiceLane: false });
-      // NOT voice:speech_start. That cancels the STT session — bumping its
-      // generation and resetting the decoder — and every press paid for it:
-      // the reset opens a window during which the release's flush has to WAIT
-      // (and, before it was latched, was dropped outright, losing the whole
-      // hold). Under hold-to-talk there is nothing stale to reset: no audio
-      // flows between holds, and every flush already re-initialises the
-      // decoder behind itself. So the press costs the sidecar nothing, and the
-      // release is answered immediately.
     };
     const onKeyUp = (e) => {
       if (e.code !== 'Space') return;
@@ -400,10 +408,8 @@ export const useLiveVoice = ({
       vad = fed.state;
       if (playback.active) lastPlaybackAtRef.current = now;
       if (pushToTalkRef.current) {
-        // The key IS the gate. No VAD guess, no echo bar, no silence for
-        // whisper to hallucinate over — the pipe is exactly as open as the
-        // witness's thumb says it is.
-        pcmGateRef.current = holdingRef.current;
+        // The key (plus brief release tail) IS the gate. No VAD guess, no silence hallucination.
+        pcmGateRef.current = holdingRef.current || releaseTailTimerRef.current !== null;
       } else {
         // Open-mic: close the pipe while the being sounds — whisper runs its
         // own VAD, so anything reaching it gets transcribed, and it transcribes
@@ -485,13 +491,12 @@ export const useLiveVoice = ({
     const node = new AudioWorkletNode(ctx, WORKLET_NAME);
     workletRef.current = node;
     framerRef.current = createPcmFramer();
-    // Page-side PCM pipeline: native-rate chunks → 16 kHz → whole 100 ms
-    // frames → s16le → base64 → voice:mic_pcm. Only real captured samples
-    // flow (the framer HOLDS partial frames — never zero-fills), and only
-    // behind the portal's mic_open ack.
+    resamplerRef.current = createResamplerTo16k(ctx.sampleRate);
+    // Page-side PCM pipeline: native-rate chunks → fractional-phase 16 kHz → whole 100 ms
+    // frames → s16le → base64 → voice:mic_pcm.
     node.port.onmessage = (event) => {
       if (!liveRef.current || !micOpenRef.current || !framerRef.current) return;
-      const down = downsampleTo16k(event.data, ctx.sampleRate);
+      const down = resamplerRef.current.push(event.data);
       const send = (frame) =>
         wsRef.current?.send('voice:mic_pcm', { pcm: bytesToBase64(floatToS16le(frame)) });
       for (const frame of framerRef.current.push(down)) {
@@ -555,10 +560,9 @@ export const useLiveVoice = ({
       teardown();
       setState('error');
     };
-    // The words landing is what ends the "sending" beat — an event, never a
-    // timer. A hold that produces nothing at all stays visibly unanswered
-    // rather than quietly resetting to idle as if it had been taken.
     const onSettled = () => {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
       if (holdingRef.current) return;   // already holding again; that state wins
       setState((prev) => (prev === 'transcribing' ? 'listening' : prev));
     };
@@ -566,13 +570,22 @@ export const useLiveVoice = ({
     wsService.on('voice:mic_close', onClose);
     wsService.on('voice:error', onError);
     wsService.on('voice:utterance', onSettled);
+    wsService.on('voice:speech_stopped', onSettled);
     return () => {
       wsService.off('voice:mic_open', onOpen);
       wsService.off('voice:mic_close', onClose);
       wsService.off('voice:error', onError);
       wsService.off('voice:utterance', onSettled);
+      wsService.off('voice:speech_stopped', onSettled);
     };
   }, [live, wsService, teardown]);
+
+  // Live PTT ↔ Hands-Free mode update without dropping the mic grant.
+  useEffect(() => {
+    if (!liveRef.current || !micOpenRef.current || modeRef.current !== 'stream') return;
+    pcmGateRef.current = !pushToTalk;
+    wsRef.current?.send('voice:mic_open', { pushToTalk: pushToTalk === true });
+  }, [pushToTalk]);
 
   const start = useCallback(
     () => (streamingRef.current ? startStream() : startBlob()),

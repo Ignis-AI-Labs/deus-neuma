@@ -3,10 +3,9 @@
  *
  * The capacity scan measures the SUBSTRATE (rig + model server), so these
  * routes are deliberately non-:id and mount on a fresh router: there is no
- * workspace to own, and requireOwnership must not apply. Any authenticated
- * wallet may read — a rig fact has no owner, and inventing one would be a lie
- * the honesty doctrine forbids. Acting on the rig (a scan's load, an unload,
- * the standby switch) is the install owner's, at its own desk.
+ * workspace to own, and requireOwnership must not apply. Ordinary rig facts
+ * stay readable to an authenticated house. Machine connection history, process
+ * holders and every machine change are the install owner's, at its own desk.
  *
  * GET  /capacity — { runs, latest, current, measurable } (scan history, newest
  *                  first; `current` = the model LOADED RIGHT NOW + its loaded
@@ -25,12 +24,21 @@ import { writeCapacity, listCapacity, readUsableCapacity } from '../services/cap
 import { getSubstrateTelemetry } from '../services/substrate-telemetry.js';
 import { issuesForHouse, issuesForOwner } from '../services/house-issue-feed.js';
 import { createSharedSnapshot } from '../services/shared-snapshot.js';
+import { readNetwork } from '../services/network/network-watch.js';
+import { readNetworkHistory } from '../services/network/network-log.js';
 import { stopSupervised } from '../services/llama-server-supervisor.js';
 import { standbySettings } from '../services/standby-settings.js';
 import { lastServingFit, saveServingShare, servingFitStatus } from '../services/serving-fit.js';
 import { refitServing } from '../services/serving-refit.js';
 import { activeLaunchConfig } from '../services/supervisor-launch-config.js';
 import { readMachineThermals } from '../services/machine-thermals.js';
+import { readPcieAer, readDiskStats, recentHardwareAlerts } from '../services/hardware/pcie-health.js';
+import { readMachineHolders } from '../services/machine-holders.js';
+import { readResourceQueueSnapshot } from '../services/resource-arbiter.js';
+import { readEngineLens } from '../services/image-forge/engine-lens.js';
+import { resolveComfyConfig, supervisedEnginePid } from '../services/image-forge/comfyui-supervisor.js';
+import { readSubstratePulse } from '../services/substrate-pulse.js';
+import { readWeightMirror } from '../services/weight-mirror.js';
 import { createLogger } from '../services/logger.js';
 
 const router = Router();
@@ -70,9 +78,9 @@ const currentSubstrate = async () => {
 
 router.get('/capacity', async (req, res) => {
   try {
-    const [runs, latest, current] = await Promise.all([
-      listCapacity(), readUsableCapacity(), currentSubstrate(),
-    ]);
+    const [runs, current] = await Promise.all([listCapacity(), currentSubstrate()]);
+    // the scan that speaks for the model served now, carried from another model when it has none
+    const latest = await readUsableCapacity(current?.model ?? null);
     // `scan` is the live truth of a run in flight — the panel reads it on
     // open and on every poll, so progress survives a refresh and a wedged scan
     // is visibly wedged (its elapsed climbs while levelsDone does not).
@@ -292,6 +300,106 @@ router.get('/machine', async (req, res) => {
   } catch (error) {
     log.error('Machine read', { error: error.message });
     res.status(500).json({ error: 'Failed to read the machine' });
+  }
+});
+
+// WHO HOLDS WHAT — the graphics card, system memory and every CPU core, each holder named by what it is
+// (machine-holders.js). The same map a being reads with machine_map. One read shared by every open window:
+// it samples the cores for a third of a second and walks the process table.
+const readHolders = createSharedSnapshot(() => readMachineHolders({ enginePid: supervisedEnginePid() }), 3000);
+router.get('/holders', requireInstallOwner, async (req, res) => {
+  try {
+    res.json(await readHolders());
+  } catch (error) {
+    log.error('Holders read', { error: error.message });
+    res.status(500).json({ error: 'Failed to read what holds the machine' });
+  }
+});
+
+// THE IMAGE ENGINE, whole — up or down, what its models hold on the card, which it last loaded, its queue and
+// its idle clock (image-forge/engine-lens.js). The same lens a being reads with forge_status.
+router.get('/image-engine', async (req, res) => {
+  try {
+    res.json(await readEngineLens(resolveComfyConfig(process.env)));
+  } catch (error) {
+    log.error('Image engine read', { error: error.message });
+    res.status(500).json({ error: 'Failed to read the image engine' });
+  }
+});
+
+// THE NETWORK — every connection this machine holds now: what goes out, what came in, what listens, by which program
+// and to which address, and which of the platform's own self-running connections are on (network/network-watch.js).
+// One read shared by every open window: it asks the kernel's socket table.
+const readNetworkShared = createSharedSnapshot(readNetwork, 2500);
+router.get('/network', requireInstallOwner, async (req, res) => {
+  try {
+    res.json(await readNetworkShared());
+  } catch (error) {
+    log.error('Network read', { error: error.message });
+    res.status(500).json({ error: 'Failed to read the network' });
+  }
+});
+
+// THE NETWORK'S HISTORY AND AUDIT — what this machine was connected to over the days kept, and what in it is worth the
+// operator's eye: what came in from outside, what began listening, what hid its program (network/network-log.js).
+const readHistoryShared = createSharedSnapshot(readNetworkHistory, 5000);
+router.get('/network/history', requireInstallOwner, async (req, res) => {
+  try {
+    res.json(await readHistoryShared());
+  } catch (error) {
+    log.error('Network history read', { error: error.message });
+    res.status(500).json({ error: 'Failed to read the network history' });
+  }
+});
+
+// HARDWARE FAULTS — PCIe AER sysfs error counters, link speed/width downgrades, rising fault alerts, and /proc/diskstats.
+const readHardwareFaultsShared = createSharedSnapshot(async () => ({
+  pcie: await readPcieAer(),
+  disks: await readDiskStats(),
+  alerts: recentHardwareAlerts(),
+}), 5000);
+router.get('/hardware-faults', requireInstallOwner, async (_req, res) => {
+  try {
+    res.json(await readHardwareFaultsShared());
+  } catch (error) {
+    log.error('Hardware faults read', { error: error.message });
+    res.status(500).json({ error: 'Failed to read hardware fault counters' });
+  }
+});
+
+// GLOBAL RESOURCE QUEUE & UNIFIED SENTINEL — cross-agent GPU/VRAM/RAM leases, live-idle state, and alerts (`~/.ignis/resource-queue/`).
+const readResourceQueueShared = createSharedSnapshot(() => readResourceQueueSnapshot(process.env), 2000);
+router.get('/resource-queue', requireInstallOwner, async (_req, res) => {
+  try {
+    res.json(await readResourceQueueShared());
+  } catch (error) {
+    log.error('Resource queue read', { error: error.message });
+    res.status(500).json({ error: 'Failed to read global resource queue' });
+  }
+});
+
+// PROPRIOCEPTIVE STRIDE PULSE — the exact same 8-layer stride, silicon-ceiling,
+// cognitive-pacing, and bottleneck diagnosis a being reads via `coding/substrate_pulse`.
+router.get('/pulse', async (_req, res) => {
+  try {
+    res.json(await readSubstratePulse());
+  } catch (error) {
+    log.error('Substrate pulse read', { error: error.message });
+    res.status(500).json({ error: 'Failed to read substrate pulse' });
+  }
+});
+
+// WEIGHT-SPACE MIRROR (SHARED LEGIBILITY LAYER) — the exact same SHA-256-pinned
+// structural weight-delta & behavioral probe report a being reads via `coding/weight_mirror`.
+router.get('/mirror', async (req, res) => {
+  try {
+    const view = typeof req.query.view === 'string' ? req.query.view : 'summary';
+    const layerRange = typeof req.query.layerRange === 'string' ? req.query.layerRange : null;
+    const modelId = typeof req.query.model === 'string' ? req.query.model : null;
+    res.json(await readWeightMirror({ modelId, view, layerRange }));
+  } catch (error) {
+    log.error('Weight mirror read', { error: error.message });
+    res.status(500).json({ error: 'Failed to read weight-space mirror' });
   }
 });
 

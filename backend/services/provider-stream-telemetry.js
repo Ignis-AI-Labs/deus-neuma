@@ -27,19 +27,26 @@ const freezeUsage = ({
     : null;
 };
 
-/** Normalize an OpenAI-compatible final usage payload. Pure. */
-export const readOpenAIStreamUsage = (payload) => freezeUsage({
-  promptTokens: payload?.usage?.prompt_tokens,
-  completionTokens: payload?.usage?.completion_tokens,
-  cachedPromptTokens: firstFinite(
-    payload?.usage?.prompt_tokens_details?.cached_tokens,
-    payload?.usage?.input_tokens_details?.cached_tokens,
-  ),
-  providerPrefillDurationMilliseconds: firstFinite(
-    payload?.usage?.prefill_duration_ms,
-    payload?.timings?.prompt_ms,
-  ),
-});
+/** Normalize an OpenAI-compatible final usage payload (with llama.cpp timings fallback). Pure. */
+export const readOpenAIStreamUsage = (payload) => {
+  const t = payload?.timings;
+  const timingsPrompt = (Number.isFinite(t?.prompt_n) || Number.isFinite(t?.cache_n))
+    ? (Number.isFinite(t?.prompt_n) ? t.prompt_n : 0) + (Number.isFinite(t?.cache_n) ? t.cache_n : 0)
+    : null;
+  return freezeUsage({
+    promptTokens: firstFinite(payload?.usage?.prompt_tokens, timingsPrompt),
+    completionTokens: firstFinite(payload?.usage?.completion_tokens, t?.predicted_n),
+    cachedPromptTokens: firstFinite(
+      payload?.usage?.prompt_tokens_details?.cached_tokens,
+      payload?.usage?.input_tokens_details?.cached_tokens,
+      t?.cache_n,
+    ),
+    providerPrefillDurationMilliseconds: firstFinite(
+      payload?.usage?.prefill_duration_ms,
+      t?.prompt_ms,
+    ),
+  });
+};
 
 /** Normalize an OpenAI Responses final usage payload. Pure. */
 export const readResponsesStreamUsage = (response) => freezeUsage({
@@ -98,12 +105,14 @@ export const buildProviderStreamTelemetry = ({ usage, requestStartedAt, firstOut
     && firstOutputAt >= requestStartedAt
     ? firstOutputAt - requestStartedAt
     : null;
+  const promptTokens = finiteNonNegative(usage?.promptTokens);
   const cachedPromptTokens = finiteNonNegative(usage?.cachedPromptTokens);
   const providerPrefillDurationMilliseconds = finiteNonNegative(
     usage?.providerPrefillDurationMilliseconds,
   );
   return Object.freeze({
     providerTtftMilliseconds,
+    promptTokens,
     cachedPromptTokens,
     providerPrefillDurationMilliseconds,
     providerCacheTelemetryPresent: cachedPromptTokens !== null

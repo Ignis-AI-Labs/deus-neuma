@@ -30,6 +30,14 @@ const stripDelimiters = (text) => {
 };
 
 /**
+ * How much of an exchange a memory keeps (and so how much of it search can find). It was 300 and 500 characters:
+ * a fact in the second half of a message could never be found again. What reaches the PROMPT is cut where it is
+ * shown (a 90-character hook, a 300-character snippet); this is the record behind it.
+ */
+export const KEPT_MESSAGE_CHARS = 2000;
+export const KEPT_RESPONSE_CHARS = 1000;
+
+/**
  * Sanitize memory text before injection into the system prompt.
  * Strips patterns that could cause role confusion or tool execution.
  * @param {string} text - Raw memory text

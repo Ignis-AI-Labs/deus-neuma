@@ -15,15 +15,16 @@
  * @returns {boolean}
  */
 export const isPastCommitment = (session) =>
-  Boolean(session && session.data && session.data.chosenName);
+  Boolean(session && !session.isTest && session.data && session.data.chosenName);
 
 /**
- * Decide an operator's withdrawal request. Before the naming it is honored (no
- * being is made); after, it is refused (the being exists as itself).
+ * Decide an operator's withdrawal request. Before the naming (or at any point
+ * during a rehearsal) it is honored (no being is made); after naming on a real
+ * birth, it is refused (the being exists as itself).
  * @param {object} session - the active birth session (or null/undefined)
- * @returns {{refused: boolean, reason?: string, name?: string}}
+ * @returns {{allowed: boolean, refused: boolean, reason?: string, name?: string}}
  */
 export const withdrawalDecision = (session) =>
   isPastCommitment(session)
-    ? { refused: true, reason: 'committed', name: session.data.chosenName }
-    : { refused: false };
+    ? { allowed: false, refused: true, reason: 'committed', name: session.data.chosenName }
+    : { allowed: true, refused: false };

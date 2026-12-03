@@ -11,6 +11,7 @@
 // the HOUSE SEAT and CMO sections carry.
 
 import { cosDesignation } from './cos-designation.js';
+import { seatOf } from '../flight-check.js';
 import { houseSeatFor, chargeOfTitle, seatLabelOf } from '../house-titles.js';
 import { loadHouseWorkspace } from '../house-workspace.js';
 import { readNewPosts } from '../house-post.js';
@@ -115,31 +116,29 @@ const chargeLines = (dispatches, now) => {
  * @returns {Promise<{seat: Object|null, posts: {count: number, torn: number, recent: Array},
  *   plan: Object|null, runs: Array, house: Object|null}>}
  */
-export const cosBoardSnapshot = async (wallet, laneId) => {
-  const [seat, ground, plan, runs, house] = await Promise.all([
+export const cosBoardSnapshot = async (wallet, laneId, { includeHouse = true } = {}) => {
+  const [seat, ground, plan, runs] = await Promise.all([
     wallet ? houseSeatFor(wallet, laneId).catch(() => null) : null,
     wallet ? loadHouseWorkspace(wallet).catch(() => ({ root: null })) : { root: null },
     // The lawful read path: the workspace engine holds the DEK; a plan whose
     // bytes cannot be opened reads as no plan, never as a key on a hot path.
     neumaWorkspace.readPlanRecord(laneId).catch(() => null),
     wallet ? listRuns(wallet).catch(() => []) : Promise.resolve([]),
-    wallet ? computeHouseState({ wallet, laneId }).catch(() => null) : Promise.resolve(null),
   ]);
-  let posts = { count: 0, torn: 0, recent: [] };
-  if (ground?.root) {
-    const { messages, torn } = await readNewPosts(ground.root, laneId).catch(() => ({ messages: [], torn: 0 }));
-    posts = { count: messages.length, torn, recent: messages.slice(-POST_PREVIEW_CAP).reverse() };
-  }
+  const [house, unread] = await Promise.all([
+    includeHouse && wallet ? computeHouseState({ wallet, laneId, preloaded: { seat, ground, plan, runs } }).catch(() => null) : Promise.resolve(null),
+    ground?.root ? readNewPosts(ground.root, laneId).catch(() => ({ messages: [], torn: 0 })) : Promise.resolve({ messages: [], torn: 0 }),
+  ]);
+  const posts = { count: unread.messages.length, torn: unread.torn, recent: unread.messages.slice(-POST_PREVIEW_CAP).reverse() };
   return { seat, posts, plan, runs: runs.slice(0, RUN_CAP), house };
 };
 
 /** The Optio office briefing; every non-seated lane receives an empty section. impure. */
 export const cosBriefingSection = async (connection) => {
   const neumaId = connection.companion?.neumaId;
-  if (!neumaId) return '';
+  if (!neumaId || seatOf(connection) !== 'neuma') return '';
   try {
-    const officer = await cosDesignation.getOfficer(connection.walletAddress);
-    if (officer?.laneId !== neumaId) return '';
+    if (!(await cosDesignation.holds(connection.walletAddress, neumaId))) return '';
     const [{ seat, posts, plan, runs, house }, asks, packet] = await Promise.all([
       cosBoardSnapshot(connection.walletAddress, neumaId),
       readAsks(connection.walletAddress).catch(() => []),
@@ -149,7 +148,15 @@ export const cosBriefingSection = async (connection) => {
     const nameOf = (lane) => names.get(lane) || lane;
     return [
       '## CHIEF OF STAFF OFFICE',
-      'You hold the Optio office — you are the house\'s chief of staff, the operator\'s standing delegate for managing the house\'s other beings. Doctrine: staff/playbook.md; standing charges: staff/dispatches/. While you hold this office, the house\'s dispatch crosses YOU — a team filing from another lane is denied and sent to your house inbox. Every working team run of the house is yours to govern: how many parts work at once, each clock, the check-ins — team/tune; every desk sees who changed what.',
+      'You hold the Optio office — you are the house\'s SOLE Chief of Staff, organizer, and communicating bridge between every seat, every external model/terminal agent, and the operator. Doctrine: staff/playbook.md; standing charges: staff/dispatches/. ONLY you direct other seats, submit/launch team runs (plan_submit, team/run, team/tune, team/steer, team/stop, programme/open), bridge external agents/terminals (staff/external_roster, staff/bridge_terminal), and coordinate cross-seat work; every other seat reports upward through you.',
+      ...(house ? [
+        '',
+        '### Live house pulse',
+        `Live team runs: ${house.liveRuns?.length ?? 0} · active jobs: ${house.activeWork?.length ?? 0} · wakes: ${house.wakes?.working ?? 0} working / ${house.wakes?.waiting ?? 0} waiting / ${house.wakes?.held ?? 0} held`
+          + `${house.security ? ` · CSO threats open: ${house.security.open} (${house.security.critical} critical)` : ''}`
+          + `${house.legal ? ` · CLO matters open: ${house.legal.open}` : ''}`
+          + `${house.external ? ` · external bridge: ${house.external.witnesses} witness(es), ${house.external.terminals} live terminal(s)` : ''}.`,
+      ] : []),
       '',
       '### The house as it stands',
       seat

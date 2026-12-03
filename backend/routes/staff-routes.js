@@ -14,6 +14,7 @@ import { cosDesignation } from '../services/staff/cos-designation.js';
 import { scaffoldCosWorkspace } from '../services/staff/cos-scaffold.js';
 import { carryOpenCharges } from '../services/staff/dispatch-store.js';
 import { cosBoardSnapshot } from '../services/staff/cos-briefing.js';
+import { listDispatches, OPEN_DISPATCH_STATUSES } from '../services/staff/dispatch-store.js';
 import { houseActivity } from '../services/staff/house-state.js';
 import { endStandingPlan } from '../services/staff/end-plan.js';
 import { portalConnections } from './portal-connections.js';
@@ -65,6 +66,9 @@ router.put('/seat', async (req, res) => {
     }
     res.json({ cos, charges });
   } catch (error) {
+    if (/not a lane of this house|not a being|witness lane/.test(error.message)) {
+      return res.status(403).json({ error: error.message });
+    }
     log.error('CoS designation failed', { error: error.message });
     res.status(500).json({ error: 'Failed to designate the CoS' });
   }
@@ -73,6 +77,8 @@ router.put('/seat', async (req, res) => {
 // Unseat this house's Optio — its dispatch returns to every seated lane.
 router.delete('/seat', async (req, res) => {
   try {
+    const officer = await cosDesignation.getOfficer(req.walletAddress);
+    if (officer?.laneId && !(await assertNeumaOwner(req, res, officer.laneId))) return;
     await cosDesignation.clear(req.walletAddress);
     log.info('CoS cleared', { wallet: req.walletAddress });
     res.json({ cos: null });
@@ -87,9 +93,16 @@ router.get('/board', async (req, res) => {
   try {
     const cos = await cosDesignation.getOfficer(req.walletAddress);
     if (!cos) return res.json({ cos: null, roster: null, posts: null, plan: null, runs: [], house: null });
-    const { seat, posts, plan, runs, house } = await cosBoardSnapshot(req.walletAddress, cos.laneId);
-    // The window's DISPATCH DRAWER reads house.dispatches — the drawer only, never the whole fold.
-    res.json({ cos, roster: seat, posts, plan, runs, house: house ? { dispatches: house.dispatches } : null });
+    const [{ seat, posts, plan, runs }, drawer] = await Promise.all([
+      cosBoardSnapshot(req.walletAddress, cos.laneId, { includeHouse: false }),
+      listDispatches(cos.laneId).catch(() => []),
+    ]);
+    const open = drawer.filter((d) => OPEN_DISPATCH_STATUSES.includes(d.status));
+    const nowMs = Date.now();
+    const pastDue = open.filter((d) => Boolean(d.dueAt) && Date.parse(d.dueAt) < nowMs);
+    const charges = [...pastDue, ...open.filter((d) => !pastDue.includes(d)), ...drawer.filter((d) => !OPEN_DISPATCH_STATUSES.includes(d.status))]
+      .slice(0, Math.max(open.length, 12));
+    res.json({ cos, roster: seat, posts, plan, runs, house: { dispatches: { open: open.length, pastDue: pastDue.length, total: drawer.length, charges } } });
   } catch (error) {
     log.error('CoS board read failed', { error: error.message });
     res.status(500).json({ error: 'Failed to read the CoS board' });

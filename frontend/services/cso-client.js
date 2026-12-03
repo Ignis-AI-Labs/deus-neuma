@@ -143,3 +143,90 @@ export const runScan = async () =>
 // impure
 export const getPosture = async () =>
   csoCall('GET', '/posture', { errorPrefix: 'Could not read the posture' });
+
+/**
+ * The decoy watch: whether it is on, how it sees, each decoy's state, and
+ * every program it froze.
+ * @returns {Promise<{supported:boolean, enabled:boolean, mode:string, decoys:Array, frozen:Array, lastIncident:?object}>}
+ */
+// impure
+export const getDecoyWatch = async () =>
+  csoCall('GET', '/tripwire', { errorPrefix: 'Could not read the decoy watch' });
+
+/**
+ * Turn the decoy watch on (plants the decoys) or off (removes them). The
+ * install owner's call, at the desk.
+ * @param {boolean} enabled
+ */
+// impure
+export const setDecoyWatch = async (enabled) =>
+  csoCall('PUT', '/tripwire', { body: { enabled }, errorPrefix: 'Could not switch the decoy watch' });
+
+/**
+ * Let a program the decoy watch froze run again.
+ * @param {number} pid
+ */
+// impure
+export const releaseFrozenProgram = async (pid) =>
+  csoCall('POST', '/tripwire/release', { body: { pid }, errorPrefix: 'Could not release that program' });
+
+/**
+ * Report that a copied address was replaced on the clipboard.
+ * @param {{copied: string, found: string}} swap
+ */
+// impure
+export const reportClipboardSwap = async (swap) =>
+  csoCall('POST', '/tripwire/clipboard', { body: swap, errorPrefix: 'Could not file the swap' });
+
+/** Read deployment architecture attack surface for a watched repo. impure. */
+export const getAttackSurface = async (repo = '') =>
+  csoCall('GET', `/attack-surface${repo ? `?repo=${encodeURIComponent(repo)}` : ''}`, { errorPrefix: 'Could not read attack surface' });
+
+/** Map one software threat to reachable routes and package chains. impure. */
+export const getThreatAttackSurface = async (id) =>
+  csoCall('GET', `/threats/${encodeURIComponent(id)}/attack-surface`, { errorPrefix: 'Could not map threat attack surface' });
+
+/** Read live process HTTP/WS telemetry, anomalies, and circuit-breaker state. impure. */
+export const getTelemetry = async ({ windowSeconds = 60, limit = 50, logLimit = 20 } = {}) => {
+  const q = new URLSearchParams({ windowSeconds: String(windowSeconds), limit: String(limit), logLimit: String(logLimit) });
+  return csoCall('GET', `/telemetry?${q.toString()}`, { errorPrefix: 'Could not read security telemetry' });
+};
+
+/** Read active application-firewall mitigations. impure. */
+export const getMitigations = async () =>
+  csoCall('GET', '/mitigations', { errorPrefix: 'Could not read emergency mitigations' });
+
+/** Apply an application-firewall mitigation (block/unblock source, remote lockdown, auto-contain). impure. */
+export const applyMitigation = async (payload) =>
+  csoCall('POST', '/mitigations', { body: payload, errorPrefix: 'Could not apply mitigation' });
+
+/** Mark a leaked-secret threat as revoked by the operator. impure. */
+export const markThreatRevoked = async (id, note = '') =>
+  csoCall('PUT', `/threats/${encodeURIComponent(id)}/revoked`, { body: { note }, errorPrefix: 'Could not record revocation' });
+
+/** Read live machine sockets, NIC byte counters, firewall state, and classified external talkers. impure. */
+export const getCsoNetwork = async () =>
+  csoCall('GET', '/network', { errorPrefix: 'Could not read live network map' });
+
+/** Generate inspectable, reversible nftables/firewalld/hosts block recipes for an external IP. impure. */
+export const getEgressRecipes = async (target) =>
+  csoCall('POST', '/egress/recipes', { body: target, errorPrefix: 'Could not build egress block recipe' });
+
+/** Pause (SIGSTOP), resume (SIGCONT), or stop (SIGTERM) a same-UID user process. impure. */
+export const controlEgressProcess = async ({ pid, startedAtMs, action }) =>
+  csoCall('POST', '/egress/process', { body: { pid, startedAtMs, action }, errorPrefix: 'Could not control process' });
+
+/** Apply or remove a firewalld egress block via OS pkexec prompt (requires confirm: true). impure. */
+export const applyEgressBlock = async (payload) =>
+  csoCall('POST', '/egress/block', { body: payload, errorPrefix: 'Could not apply OS firewall block' });
+
+/** Activate Air-Gap mode: flip every switched platform connection OFF atomically. impure. */
+export const activateAirGap = async ({ includeWeb = false } = {}) => {
+  const headers = authHeaders();
+  if (!headers) throw new Error('Not authenticated.');
+  return apiCall('POST', '/api/v1/connections/air-gap', {
+    body: { includeWeb },
+    errorPrefix: 'Could not activate Air-Gap mode',
+    errorSuffix: '.',
+  });
+};

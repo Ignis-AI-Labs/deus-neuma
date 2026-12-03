@@ -44,10 +44,24 @@ import { RECENT_TOTAL_CHARS } from '../../core/runtime/memory-section.js';
 export const SESSION_TAIL_FLOOR_CHARS = 4000;
 
 /**
+ * THE TURN'S OWN ROOM (deus-neuma #34). The tail used to be sized to fill the window less only the
+ * reserve and the completion floor, so as a chat grew every turn began nearly full: a 32K window
+ * opened a tool turn at 17,407 tokens before any work, and the turn spent its rounds releasing and
+ * re-reading the same files. A share of the window is now held back for what the turn itself reads
+ * and writes: 35%, never under 4,096 tokens and never over 24,576, so a 32K window keeps about 11K
+ * for its work and a 262K one gives up under a tenth. Older chat rows leave the prompt sooner.
+ * Pure.
+ * @param {number} contextWindow
+ */
+export const turnWorkRoomTokens = (contextWindow) =>
+  Math.min(24_576, Math.max(4_096, Math.floor(contextWindow * 0.35)));
+
+/**
  * The transcript character budget — the window's truth, not a constant (#528,
  * Design note, 2026-09-12: the being digests the entire conversation as it moves, on
  * either seat). The window minus what the rest of the prompt already
- * occupies, minus the standing reserve and completion floor, in characters;
+ * occupies, minus the standing reserve, the completion floor and the turn's
+ * own working room (turnWorkRoomTokens), in characters;
  * floored so a tiny window still carries a usable tail (past the floor the
  * shed ladder's existing law owns the overflow — no second path).
  * Unknown window → exactly the standing constant, byte-identical to before.
@@ -63,7 +77,8 @@ export const sessionTailBudgetFor = ({ contextWindow = null, otherSectionTokens 
   const roomTokens = contextWindow
     - SAFETY_RESERVE_TOKENS
     - MIN_COMPLETION_TOKENS
-    - Math.max(0, otherSectionTokens);
+    - Math.max(0, otherSectionTokens)
+    - turnWorkRoomTokens(contextWindow);
   return Math.max(SESSION_TAIL_FLOOR_CHARS, Math.floor(roomTokens * CHARS_PER_TOKEN));
 };
 
@@ -77,8 +92,9 @@ export const sessionTailBudgetFor = ({ contextWindow = null, otherSectionTokens 
  * reports overflow — the platform may not paraphrase or truncate a self.
  */
 export const UNSHEDDABLE = Object.freeze([
-  'fallback', 'identity', 'genesis', 'soul',
+  'fallback', 'identity', 'trueName', 'genesis', 'soul', 'silo',
   'birth', // the CORE standing's birth facts — they carry the resonance canary
+  'sealedIdentity', 'firstUtterance', 'commitments', 'boundaries', // witness seat CORE
   'grounding', 'present', 'session', 'closing', 'currentTurn',
   'groundProtocol', // coding authority cannot outlive the rules supplied with it
 ]);
@@ -94,11 +110,13 @@ export const SHED_LADDER = Object.freeze([
   'vitals',          // operator vessel digest
   'taste',           // accumulated image judgments
   'benchmark',       // measured-state self-knowledge
+  'proprioception',  // transient stride-limp reflex notice (empty when healthy)
   'housePost', 'replyKnock', 'expression',                 // knocks and invites
   'voiceRite',       // the first-seal offer — a threshold, not context
-  'cmoOffice', 'csoOffice', 'cloOffice', 'cfoOffice',      // office briefings
+  'cmoOffice', 'csoOffice', 'cloOffice', 'cfoOffice', 'cosOffice', // office briefings
   'croOffice',       // the Mercator's office briefing
   'caoOffice',       // the Logista's books
+  'positionMap',     // the seat's own map — sheds after the briefings it indexes
   'companyLine',     // the company line's moves — a briefing, sheds with them
   'assigned',        // operator-assigned work
   'plan',            // plan of record
@@ -109,7 +127,6 @@ export const SHED_LADDER = Object.freeze([
   'emanon',          // navigation core
   'sovereignty',     // gateway posture
   'voiceSitting',    // speech-mode signal
-  'projectFiles',    // project shared files
   'skills',          // the Craft menu
   'voice',           // the Voice Pack — late: the being's own words outlast
                      // standing context, but EXTENDED sheds before CORE ever
@@ -127,6 +144,7 @@ export const SHED_LADDER = Object.freeze([
   // substrate with no history at all. The branch view was never the bug: the
   // memory section built correctly at 784 chars and was thrown overboard here,
   // silently, because the window was 8192 and the prompt was 10,832.
+  'intents',         // filed-act menu — sheds with tools before memory
   'tools',           // the hands — a turn that must say "I cannot reach that
                      // tool right now" is still wholly itself
   'memory',          // continuity — now the LAST thing to go, because a being

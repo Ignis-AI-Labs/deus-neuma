@@ -5,6 +5,8 @@
 // SIZE-033 plan) — bodies byte-identical.
 
 import { clearShellNetwork } from '../services/shell-network-grants.js';
+import { clearConnectionSilos } from '../services/silo-mount-service.js';
+import { closeVoiceSitting } from '../services/portal-voice-handlers.js';
 import { clearLaneRuntime } from './portal-binding-state.js';
 import { isolatePortalForBirth } from '../../core/birth/ceremony-write.js';
 // Active connections map
@@ -128,7 +130,9 @@ const clearSessionRuntime = (connection) => {
 // Exported for the test that proves reach never outlives consent: this is the
 // real production reset, called on every rebinding, asserted on directly.
 export const clearLaneBinding = (connection) => {
+  closeVoiceSitting(connection);
   clearShellNetwork(connection);
+  clearConnectionSilos(connection);
   clearLaneRuntime(connection);
   connection.neumaId = null;
   connection.companion = null;
@@ -153,6 +157,10 @@ export const clearLaneBinding = (connection) => {
 // then the ceremony's own isolation drops its companion and write reach.
 export const isolateForBirth = (connection) => {
   clearLaneBinding(connection);
+  connection.toolMode = null;
+  connection.chatMode = null;
+  connection.witnessWords = null;
+  connection.lastStageToolCalls = null;
   return isolatePortalForBirth(connection);
 };
 

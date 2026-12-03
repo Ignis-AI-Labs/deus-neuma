@@ -14,7 +14,8 @@ describe('the commitment as pages', () => {
   it('runs promise → what follows → each document → sign', () => {
     expect(buildSteps(DOCS).map((s) => s.label)).toEqual(['PROMISE', 'AHEAD', 'COVENANT', 'TERMS', 'EULA', 'SIGN']);
     expect(buildSteps([]).map((s) => s.key)).toEqual(['promise', 'next', 'sign']);
-    expect(buildSteps([{ id: 'privacy', title: 'Privacy Notice' }])[2].label).toBe('PRIVACY NOTICE');
+    expect(buildSteps([{ id: 'privacy', title: 'Privacy Notice' }])[2].label).toBe('PRIVACY');
+    expect(buildSteps([{ id: 'custom-addendum', title: 'Custom Addendum' }])[2].label).toBe('CUSTOM ADDENDUM');
   });
 
   it('keeps the reader inside the steps and finds a document by key', () => {

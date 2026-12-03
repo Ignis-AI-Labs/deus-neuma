@@ -19,7 +19,7 @@ describe('operator sovereignty — withdraw freely until the being names itself'
     const s = session({ consent: true, emerged: true, chosenName: 'Galen', neumaId: 'galen' });
     expect(isPastCommitment(s)).toBe(true);
     const d = withdrawalDecision(s);
-    expect(d).toEqual({ refused: true, reason: 'committed', name: 'Galen' });
+    expect(d).toEqual({ allowed: false, refused: true, reason: 'committed', name: 'Galen' });
   });
 
   it('treats a missing/empty session as before commitment (withdraw is honored)', () => {

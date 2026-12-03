@@ -22,8 +22,11 @@ const AT = Date.parse('2026-08-29T09:00:00Z');
 
 // A level that answers instantly and never knees, so the ladder runs long
 // enough to watch. The wave shape is the real one the scan consumes.
+// The wave is the shape fireCapacityProbes returns (the old {medianMs, throughput} shape left with
+// 70691dc32's server-counted rate): every agent answers in 100 ms and the wave's rate grows with it.
 const flatFire = async (concurrency) => ({
-  ok: true, concurrency, medianMs: 100, throughput: concurrency,
+  ok: true, aggregateTokPerSec: concurrency * 40, perAgentLatencyMs: Array.from({ length: concurrency }, () => 100),
+  tokenSource: 'server-usage',
 });
 
 const collect = async (fire) => {
@@ -115,16 +118,16 @@ describe('what the operator actually reads', () => {
     const line = scanLine({
       running: true, startedAt: '2026-08-29T09:00:00Z',
       progress: {
-        phase: 'level-start', concurrency: 8, ladder: [...DEFAULT_LADDER],
-        levelsDone: 3, meanLevelMs: 20_000, deadlineMs: 300_000,
+        phase: 'level-start', concurrency: 4, ladder: [...DEFAULT_LADDER],
+        levelsDone: 2, meanLevelMs: 40_000, deadlineMs: 300_000,
       },
     }, AT + 95_000);
-    expect(line).toContain('MEASURING 8 AT ONCE');
-    expect(line).toContain('level 4/7');
+    expect(line).toContain('MEASURING 4 AT ONCE');
+    expect(line).toContain('level 3/3');
     expect(line).toContain('1m 35s elapsed');
-    // 4 levels left x 20s = 80s, and it is stated as a bound because the knee
+    // 1 level left x 40s = 40s, and it is stated as a bound because the knee
     // can end the scan at any level.
-    expect(line).toContain('at most ~1m 20s left');
+    expect(line).toContain('at most ~40s left');
     expect(line).toContain('stops early when the ceiling is found');
   });
 

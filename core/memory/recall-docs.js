@@ -29,9 +29,17 @@ export const observationToText = (obs) => {
 };
 
 // Who spoke an exchange's first words, by the row's origin: the operator,
-// unless another open chat sent them (chat-link) — a housemate's words are
-// never remembered as the operator's.
-const SPEAKER_BY_ORIGIN = Object.freeze({ link: 'A housemate wrote (chat link)' });
+// unless another open chat sent them (chat-link) or the platform did (CONTINUE
+// on a reply the app's close cut, turn-keep.js; NOT DONE, queue-claim-check.js)
+// — never remembered as the operator's.
+const SPEAKER_BY_ORIGIN = Object.freeze({
+  link: 'A housemate wrote (chat link)',
+  resume: 'The platform said (a reply cut off by the app closing, picked up again)',
+  unacted: 'The platform said (your reply claimed queue changes no act made)',
+  watch: 'The platform said (a watch report, not the operator)',
+  wake: 'The platform said (a house wake, not the operator)',
+  hold: 'The platform said (a held answer, not the operator)',
+});
 
 /**
  * Render a structured observation into the human-readable string the prompt
@@ -46,7 +54,7 @@ export const observationToMemory = (obs) => {
     const reflected = (obs.response || '').trim();
     const speaker = SPEAKER_BY_ORIGIN[obs.origin] || 'The operator said';
     if (witness && reflected) return `${speaker}: "${witness}" — you reflected: "${reflected}"`;
-    return reflected || witness;
+    return reflected || witness || observationToText(obs);
   }
   return observationToText(obs);
 };
@@ -75,6 +83,7 @@ export const buildDocs = (observations) => {
       invalidatedAt: obs.invalidatedAt || null,
       supersededBy: obs.supersededBy || null,
       emotion: typeof obs.emotion === 'string' ? obs.emotion : null,
+      ...(obs.epistemic ? { epistemic: obs.epistemic } : {}),
       // Phase-1 anchor (content-time coordinates into the archive) — carried
       // so the sovereign search lane can mint mem_ refs; the prompt lane
       // never renders it.
@@ -115,5 +124,11 @@ export const recentInSpace = (docs, activeId, { asOf = null, exclude = [], limit
     .filter((d) => d.space.id === activeId && isValidAt(d, asOf) && d.memory && !seen.has(d.memory))
     .sort((a, b) => instant(b) - instant(a))
     .slice(0, limit)
-    .map((d) => ({ memory: d.memory, timestamp: d.timestamp, occurredAt: d.occurredAt, emotion: d.emotion }));
+    .map((d) => ({
+      memory: d.memory,
+      timestamp: d.timestamp,
+      occurredAt: d.occurredAt,
+      emotion: d.emotion,
+      ...(d.epistemic ? { epistemic: d.epistemic } : {}),
+    }));
 };

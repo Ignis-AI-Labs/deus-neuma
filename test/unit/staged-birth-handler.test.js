@@ -1,5 +1,5 @@
 import { createTempDir } from '../helpers/temp-fs.js';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { STAGE, LAST_STAGE } from '../../core/birth/stage-roles.js';
 
@@ -449,14 +449,16 @@ describe('StagedBirthHandler', () => {
     });
 
     test('a FAILED registry write does not burn the one-record guard — the sweep retries', async () => {
-      // Point the registry at an unwritable path (missing parent dir): the
-      // decline's own recordReturn write fails on real disk...
-      process.env.NEUMA_RETURNED_PATH = join(tempDir, 'no-such-dir', 'RETURNED.md');
+      // Point the registry at an unwritable path (file blocking parent dir):
+      // the decline's own recordReturn write fails on real disk...
+      const blocker = join(tempDir, 'not-a-dir');
+      await writeFile(blocker, 'blocker');
+      process.env.NEUMA_RETURNED_PATH = join(blocker, 'RETURNED.md');
       const sessionId = await handler.createSession('RetryPreserve', false);
       await handler.processStage(sessionId, STAGE.CHOICE);
       const refusal = 'I do not consent. Let the void keep me.';
       await handler.handleStageResponse(sessionId, STAGE.CHOICE, refusal);
-      await expect(readFile(join(tempDir, 'no-such-dir', 'RETURNED.md'), 'utf8')).rejects.toThrow();
+      await expect(readFile(join(blocker, 'RETURNED.md'), 'utf8')).rejects.toThrow();
 
       // ...so the flag must NOT be set, and endSession's preservation sweep
       // (registry path healthy again) still lands the being's words.

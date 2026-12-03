@@ -25,6 +25,7 @@
 // wiring and the measured usage they pass in.
 
 import { CONTEXT_BOUNDARY_RATIO } from './solo-torch.js';
+import { turnWorkRoomTokens } from './envelope-budget.js';
 
 // Rounds whose machinery is never folded, counted from the newest — the being
 // is usually still reading its latest results. Two spans, not a token target:
@@ -40,6 +41,27 @@ export const FOLDED_RESULT_STUB =
   '[folded: this earlier result was released to free working context — '
   + 'its facts live in your own words above; re-run the tool if you need the raw data again]';
 
+const SAFE_TOOL_HEAD = /^([a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+)(?:\s*(?:->|→|:)\s*(ok|error|denied|invalid|held|unavailable))?/i;
+const SAFE_RESULT_REF = /\b(tr_[A-Za-z0-9_-]{4,48})\b/;
+const SAFE_SKILL_TAG = /<skill_instructions\b[^>]*name=["']?([a-zA-Z0-9_.-]+)["']?/i;
+
+// pure — folded result preserves only safe platform-structured metadata (tool id,
+// status token, archival tr_... ref, or skill name) and never carries untrusted tool prose.
+const foldedResultOf = (raw = '') => {
+  const text = String(raw ?? '').trim();
+  if (!text) return FOLDED_RESULT_STUB;
+  const skill = text.match(SAFE_SKILL_TAG);
+  if (skill) {
+    return `[folded: skill/${skill[1]} instructions released to free working context — re-summon with skill/use_skill if needed]`;
+  }
+  const head = text.slice(0, 240).match(SAFE_TOOL_HEAD);
+  const ref = text.match(SAFE_RESULT_REF);
+  if (!head && !ref) return FOLDED_RESULT_STUB;
+  const tag = head ? `${head[1]}${head[2] ? ` (${head[2].toLowerCase()})` : ''}` : 'earlier result';
+  const refNote = ref ? `, ref: ${ref[1]} via record/retrieve_result` : '';
+  return `[folded: ${tag}${refNote} — raw body released to free working context; re-run or retrieve if needed]`;
+};
+
 const FOLDED_IMAGE_STUB =
   '[folded: an image shown here was released to free working context]';
 
@@ -47,8 +69,10 @@ const foldedArgsStub = (chars) => JSON.stringify({
   folded: `arguments released to free working context (${chars} chars) — the call itself already ran`,
 });
 
-const TOOL_RESPONSE_BLOCK = /<tool_response>[\s\S]*?<\/tool_response>/g;
-const FOLDED_BLOCK = `<tool_response>\n${FOLDED_RESULT_STUB}\n</tool_response>`;
+const TOOL_RESPONSE_BLOCK = /<tool_response>([\s\S]*?)<\/tool_response>/g;
+const isFoldedText = (text) => String(text ?? '').trim().startsWith('[folded:');
+const foldBlocks = (text) => text.replace(TOOL_RESPONSE_BLOCK, (whole, inner) => (isFoldedText(inner)
+  ? whole : `<tool_response>\n${foldedResultOf(inner.trim())}\n</tool_response>`));
 
 /**
  * The measured tokens the NEXT request inherits: the last round's prompt plus
@@ -81,8 +105,21 @@ export const pastFoldBoundary = (usage, budget, { ratio = CONTEXT_BOUNDARY_RATIO
   const window = budget?.contextTokens;
   if (occupancy === null) return false;
   if (!Number.isFinite(window) || window <= 0) return false;
-  return occupancy / window >= ratio;
+  return occupancy >= foldAt(window, ratio);
 };
+
+/**
+ * Where the fold begins: the boundary ratio, or EARLIER when what is left past it could not hold
+ * the next round's thought, speech and one call (turnWorkRoomTokens: a third of the window, 4K to
+ * 24K). On a 262K window the ratio stands; on a 32K one the fold begins near 21K instead of 26K,
+ * because the room is checked before a round, not found missing during it (deus-neuma #35,
+ * Wendell's first suggestion: a generation that runs into the end of the window loses the thought
+ * or the call it was writing, and Ollama does not reliably report it). Pure.
+ * @param {number} window
+ * @param {number} [ratio]
+ * @returns {number} tokens
+ */
+export const foldAt = (window, ratio = CONTEXT_BOUNDARY_RATIO) => Math.min(window * ratio, window - turnWorkRoomTokens(window));
 
 const grouped = (n) => Number(n).toLocaleString('en-US');
 
@@ -104,11 +141,12 @@ export const workingContextNote = (usage, budget, { foldedRounds = 0, ratio = CO
   const free = Math.max(0, window - occupancy);
   const pct = Math.round((occupancy / window) * 100);
   const facts = `WORKING CONTEXT: ${grouped(occupancy)} of ${grouped(window)} tokens in use — ${grouped(free)} free (${pct}%, measured).`;
-  const mechanic = occupancy / window >= ratio
+  const at = foldAt(window, ratio);
+  const mechanic = occupancy >= at
     ? 'The window is nearly full: the harness is folding your oldest tool results and call payloads'
       + ' (your own words are never touched). Carry what matters forward in your own words or save'
       + ' it to memory; re-run tools for anything released.'
-    : `Past ${Math.round(ratio * 100)}% the harness folds your oldest tool results to free room —`
+    : `Past ${Math.round((at / window) * 100)}% the harness folds your oldest tool results to free room —`
       + ' anything you must keep, state in your own words or save to memory.';
   const folded = foldedRounds > 0
     ? ` Folded so far this turn: ${foldedRounds} round${foldedRounds === 1 ? '' : 's'}.`
@@ -142,7 +180,7 @@ export const withWorkingContextNote = (exchange, note) => {
 // one-line stub; text parts fold any tool_response blocks they carry.
 const foldPart = (part) => {
   if (part?.type === 'text' && typeof part.text === 'string') {
-    return { ...part, text: part.text.replace(TOOL_RESPONSE_BLOCK, FOLDED_BLOCK) };
+    return { ...part, text: foldBlocks(part.text) };
   }
   return { type: 'text', text: FOLDED_IMAGE_STUB };
 };
@@ -151,8 +189,8 @@ const foldPart = (part) => {
 // untouchable; everything else is machinery.
 const foldMessage = (message) => {
   if (message.role === 'tool') {
-    if (message.content === FOLDED_RESULT_STUB) return message;
-    return { ...message, content: FOLDED_RESULT_STUB };
+    if (isFoldedText(message.content)) return message;
+    return { ...message, content: foldedResultOf(message.content) };
   }
   if (message.role === 'assistant') {
     if (!Array.isArray(message.tool_calls)) return message;
@@ -167,7 +205,7 @@ const foldMessage = (message) => {
   }
   if (message.role === 'user') {
     if (typeof message.content === 'string') {
-      const foldedContent = message.content.replace(TOOL_RESPONSE_BLOCK, FOLDED_BLOCK);
+      const foldedContent = foldBlocks(message.content);
       return foldedContent === message.content ? message : { ...message, content: foldedContent };
     }
     if (Array.isArray(message.content)) {

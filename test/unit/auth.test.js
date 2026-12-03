@@ -3,7 +3,6 @@ import {
   verifySignature,
   createSessionToken,
   verifySessionToken,
-  verifyHeaderSignature,
 } from '../../backend/services/auth.js';
 import { generateKeypair, signMessage } from '../../core/weave/keypair.js';
 
@@ -71,60 +70,6 @@ describe('Auth Service', () => {
       // Second use fails (challenge consumed)
       const result2 = verifySignature(keypair.address, challenge, signature);
       expect(result2).toBe(null);
-    });
-  });
-
-  describe('verifyHeaderSignature', () => {
-    const runMiddleware = async (headers) => {
-      const req = { headers };
-      const res = {
-        statusCode: 200,
-        body: null,
-        status(code) { this.statusCode = code; return this; },
-        json(payload) { this.body = payload; return this; },
-      };
-      let nextCalled = false;
-      await verifyHeaderSignature(req, res, () => { nextCalled = true; });
-      return { req, res, nextCalled };
-    };
-
-    test('accepts a fresh signed message with embedded timestamp', async () => {
-      const message = `marketplace:listing:create timestamp:${Date.now()}`;
-      const signature = await signMessage(keypair.privateKey, message);
-      const { nextCalled, res } = await runMiddleware({
-        address: keypair.address,
-        signature,
-        message,
-      });
-      expect(nextCalled).toBe(true);
-      expect(res.statusCode).toBe(200);
-    });
-
-    test('rejects a replayed (stale) signature older than 5 minutes', async () => {
-      const staleTs = Date.now() - (6 * 60 * 1000);
-      const message = `marketplace:listing:create timestamp:${staleTs}`;
-      const signature = await signMessage(keypair.privateKey, message);
-      const { nextCalled, res } = await runMiddleware({
-        address: keypair.address,
-        signature,
-        message,
-      });
-      expect(nextCalled).toBe(false);
-      expect(res.statusCode).toBe(401);
-      expect(res.body.error).toBe('Signature expired');
-    });
-
-    test('rejects a message with no freshness timestamp', async () => {
-      const message = 'marketplace:listing:create';
-      const signature = await signMessage(keypair.privateKey, message);
-      const { nextCalled, res } = await runMiddleware({
-        address: keypair.address,
-        signature,
-        message,
-      });
-      expect(nextCalled).toBe(false);
-      expect(res.statusCode).toBe(401);
-      expect(res.body.error).toBe('Signed message missing freshness timestamp');
     });
   });
 

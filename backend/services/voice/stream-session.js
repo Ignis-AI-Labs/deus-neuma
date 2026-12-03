@@ -90,13 +90,24 @@ const mapSidecarEvent = (event, generation) => {
       return { type: 'voice:speech_started', gen: generation };
     case 'speech_stopped':
       return { type: 'voice:speech_stopped', gen: generation };
+    case 'turn_hold':
+      return {
+        type: 'voice:turn_hold',
+        prob: typeof event.prob === 'number' ? event.prob : 0,
+        gen: generation,
+      };
     case 'partial':
       return typeof event.text === 'string' && event.text.length > 0
         ? { type: 'voice:partial', text: event.text, gen: generation }
         : null;
     case 'utterance':
       return typeof event.text === 'string' && event.text.length > 0
-        ? { type: 'voice:utterance', text: event.text, gen: generation }
+        ? {
+          type: 'voice:utterance',
+          text: event.text,
+          ...(event.delivery && typeof event.delivery === 'object' ? { delivery: event.delivery } : {}),
+          gen: generation,
+        }
         : null;
     case 'error':
       return {
@@ -149,14 +160,17 @@ export class VoiceStreamSession {
     await ensureReady('whisper');
     const { host, port } = serve;
     // the transcription audio goes only to a sidecar that proves the install key (sidecar-trust.js)
-    const ws = new WebSocket(`ws://${host}:${port}/stream`, { headers: await sidecarSocketHeaders(`http://${host}:${port}`) });
+    const ws = new WebSocket(`ws://${host}:${port}/stream`, { headers: await sidecarSocketHeaders(`http://${host}:${port}`, 'whisper') });
     this._ws = ws;
     // Open is not admitted: the lane answers `ready`, or refuses (one /stream
     // client at a time — close 1013 while another holds it). Wait for which,
     // so a refused session fails here (err.code 1013) instead of after the ack.
     // Listening from the start: `ready` can ride the same packet as the handshake.
     await new Promise((resolve, reject) => {
+      const openTimer = setTimeout(() => done(reject, new Error('stream lane handshake timed out')), 15_000);
+      openTimer.unref?.();
       const done = (fn, arg) => {
+        clearTimeout(openTimer);
         ws.off('message', onMessage); ws.off('close', onClose); ws.off('error', onError);
         if (fn === reject) ws.on('error', () => {}); // a refused link may still report; never unhandled
         fn(arg);
@@ -177,7 +191,7 @@ export class VoiceStreamSession {
     ws.on('close', () => this._onSidecarGone('closed'));
     ws.on('error', () => this._onSidecarGone('error'));
     // A mode declared before the link existed still has to reach the sidecar.
-    if (this._hold) ws.send(JSON.stringify({ type: 'hold_on' }));
+    if (this._hold && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'hold_on' }));
   }
 
   /**
@@ -185,8 +199,10 @@ export class VoiceStreamSession {
    * Over-bound bytes are dropped; the operator is told once per window.
    * @param {Buffer} pcm
    */
-  sendPcm(pcm) {
-    if (this.closed || !this._ws) return;
+  sendPcm(pcm, { held = false } = {}) {
+    if (this.closed || !this._ws || this._ws.readyState !== WebSocket.OPEN) return;
+    // held: audio the caller kept while this link opened (bounded by the caller): real speech arriving late, not a flood.
+    if (held) { this._ws.send(pcm); return; }
     const now = Date.now();
     const candidate = recordWindowBytes(this._window, now, pcm.length, PCM_RATE_LIMIT.windowMs);
     if (windowByteTotal(candidate) > PCM_RATE_LIMIT.maxBytesPerWindow) {
@@ -217,17 +233,7 @@ export class VoiceStreamSession {
    * generation out.
    */
   flush() {
-    if (this.closed || !this._ws) return;
-    // Mid-reset the decoder is being emptied on purpose; asking it to finalize
-    // would race the reset and could surface pre-cancel words as if they were
-    // new. So it WAITS — it must never be dropped.
-    //
-    // Dropping it is what made short holds vanish (Design note, 2026-08-01: […]). Every push-to-talk keydown sends a cancel, and
-    // reset_done travels the sidecar's FIFO behind the queued PCM and a
-    // decode; any hold shorter than that round trip released into a still-open
-    // reset window, and the words sat in the decoder forever with the desk
-    // showing a calm LISTENING. Owed now, and paid when reset_done lands — by
-    // which time the hold's own audio is already queued ahead of it.
+    if (this.closed || !this._ws || this._ws.readyState !== WebSocket.OPEN) return;
     if (this._awaitingReset) {
       this._pendingFlush = true;
       return;
@@ -252,7 +258,7 @@ export class VoiceStreamSession {
     const next = on === true;
     if (this._hold === next) return;
     this._hold = next;
-    if (this.closed || !this._ws) return;
+    if (this.closed || !this._ws || this._ws.readyState !== WebSocket.OPEN) return;
     this._ws.send(JSON.stringify({ type: next ? 'hold_on' : 'hold_off' }));
   }
 
@@ -267,7 +273,8 @@ export class VoiceStreamSession {
     if (this.closed) return;
     const suggested = Number.isInteger(gen) ? gen : 0;
     this.generation = Math.max(this.generation + 1, suggested);
-    if (this._ws && !this._awaitingReset) {
+    this._pendingFlush = false;
+    if (this._ws && this._ws.readyState === WebSocket.OPEN && !this._awaitingReset) {
       this._awaitingReset = true;
       this._ws.send(JSON.stringify({ type: 'reset' }));
     }

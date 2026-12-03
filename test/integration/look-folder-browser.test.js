@@ -24,15 +24,15 @@ test('folder color applies live, survives reload and presets, and releases to la
     const app = express();
     app.use(express.json());
     app.use('/api/v1/look', (await import('../../backend/routes/look-routes.js')).default);
+    server = http.createServer(app);
     vite = await createServer({ configFile: false,
       root: fileURLToPath(new URL('../..', import.meta.url)), cacheDir: path.join(root, 'cache'),
       appType: 'custom', esbuild: { jsx: 'automatic' },
       optimizeDeps: { entries: ['test/fixtures/look-folder.jsx'], include: ['react', 'react-dom/client', 'react/jsx-runtime'] },
-      server: { middlewareMode: true, hmr: { port: 1 }, ws: false, watch: null },
+      server: { middlewareMode: true, hmr: { server }, watch: null },
     });
     app.get('/', (_req, res) => res.type('html').send('<!doctype html><body><div id="root"></div><script type="module" src="/test/fixtures/look-folder.jsx"></script>'));
     app.use(vite.middlewares);
-    server = http.createServer(app);
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
     browser = await chromium.launch({ headless: true, args: ['--disable-gpu'] });
     const page = await browser.newPage({ viewport: { width: 1000, height: 1100 } });

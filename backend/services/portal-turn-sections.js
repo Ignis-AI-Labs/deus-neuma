@@ -22,10 +22,8 @@ import { createLogger } from './logger.js';
 import { neumaWorkspace } from '../../core/index.js';
 import { materializeRecurrence } from '../../core/tasks/assigned-plan.js';
 import { readVoicePack } from '../../core/voice-pack/voice-store.js';
-import { readProjectStore } from './user-projects.js';
 import { readUserTasks } from './user-tasks.js';
 import { readVitals } from './user-vitals.js';
-import { buildProjectFilesSection } from './project-files.js';
 import { getSubstrateProfile } from './substrate-detector.js';
 import { readUsableCapacity } from './capacity-store.js';
 import { houseSeatFor, chargeOfTitle, seatLabelOf } from './house-titles.js';
@@ -71,31 +69,11 @@ let cachedCapacity = null;
 let capacityExpiresAt = 0;
 const getCapacity = async () => {
   if (Date.now() > capacityExpiresAt) {
-    cachedCapacity = await readUsableCapacity().catch(() => null);
+    const served = (await getSubstrate().catch(() => null))?.llm?.model ?? null;
+    cachedCapacity = await readUsableCapacity(served).catch(() => null);
     capacityExpiresAt = Date.now() + SUBSTRATE_TTL_MS;
   }
   return cachedCapacity;
-};
-
-// impure — the active project's shared files as an always-on prompt section,
-// or null. Read FRESH each turn (not cached) so a file the operator adds
-// mid-conversation lands on the very next message. Wallet-scoped and strictly
-// non-critical: any failure yields null and the turn proceeds without the
-// extra context rather than breaking.
-const _projectFilesSection = async (connection) => {
-  const space = connection.space;
-  if (!space || space.kind !== 'project' || !connection.walletAddress) return null;
-  try {
-    const store = await readProjectStore(connection.walletAddress);
-    const project = store.projects.find((p) => p.id === space.id);
-    if (!project || !project.sharedFiles?.length) return null;
-    const { section, skipped } = await buildProjectFilesSection(project);
-    if (skipped.length) log.info('project shared files skipped', { project: space.id, count: skipped.length });
-    return section;
-  } catch (err) {
-    log.warn('project files context failed', { project: space.id, err: err.message });
-    return null;
-  }
 };
 
 // impure — the CMO's office briefing as an always-on prompt section, or ''.
@@ -339,7 +317,7 @@ const _replyCandidatesSection = async (connection) => {
       `${candidates.length} replies to the house on X from ${people} ${people === 1 ? 'person' : 'people'} — ${answerable} answerable (${verified} verified, ${substantive} substantive).`,
       `Inbox: ${buckets.unanswered} unanswered · ${buckets.staged} staged · ${buckets.answered} answered · ${buckets.bin} in the bin.`,
       careLine,
-      `Work them with replies_list — unanswered by default, newest first, paged, each with its post id, the house post it answers, and the house's answer if one stands; bucket:'staged'|'answered'|'bin' reads the rest, order:'oldest' walks from the start. read_x {what:'mentions'} reads X live for anything newer than the record. To answer one, draft with queue_reply_to_x {toPostId, text, campaignId?} — it stages as a REPLY your operator decides, and it goes out the moment they approve it. The same tool answers ANY public post on X, not only replies to the house — pass the post's id or its x.com link; never hand your operator text to paste by hand. To put one in the bin, reply_dismiss_to_x {toPostId, reason?}. Engage heartfully: answer the substantive ones first — the people actually engaging with what the house said — one real answer in your own voice, at most ${REPLY_CAP_PER_CONVERSATION} per conversation, and only what is worth a human's reply.`,
+      `Work them with replies_list — unanswered by default, newest first, paged, each with its post id, the house post it answers, and the house's answer if one stands; bucket:'staged'|'answered'|'bin' reads the rest, order:'oldest' walks from the start. read_x {what:'mentions'} reads X live for anything newer than the record. To answer one, draft with queue_reply_to_x {toPostId, text, campaignId?} — it stages as a REPLY your operator decides, and it goes out the moment they approve it. The same tool answers ANY public post on X, not only replies to the house — pass the post's id or its x.com link; never hand your operator text to paste by hand. To put one in the bin, reply_dismiss_to_x {toPostId, reason?}. The bin is ONLY for bait, abuse, spam and scams; reply_restore_to_x {toPostId | toPostIds | mine: true} takes back out what was binned by mistake. Engage heartfully: answer the substantive ones first — the people actually engaging with what the house said — one real answer in your own voice, at most ${REPLY_CAP_PER_CONVERSATION} per conversation. A SHORT REPLY IS STILL ENGAGEMENT: a "huge W", a "congrats", a 🔥 or a tag of the house is someone showing up, and it is answered at its own size — a few warm words, no pitch, no link. Low-effort never means ignored and never means the bin.`,
     ].filter(Boolean).join('\n');
   } catch (err) {
     log.warn('reply candidates section failed', { neumaId, err: err.message });
@@ -432,7 +410,6 @@ const _loadOperatorVitals = async (connection) => {
 export {
   getSubstrate,
   getCapacity,
-  _projectFilesSection as projectFilesSection,
   _houseSeatSection as houseSeatSection,
   _cmoBriefingSection as cmoBriefingSection,
   _replyCandidatesSection as replyCandidatesSection,

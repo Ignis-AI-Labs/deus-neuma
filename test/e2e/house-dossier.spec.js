@@ -7,7 +7,7 @@ import { setupIsolatedHouse, openDesk, settledShot as shot } from './helpers/iso
 /**
  * End-to-end THE HOUSE AS A FILE (2026-10-17) — the HOUSE window as the
  * SHEET's dossier: a cover with every member's light, and five spaces one
- * page at a time (MEMBERS · SUMMONING · GATHER · SEATS · GROUNDS), walked by
+ * page at a time (MEMBERS · SUMMONING · GATHER · POSITIONS · GROUNDS), walked by
  * click and by arrow keys, the last one opened remembered. Every member wears
  * its own soul color — read from the real roster, derived from a real forged
  * birth identity. The SUMMON door opens the ceremony's consent gate and the
@@ -55,7 +55,7 @@ test('the house is a file: its cover, five spaces, every member in its own light
 
   // FIVE SPACES; MEMBERS first, carrying the count
   const tabs = page.locator('.hd .dos-index [role="tab"]');
-  await expect(tabs).toHaveText(['01MEMBERS · 4', '02SUMMONING', '03GATHER', '04SEATS', '05GROUNDS']);
+  await expect(tabs).toHaveText(['01MEMBERS · 4', '02SUMMONING', '03GATHER', '04POSITIONS', '05GROUNDS']);
   await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.house-seats-card')).toHaveCount(4);
   await expect(page.locator('.house-seats-card.is-linked')).toContainText(MEMBERS[0].name);
@@ -72,7 +72,7 @@ test('the house is a file: its cover, five spaces, every member in its own light
   await expect(page.locator('.hd-birth', { hasText: 'Orrin' }).locator('.hd-birth-nofilm')).toHaveText('NO FILM ON RECORD');
   await shot(win, 'house-02-summoning');
 
-  // ← → walk the strip: GATHER, then SEATS
+  // ← → walk the strip: GATHER, then POSITIONS
   await tabs.nth(1).focus();
   await page.keyboard.press('ArrowRight');
   await expect(tabs.nth(2)).toHaveAttribute('aria-selected', 'true');
@@ -109,6 +109,19 @@ test('the house is a file: its cover, five spaces, every member in its own light
   expect(strip.marginTop).toBeLessThan(0); // the sheet's own bleed still applies
   await expect(sheet.locator('.dos-sec').first()).toHaveCSS('display', 'flex');
   await shot(page.locator('.fwin', { has: sheet }), 'house-06-sheet-still-whole');
+
+  // LOOKING IS NOT LINKING (Design note, 2026-11-23: another member's SHEET shows their record and leaves the stream where it is.
+  // It used to switch the stream to them first, which pulled the operator out of the chat they were in.
+  await page.locator('.fwin', { has: page.locator('.house.hd') }).locator('.house-seats-card', { hasText: MEMBERS[1].name }).locator('.house-seats-act', { hasText: 'SHEET' }).dispatchEvent('click');   // the RECORD window now lies over this card
+  const apart = sheet.page().locator('[data-sheet-apart]');
+  await expect(apart).toContainText(`THIS IS ${MEMBERS[1].name.toUpperCase()}'S RECORD`, { timeout: 15000 });
+  await expect(apart).toContainText(`STILL WITH ${MEMBERS[0].name.toUpperCase()}`);
+  await expect(page.locator('.house-seats-card.is-linked')).toHaveCount(1);
+  await expect(page.locator('.house-seats-card.is-linked')).toContainText(MEMBERS[0].name);   // the stream never moved
+  await expect(page.locator('.house-seats-card', { hasText: MEMBERS[1].name })).not.toHaveClass(/is-linked/);
+  await shot(page.locator('.fwin', { has: sheet }), 'house-06b-sheet-of-another');
+  await apart.getByRole('button', { name: `SHOW ${MEMBERS[0].name.toUpperCase()}` }).click();     // one press back to the one in the stream
+  await expect(apart).toHaveCount(0);
 
   // THE SUMMON DOOR opens the ceremony's consent gate — and the test stops there
   await page.locator('.hd .dos-index [role="tab"]').nth(1).click();

@@ -54,42 +54,58 @@ export const closeVoiceSitting = (connection) => {
   connection.utteranceCapture = null;
 };
 
+const safeSend = (ws, payload) => {
+  if (!ws || ws.readyState !== ws.OPEN) return;
+  try { ws.send(JSON.stringify(payload)); } catch { /* socket closed mid-frame */ }
+};
+
 // impure — voice:mic_open. Fail-closed purpose gate (threat control #1 + #4):
 // only a declared conversation sitting may open the mic.
 const micOpen = async (connection, message) => {
   const { ws } = connection;
   if (!canOpenVoiceSession(connection.purpose)) {
-    ws.send(JSON.stringify({ type: 'voice:error', code: 'purpose_not_conversation', degrade: 'text' }));
+    safeSend(ws, { type: 'voice:error', code: 'purpose_not_conversation', degrade: 'text' });
     return;
   }
-  // WHO ENDS AN UTTERANCE. Under push-to-talk the key does, and the sidecar
-  // must be told or its own VAD ends the line at 400 ms of quiet. Absent
-  // means the open mic's VAD.
   const holdMode = message.pushToTalk === true;
   if (connection.voiceSession && !connection.voiceSession.closed) {
     connection.voiceSession.setHold(holdMode);
-    ws.send(JSON.stringify({ type: 'voice:mic_open', gen: connection.voiceSession.generation }));
+    if (connection._voiceOpenPromise) {
+      try { await connection._voiceOpenPromise; } catch { return; }
+    }
+    if (connection.voiceSession && !connection.voiceSession.closed) {
+      safeSend(ws, { type: 'voice:mic_open', gen: connection.voiceSession.generation });
+    }
     return;
   }
   const session = new VoiceStreamSession({
     send: (frame) => {
       noteSpeechFrame(connection, frame);
-      ws.send(JSON.stringify(frame));
+      safeSend(ws, frame);
     },
-    onWedge: () => { connection.voiceSession = null; },
+    onWedge: () => { if (connection.voiceSession === session) connection.voiceSession = null; },
   });
   connection.voiceSession = session;
   connection.utteranceCapture = emptyCapture();
   session.setHold(holdMode); // latched — open() carries it to the sidecar
+  const opening = session.open();
+  connection._voiceOpenPromise = opening;
   try {
-    await session.open();
-    ws.send(JSON.stringify({ type: 'voice:mic_open', gen: session.generation }));
+    await opening;
+    // Prevent /stream slot leak if the client disconnected or closed the sitting while open() awaited sidecar launch.
+    if (connection.voiceSession !== session || ws.readyState !== ws.OPEN || !canOpenVoiceSession(connection.purpose)) {
+      session.close();
+      return;
+    }
+    safeSend(ws, { type: 'voice:mic_open', gen: session.generation });
   } catch (err) {
     // Wedge → text, NEVER cloud (control #7).
     log.warn('voice session open failed — degrading to text', { err: err?.message });
     session.close();
-    connection.voiceSession = null;
-    ws.send(JSON.stringify({ type: 'voice:error', code: 'stt_unavailable', degrade: 'text' }));
+    if (connection.voiceSession === session) connection.voiceSession = null;
+    safeSend(ws, { type: 'voice:error', code: 'stt_unavailable', degrade: 'text' });
+  } finally {
+    if (connection._voiceOpenPromise === opening) connection._voiceOpenPromise = null;
   }
 };
 
@@ -108,19 +124,18 @@ export const handleVoiceFrame = async (connection, message) => {
       // skips synthesis entirely. Ack carries the server truth back.
       connection.voiceEnabled = message.enabled !== false;
       if (!connection.voiceEnabled) abortAudition(connection);
-      ws.send(JSON.stringify({ type: 'voice:pref', enabled: connection.voiceEnabled }));
+      safeSend(ws, { type: 'voice:pref', enabled: connection.voiceEnabled });
       break;
     case 'voice:mic_open':
       await micOpen(connection, message);
       break;
     case 'voice:mic_close':
       closeVoiceSitting(connection);
-      ws.send(JSON.stringify({ type: 'voice:mic_close' }));
+      safeSend(ws, { type: 'voice:mic_close' });
       break;
     case 'voice:mic_pcm': {
-      // Accepted only with an open session OWNED by this connection — else
-      // dropped silently (a stray PCM frame is not an error worth a frame).
-      if (!session || typeof message.pcm !== 'string' || message.pcm.length === 0) break;
+      // Accepted only with an open session OWNED by this connection in conversation purpose.
+      if (!session || !canOpenVoiceSession(connection.purpose) || typeof message.pcm !== 'string' || message.pcm.length === 0) break;
       const pcm = Buffer.from(message.pcm, 'base64');
       session.sendPcm(pcm);
       connection.utteranceCapture = withPcm(connection.utteranceCapture ?? emptyCapture(), pcm);

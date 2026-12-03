@@ -43,7 +43,7 @@ describe('a charter an operator writes', () => {
     expect(c.cadence).toEqual({ everyHours: 24 });
     expect(c.delegation).toEqual({ teamPlans: true, maxMembers: 3, maxSteps: 6, maxProgrammeRuns: 5 });
     expect(c.allow).toEqual(['web/web_search', 'intents/tasks.add']);
-    expect(c.escalate).toEqual(['intents/social.post', 'intents/wallet.send']);
+    expect(c.escalate).toEqual([...new Set(['intents/social.post', ...MONEY_OUT])]);
   });
 });
 
@@ -58,7 +58,16 @@ describe('what a charter can never say', () => {
   });
   test('an act is never both allowed and escalated', () => refuse({ allow: ['web/web_fetch'], escalate: ['web/web_fetch'] }, /both/));
   test('a seat must be a being of this house', () => refuse({}, /not a being of this house/, { ownedLanes: ['optio-lane'] }));
-  test('a seat needs a daily cap', () => refuse({ seats: [{ laneId: 'optio-lane' }] }, /dailyCap/));
+  // NO DAILY LIMIT BY DEFAULT (Design note, 2026-11-23: a seat named without one wakes as its work calls; a limit, when set, is 1 to 48
+  test('a seat without a daily cap has no daily limit', () => {
+    expect(normalizeCharter({ ...base(), seats: [{ laneId: 'optio-lane' }, { laneId: 'scribe-lane', dailyCap: 3 }] }).seats)
+      .toEqual([{ laneId: 'optio-lane', dailyCap: null }, { laneId: 'scribe-lane', dailyCap: 3 }]);
+  });
+  test('a daily cap, when set, is a whole number from 1 to 48', () => {
+    refuse({ seats: [{ laneId: 'optio-lane', dailyCap: 0 }] }, /dailyCap/);
+    refuse({ seats: [{ laneId: 'optio-lane', dailyCap: 49 }] }, /dailyCap/);
+    refuse({ seats: [{ laneId: 'optio-lane', dailyCap: 2.5 }] }, /dailyCap/);
+  });
   test('a seat is named once', () => refuse({ seats: [{ laneId: 'a', dailyCap: 1 }, { laneId: 'a', dailyCap: 2 }] }, /twice/));
   test('no seats, no charter', () => refuse({ seats: [] }, /at least one seat/));
   test('no goal, no charter', () => refuse({ goal: '  ' }, /goal/));
@@ -73,7 +82,7 @@ describe('what a charter can never say', () => {
     refuse({ escalate: ['intents/social.posts'] }, /"intents\/social.posts" in escalate is not an act this house knows/, { knownActs });
     refuse({ allow: ['web/web_serch'] }, /"web\/web_serch" in allow is not an act this house knows/, { knownActs });
     expect(normalizeCharter({ ...base(), allow: ['web/web_search'], escalate: ['intents/social.post'] }, { knownActs }).escalate)
-      .toEqual(['intents/social.post', 'intents/wallet.send']);
+      .toEqual([...new Set(['intents/social.post', ...MONEY_OUT])]);
   });
   test('an unknown field is refused, never dropped', () => refuse({ autoApproveEverything: true }, /no field "autoApproveEverything"/));
 });

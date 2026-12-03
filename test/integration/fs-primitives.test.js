@@ -256,3 +256,40 @@ describe('withFsRouting — the real organ, the real disk (gnosis)', () => {
     expect(textOf(result)).toContain('fs/write needs content');
   });
 });
+
+// Keir, House Aldmere, 2026-11-25: told […] she wrote forms/fw9.pdf, was refused, and
+// spent five calls finding her own workspace before she could open one PDF.
+describe('a short path finds its file (settleShortPaths)', () => {
+  test('looked for in the open folder, then the workspace; a new file stands in the first; absolute paths and other servers pass untouched', async () => {
+    const { settleShortPaths } = await import('../../backend/services/fs-primitives.js');
+    const fsp = await import('node:fs/promises');
+    const os = await import('node:os');
+    const nodePath = await import('node:path');
+    const dir = await fsp.mkdtemp(nodePath.join(os.tmpdir(), 'short-path-'));
+    try {
+      const open = nodePath.join(dir, 'open');
+      const own = nodePath.join(dir, 'own');
+      await fsp.mkdir(nodePath.join(own, 'forms'), { recursive: true });
+      await fsp.mkdir(nodePath.join(open, 'docs'), { recursive: true });
+      await fsp.writeFile(nodePath.join(own, 'forms', 'w9.pdf'), 'x');
+      await fsp.writeFile(nodePath.join(open, 'docs', 'brief.pdf'), 'x');
+      const roots = [open, own];
+      const settle = (toolName, args, server = 'fs') => settleShortPaths({ server, toolName, args }, roots);
+      expect(await settle('read', { path: 'forms/w9.pdf', pages: '1-2' })).toEqual({ path: nodePath.join(own, 'forms', 'w9.pdf'), pages: '1-2' });
+      expect(await settle('read', { paths: ['docs/brief.pdf', 'forms/w9.pdf', '/etc/hostname'] })).toEqual({ paths: [nodePath.join(open, 'docs', 'brief.pdf'), nodePath.join(own, 'forms', 'w9.pdf'), '/etc/hostname'] });
+      expect(await settle('list', { directory: 'forms' })).toEqual({ directory: nodePath.join(own, 'forms') });
+      expect(await settle('write', { path: 'notes/new.md', content: 'hi' })).toEqual({ path: nodePath.join(open, 'notes', 'new.md'), content: 'hi' });
+      expect(await settle('copy', { path: 'forms/w9.pdf', destination: 'docs/w9.pdf' })).toEqual({ path: nodePath.join(own, 'forms', 'w9.pdf'), destination: nodePath.join(open, 'docs', 'w9.pdf') });
+      // No open folder: the workspace alone.
+      expect(await settleShortPaths({ server: 'fs', toolName: 'read', args: { path: 'forms/w9.pdf' } }, [null, own])).toEqual({ path: nodePath.join(own, 'forms', 'w9.pdf') });
+      // Untouched: an absolute path, a home path, another server's tool, a call with no roots.
+      expect(await settle('read', { path: '/abs/x.pdf' })).toEqual({ path: '/abs/x.pdf' });
+      expect(await settle('read', { path: '~/x.pdf' })).toEqual({ path: '~/x.pdf' });
+      expect(await settle('read', { path: 'forms/w9.pdf' }, 'vault')).toEqual({ path: 'forms/w9.pdf' });
+      expect(await settleShortPaths({ server: 'fs', toolName: 'read', args: { path: 'forms/w9.pdf' } }, [])).toEqual({ path: 'forms/w9.pdf' });
+    } finally {
+      await fsp.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+

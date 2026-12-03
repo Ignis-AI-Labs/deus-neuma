@@ -459,6 +459,12 @@ export const PACK_NODE_CLASSES = Object.freeze([
   'ImageScaleToTotalPixels', 'GetImageSize',
   // The controlled Z-Image lane: the DiT ControlNet is a MODEL PATCH.
   'ModelPatchLoader', 'QwenImageDiffsynthControlnet', 'Canny',
+  // The Illustrious character lane (pipelines-illustrious.js): clip skip and the hires pass's model upscale.
+  'CLIPSetLastLayer', 'UpscaleModelLoader', 'ImageUpscaleWithModel',
+  // HiDream-O1 (pipelines-hidream.js): its training noise scale, the patch-seam smoother, the custom sampler chain.
+  'ModelNoiseScale', 'HiDreamO1PatchSeamSmoothing', 'EmptyHiDreamO1LatentImage', 'BasicScheduler', 'SamplerCustom',
+  // FLUX 3 Image Klein editing (pipelines-flux3.js): every reference through one node (present in the v0.41.0 pin).
+  'ReferenceMultiLatent',
 ]);
 
 /**

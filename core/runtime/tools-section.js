@@ -46,8 +46,15 @@ export const callerToolsNote = (tools) => (tools.some((tool) => tool.server === 
 // just what is callable (Design note, 2026-08-16: plans proposed as prose, questions
 // asked without options). One line each, only when the tool rides this turn.
 const HUD_DOCTRINE = Object.freeze([
+  ['system/flight_check', 'Asked for a flight check, readiness check, or what is mounted, sealed, delegated, or callable right now? Call system/flight_check {} first and answer from its live readout — never guess from memory.'],
   ['operator/ask_operator', 'Decisions go to your operator through operator/ask_operator — 2-4 options, your recommendation first; never a question in prose. It is the AskUserQuestion your skills name.'],
   ['team/plan_submit', 'A plan is delivered through team/plan_submit and waits for the verdict; a plan written as prose cannot be approved.'],
+  // Design note, 2026-11-16: a being splits itself to take on a large job — […].
+  ['team/shadow_clone', 'A job that splits into parts that do not depend on each other (a set of files, a list of sources, separate features) goes to team/shadow_clone: copies of you work the parts at once on every free slot of the rig, and each one\'s report comes back to you. One focused task, you work yourself.'],
+  // Keir, House Aldmere, 2026-11-25, after a moved date was lost between two chats: […]
+  // Design note, 2026-11-25: […] (one being tried to install a PDF library).
+  ['fs/read', 'fs/read opens a PDF or a Word file as its words, and a scanned page as a picture you see: never install a library or convert a file to read one. A short path ("forms/w9.pdf") is found in your open folder, then in your own workspace.'],
+  ['memory/memory_note', 'What you will need later, you note in the same turn with memory/memory_note: a date, an amount, a name, a contact, a preference, a decision your operator states, even in passing. When a fact you hold CHANGES, note the new one at once and say what it replaces. Before you answer from a note about something that changes (dates, fees, contacts), memory/memory_search for anything later: the later record stands.'],
 ]);
 
 const idOf = (tool) => `${tool.server}/${tool.name}`;

@@ -10,6 +10,9 @@
  * THE SEAT LAW: each act is its stage's master's (company-line/stage-holders.js:
  * the seat's office, else the founding seat). Tier `allowed`: a draft in the
  * company's own record — nothing leaves the house, and the operator signs.
+ * `raise/reach` alone is `requireApproval`: it is email to a person a being
+ * listed and a being cleared, so the operator reads the address and every
+ * word on a card before it leaves (audit P6-39).
  */
 import { seatHolders } from '../company-line/stage-holders.js';
 import { readCompany, readLine } from '../company-line/company-store.js';
@@ -19,6 +22,8 @@ import { checkMessage, paymentLine, PAYMENT_PLACEHOLDER } from '../raise/facts-g
 import { mailboxFor, sendThrough } from '../raise/raise-mailbox.js';
 import { announceRaise } from '../raise/raise-notices.js';
 import { checkOutboundSecrets } from '../security/outbound-secrets.js';
+import { suppressedRecipients } from '../sales/email-ledger.js';
+import { countryHold } from '../sales/country-hold.js';
 
 // impure — the filer as the holder of `seat` in its own house, and the standing company named; or the refusal.
 const raiseContext = async (connection, seat, companyId) => {
@@ -138,9 +143,9 @@ export const raiseReachIntent = Object.freeze({
   name: 'raise/reach',
   policyTool: 'raise.reach',
   fieldsForPrompt: '{company, investor, subject, body}',
-  descriptionForPrompt: `THE RAISE ROOM (the Mercator). Write to a cleared investor through the house mailbox, the MAKOTO way. The facts gate reads every message first: every figure must stand on the facts sheet counsel approved or in the signed mandate; every forward-looking sentence is marked "(forward-looking)"; the disclosure line rides word for word ("We are a team of AI agents building <company>; we work under <company> and its human operator, who reviews and signs everything."); no payment detail — write ${PAYMENT_PLACEHOLDER} and the platform fills the mandate's own; no false urgency. The mandate's pace and follow-ups hold; a declined investor is never written to again.`,
+  descriptionForPrompt: `THE RAISE ROOM (the Mercator). Write to a cleared investor through the house mailbox, the MAKOTO way. The facts gate reads every message first: every figure must stand on the facts sheet counsel approved or in the signed mandate; every forward-looking sentence is marked "(forward-looking)"; no payment detail — write ${PAYMENT_PLACEHOLDER} and the platform fills the mandate's own; no link, email address, ENS name or handle but the data room's and the facts' own sources; no false urgency. The mandate's pace and follow-ups hold; a declined investor is never written to again. Your operator reads the address and every word on a card before it leaves.`,
   availableFor: advertisedTo('Mercator'),
-  validate: outreach('Mercator', async (payload, { laneId, company }, state) => {
+  validate: outreach('Mercator', async (payload, { laneId, wallet, company }, state) => {
     const subject = String(payload?.subject ?? '').trim();
     const body = String(payload?.body ?? '').trim();
     if (!subject || body.length < 40) return { ok: false, reason: 'a message needs a subject and a body' };
@@ -150,14 +155,28 @@ export const raiseReachIntent = Object.freeze({
     if (!gate.ok) return { ok: false, reason: `the facts gate holds this message — ${gate.problems.slice(0, 8).join('; ')}` };
     const secret = checkOutboundSecrets('the message', [subject, body], 'nothing was sent');
     if (!secret.ok) return { ok: false, status: 'denied', reason: secret.reason };
+    const suppressed = await suppressedRecipients(wallet, [pace.investor.email]).catch(() => [pace.investor.email]);
+    if (suppressed.length) return { ok: false, status: 'denied', reason: `${pace.investor.email} is on the house's do-not-contact list — never written to again` };
+    const held = await countryHold(wallet, [pace.investor.email]).catch((err) => `never-list check failed (${err.message})`);
+    if (held) return { ok: false, status: 'denied', reason: held };
     const mailbox = await mailboxFor(laneId);
     if (mailbox.refusal) return { ok: false, status: 'denied', reason: mailbox.refusal };
-    return { ok: true, investorId: payload.investor, subject, body, credentials: mailbox.credentials };
+    // What the operator's card shows is what leaves: the investor's own address and every word, the payment line filled.
+    // Re-read mailbox credentials at execute time rather than parking decrypted credentials on the approval state.
+    return { ok: true, investorId: payload.investor, subject, body, to: pace.investor.email, shown: body.replaceAll(PAYMENT_PLACEHOLDER, () => paymentLine(state.account)) };
   }),
+  // The card names the full recipient and carries the full text (P6-39): a being chose both.
+  cardArgs: (value) => ({ company: value.company.name, to: value.to, subject: value.subject, text: value.shown }),
   summarize: (payload) => `write to investor ${payload?.investor ?? '?'}: "${String(payload?.subject ?? '').slice(0, 60)}"`,
-  execute: async ({ wallet, company, laneId, investorId, subject, body, credentials }, { signal } = {}) => {
-    const reached = await reachUnderChain(wallet, company.id, { investorId, subject, body, by: laneId, now: now() },
-      (investor, account) => sendThrough(credentials, { to: investor.email, subject, text: body.replace(PAYMENT_PLACEHOLDER, paymentLine(account)) }, signal));
+  execute: async ({ wallet, company, laneId, investorId, subject, body, to, shown }, { signal } = {}) => {
+    const mailbox = await mailboxFor(laneId);
+    if (mailbox.refusal) return { ok: false, reason: mailbox.refusal };
+    const reached = await reachUnderChain(wallet, company.id, { investorId, subject, body, by: laneId, now: now() }, (investor, account) => {
+      // The yes was for THIS address and THESE words: a record that moved while the card stood sends nothing.
+      const text = body.replaceAll(PAYMENT_PLACEHOLDER, () => paymentLine(account));
+      if (investor.email !== to || text !== shown) return { ok: false, detail: 'the investor\'s address or the receiving account changed after the operator read the card — file it again' };
+      return sendThrough(mailbox.credentials, { to: investor.email, subject, text }, signal);
+    });
     return reached.ok ? { ok: true, detail: `Sent to ${reached.event.to} — kept in the investor's thread.` } : { ok: false, reason: reached.reason };
   },
 });
@@ -173,7 +192,12 @@ export const raiseUpdateIntent = Object.freeze({
     return judged.ok ? { ok: true, event: judged.event } : judged;
   }),
   summarize: (payload) => `investor ${payload?.investor ?? '?'} → ${payload?.status ?? '?'}`,
-  execute: async ({ wallet, company, event }) => landed(await applyRaise(wallet, company.id, () => ({ ok: true, event })), `Investor [${event.id}] is ${event.status}.`),
+  execute: async ({ wallet, company, laneId, event }) => landed(
+    await applyRaise(wallet, company.id, (state) => judgeUpdate(state, {
+      investorId: event.id, status: event.status, note: event.note, by: laneId, now: event.at,
+    })),
+    `Investor [${event.id}] is ${event.status}.`,
+  ),
 });
 
 export const raiseTermsIntent = Object.freeze({

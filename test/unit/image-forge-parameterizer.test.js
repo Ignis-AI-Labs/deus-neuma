@@ -66,10 +66,10 @@ describe('resolveSlots', () => {
     expect(resolveSlots(pipeline, { positive: 'x', cfg: 99 }).values.cfg).toBe(12.0);
   });
 
-  test('klein refuses a cfg knob it does not have, and clamps steps to its distillation', () => {
-    const { pipeline } = setup('still.klein.txt2img');
+  test('FLUX 3 klein refuses a cfg knob it does not have, and clamps steps to its distillation', () => {
+    const { pipeline } = setup('still.flux3.txt2img');
     expect(resolveSlots(pipeline, { positive: 'x', cfg: 8 }).ok).toBe(false);
-    expect(resolveSlots(pipeline, { positive: 'x', steps: 40 }).values.steps).toBe(8);
+    expect(resolveSlots(pipeline, { positive: 'x', steps: 40 }).values.steps).toBe(16);
   });
 
   test('enum slots REFUSE on a miss and teach the real vocabulary', () => {
@@ -263,44 +263,44 @@ describe('graph construction', () => {
   });
 });
 
-// ── The custom-sampler families (FLUX.2 klein, controlled Z-Image) ──────────
+// ── FLUX 3 Image Klein (FLUX.2 archived 2026-11-24) and the controlled Z-Image lane ──────────
 const nodesOf = (graph, cls) => Object.values(graph).filter((n) => n.class_type === cls);
 
-describe('parameterize — FLUX.2 klein', () => {
-  test('text to image builds the custom sampler chain with the caller seed and a zeroed negative', () => {
-    const r = build({ positive: 'a lighthouse at dusk', seed: 99 }, { id: 'still.klein.txt2img' });
+describe('parameterize — FLUX 3 Image Klein', () => {
+  test('text to image runs the distilled model on its own sampler: the caller seed, cfg 1, an empty negative', () => {
+    const r = build({ positive: 'a lighthouse at dusk', seed: 99 }, { id: 'still.flux3.txt2img' });
     expect(r.ok).toBe(true);
-    expect(nodesOf(r.graph, 'RandomNoise')[0].inputs.noise_seed).toBe(99);
-    expect(nodesOf(r.graph, 'CFGGuider')[0].inputs.cfg).toBe(1.0);
-    expect(nodesOf(r.graph, 'ConditioningZeroOut')).toHaveLength(1);
-    expect(nodesOf(r.graph, 'CLIPLoader')[0].inputs.type).toBe('flux2');
-    expect(nodesOf(r.graph, 'KSampler')).toHaveLength(0);
+    expect(nodesOf(r.graph, 'KSampler')[0].inputs).toMatchObject({ seed: 99, cfg: 1, sampler_name: 'euler', scheduler: 'simple' });
+    expect(nodesOf(r.graph, 'CLIPLoader')[0].inputs.type).toBe('flux3');
   });
 
   test('an edit pipeline refuses without a source image', () => {
-    const r = build({ positive: 'make it night' }, { id: 'still.klein.edit' });
+    const r = build({ positive: 'make it night' }, { id: 'still.flux3.edit' });
     expect(r.ok).toBe(false);
     expect(r.error).toContain('source image');
   });
 
-  test('an edit attaches the source as a reference on BOTH conditionings', () => {
-    const r = build({ positive: 'make it night' }, { id: 'still.klein.edit', sourceImageName: 'in.png' });
+  test('an edit sends the source through ReferenceMultiLatent into BOTH conditionings and takes its canvas', () => {
+    const r = build({ positive: 'the same street at night' }, { id: 'still.flux3.edit', sourceImageName: 'in.png' });
     expect(r.ok).toBe(true);
     expect(nodesOf(r.graph, 'LoadImage')[0].inputs.image).toBe('in.png');
-    expect(nodesOf(r.graph, 'ReferenceLatent')).toHaveLength(2);
-    // No pinned canvas: the output follows the scaled source.
-    expect(nodesOf(r.graph, 'GetImageSize')).toHaveLength(1);
+    const [rml] = nodesOf(r.graph, 'ReferenceMultiLatent');
+    expect(rml.inputs).toMatchObject({ resolution: 'resize', 'resolution.megapixels': 1, negative: ['7', 0] });
+    expect(r.graph['7'].class_type).toBe('ConditioningZeroOut');
+    const k = nodesOf(r.graph, 'KSampler')[0].inputs;
+    expect(k).toMatchObject({ positive: ['30', 0], negative: ['30', 1], latent_image: ['30', 2], cfg: 1 });
+    expect(nodesOf(r.graph, 'EmptyFlux2LatentImage')).toHaveLength(0);
   });
 
   test('the team portrait leads with the house look and the caller text follows as direction', () => {
     const r = build({ positive: 'keep the glasses' }, { id: 'portrait.team', sourceImageName: 'founder.jpg' });
     expect(r.ok).toBe(true);
     const text = r.graph['6'].inputs.text;
-    expect(text.startsWith('Re-photograph the person')).toBe(true);
+    expect(text.startsWith('A professional studio portrait of the person in <ref_image_0>')).toBe(true);
     expect(text.endsWith('Additional direction: keep the glasses')).toBe(true);
-    // The canvas is pinned, so no size is read off the photo.
+    // The 4:5 canvas is pinned, not taken from the photo.
     expect(nodesOf(r.graph, 'EmptyFlux2LatentImage')[0].inputs).toMatchObject({ width: 896, height: 1120 });
-    expect(nodesOf(r.graph, 'GetImageSize')).toHaveLength(0);
+    expect(nodesOf(r.graph, 'KSampler')[0].inputs.latent_image).toEqual(['5', 0]);
   });
 
   test('the team portrait renders the house look alone when no direction is given', () => {
@@ -315,12 +315,13 @@ describe('parameterize — FLUX.2 klein', () => {
     expect(r.refusalClass).toBe('minor_sexual');
   });
 
-  test('extra photos of the same person chain one more reference pair each', () => {
+  test('extra photos of the same person are more references on the one node, named for likeness only', () => {
     const r = build({}, { id: 'portrait.team', sourceImageName: 'a.jpg', moreReferenceNames: ['b.jpg', 'c.jpg'] });
     expect(r.ok).toBe(true);
     expect(nodesOf(r.graph, 'LoadImage').map((n) => n.inputs.image)).toEqual(['a.jpg', 'b.jpg', 'c.jpg']);
-    expect(nodesOf(r.graph, 'ReferenceLatent')).toHaveLength(6);
-    expect(r.graph['6'].inputs.text).toContain('same person from other angles');
+    const [rml] = nodesOf(r.graph, 'ReferenceMultiLatent');
+    expect(['images.image0', 'images.image1', 'images.image2'].every((k) => Array.isArray(rml.inputs[k]))).toBe(true);
+    expect(r.graph['6'].inputs.text).toContain('<ref_image_1> and <ref_image_2> show the same person from other angles; use them for likeness only.');
   });
 
   test('more photos than the limit refuse rather than being silently dropped', () => {

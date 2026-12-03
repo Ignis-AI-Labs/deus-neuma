@@ -13,6 +13,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { writeAtomic } = require('../key-lock/key-lock.cjs');
 
 /**
  * @typedef {Object} OuterSeal
@@ -42,10 +43,9 @@ const writeVault = (filePath, envelope, outerSeal) => {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const json = JSON.stringify(envelope);
   const onDisk = sealAvailable
-    ? JSON.stringify({ wrapped: true, data: outerSeal.encrypt(json).toString('base64') })
-    : JSON.stringify({ wrapped: false, data: json });
-  fs.writeFileSync(filePath, onDisk, { mode: 0o600 });
-  fs.chmodSync(filePath, 0o600); // enforce perms even if the file pre-existed
+    ? { wrapped: true, data: outerSeal.encrypt(json).toString('base64') }
+    : { wrapped: false, data: json };
+  writeAtomic(filePath, onDisk);
 };
 
 // impure — read + unwrap the sealed envelope (null if no vault on disk)
@@ -64,12 +64,14 @@ const readVault = (filePath, outerSeal) => {
 // impure — does a vault file exist on disk?
 const vaultExists = (filePath) => fs.existsSync(filePath);
 
-// impure — remove the vault file (no-op if already absent)
+// impure — remove the vault file AND any atomic backup copy (no orphan .bak)
 const deleteVault = (filePath) => {
-  try {
-    fs.unlinkSync(filePath);
-  } catch {
-    /* already gone */
+  for (const target of [filePath, `${filePath}.bak`]) {
+    try {
+      fs.unlinkSync(target);
+    } catch {
+      /* already gone */
+    }
   }
 };
 

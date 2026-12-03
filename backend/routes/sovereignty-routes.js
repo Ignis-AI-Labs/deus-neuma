@@ -67,6 +67,12 @@ router.post('/:neumaId/proposals/:proposalId/decide', async (req, res) => {
         // consent → the operator's wallet signature → apply (decision #4).
         return res.json({ proposal, next: 'consent-ask' });
       }
+      if (proposal.class === 'substrate') {
+        // Advisory weight/serving hypothesis: operator approval records
+        // signed acknowledgement; substrate weights are never auto-mutated.
+        log.info('sovereignty substrate hypothesis acknowledged', { neumaId, proposalId, wallet: req.walletAddress });
+        return res.json({ proposal, acknowledged: true });
+      }
       if (!apply) {
         return res.status(409).json({
           error: `the ${proposal.class} lane has no apply path yet — the proposal stays approved`,

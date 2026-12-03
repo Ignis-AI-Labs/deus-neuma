@@ -3,6 +3,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 
 import { createLogger } from './logger.js';
+import { UtilityStdioTransport } from './utility-stdio-transport.js';
 import { helperEnvironment } from './agent-terminal-environment.js';
 const log = createLogger('MCP');
 
@@ -23,39 +24,52 @@ class MCPService {
    */
   async connectToServer(name, command, args = [], env = {}) {
     log.info('Connecting to server', { server: name, command });
+    const transport = new StdioClientTransport({
+      command,
+      args,
+      // The server's own configured names over the helper essentials —
+      // never the backend's secrets (helperEnvironment).
+      env: { ...helperEnvironment(process.env, process.platform), ...env },
+    });
+    return this.connectTransport(name, transport);
+  }
 
+  /** Connect an Electron utility child through the same MCP discovery/tool path. impure. */
+  async connectUtilityToServer(name, child) {
+    log.info('Connecting to utility server', { server: name });
+    return this.connectTransport(name, new UtilityStdioTransport(child));
+  }
+
+  async connectTransport(name, transport) {
     try {
-      const transportConfig = {
-        command,
-        args,
-        // The server's own configured names over the helper essentials —
-        // never the backend's secrets (helperEnvironment).
-        env: { ...helperEnvironment(process.env, process.platform), ...env },
-      };
-      
-      const transport = new StdioClientTransport(transportConfig);
-      
       const client = new Client({
         name: `neuma-${name}`,
         version: '1.0.0',
       }, {
         capabilities: {}
       });
-      
-      // Connect with 30-second timeout to prevent indefinite hang
-      await Promise.race([
-        client.connect(transport),
-        new Promise((_, reject) => setTimeout(() => reject(new Error(`MCP server '${name}' connection timed out after 30s`)), 30000))
-      ]);
+
+      // Connect with 30-second timeout to prevent indefinite hang; clear timer when connect wins.
+      let connectTimer;
+      try {
+        await Promise.race([
+          client.connect(transport),
+          new Promise((_, reject) => {
+            connectTimer = setTimeout(() => reject(new Error(`MCP server '${name}' connection timed out after 30s`)), 30000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(connectTimer);
+      }
       log.info('Connected to', { server: name });
-      
+
       // List available tools
       const tools = await client.listTools();
       log.info('Tools discovered', { server: name, count: (tools.tools || []).length });
 
       this.clients.set(name, client);
       this.activeTools.set(name, tools.tools || []);
-      
+
       return client;
     } catch (error) {
       log.error('Failed to connect', { name, error: error.message });
@@ -88,25 +102,51 @@ class MCPService {
    * @returns {Promise<Object>} Tool execution result
    * @throws {Error} If the server is not connected or the tool call fails
    */
-  async callTool(serverName, toolName, args = {}) {
+  async callTool(serverName, toolName, args = {}, options = {}) {
     const client = this.clients.get(serverName);
     if (!client) {
       throw new Error(`MCP server ${serverName} not connected`);
     }
+    const callerSignal = options?.signal;
+    if (callerSignal?.aborted) {
+      const abortErr = new Error(`MCP tool call '${serverName}/${toolName}' aborted`);
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+    const timeoutMs = Number.isFinite(options?.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : 60_000;
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const signal = callerSignal ? AbortSignal.any([callerSignal, timeoutSignal]) : timeoutSignal;
 
-    log.debug('Calling tool', { tool: toolName, server: serverName, args });
-    
+    log.debug('Calling tool', { tool: toolName, server: serverName, argKeys: args && typeof args === 'object' ? Object.keys(args) : [] });
+
+    let onAbort;
     try {
-      const result = await client.callTool({
-        name: toolName,
-        arguments: args
-      });
-      
-      log.debug('Tool result', { result });
+      const invoke = client.callTool(
+        { name: toolName, arguments: args },
+        undefined,
+        signal ? { signal } : undefined,
+      );
+      const result = signal
+        ? await Promise.race([
+            invoke,
+            new Promise((_, reject) => {
+              onAbort = () => {
+                const abortErr = new Error(`MCP tool call '${serverName}/${toolName}' aborted`);
+                abortErr.name = 'AbortError';
+                reject(abortErr);
+              };
+              signal.addEventListener('abort', onAbort, { once: true });
+            }),
+          ])
+        : await invoke;
+
+      log.debug('Tool result', { tool: toolName, server: serverName, isError: Boolean(result?.isError) });
       return result;
     } catch (error) {
-      log.error('Tool call failed', { error: error.message });
+      log.error('Tool call failed', { tool: toolName, server: serverName, error: error.message });
       throw error;
+    } finally {
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
     }
   }
 
@@ -118,10 +158,13 @@ class MCPService {
   async disconnect(serverName) {
     const client = this.clients.get(serverName);
     if (client) {
-      await client.close();
-      this.clients.delete(serverName);
-      this.activeTools.delete(serverName);
-      log.info('Disconnected from server', { server: serverName });
+      try {
+        await client.close();
+      } finally {
+        this.clients.delete(serverName);
+        this.activeTools.delete(serverName);
+        log.info('Disconnected from server', { server: serverName });
+      }
     }
   }
 
@@ -147,12 +190,15 @@ class MCPService {
    * @returns {Promise<void>}
    */
   async disconnectAll() {
-    for (const [, client] of this.clients) {
-      await client.close();
+    try {
+      for (const [, client] of this.clients) {
+        try { await client.close(); } catch (err) { log.warn('MCP client close failed', { error: err.message }); }
+      }
+    } finally {
+      this.clients.clear();
+      this.activeTools.clear();
+      log.info('[MCP] All servers disconnected');
     }
-    this.clients.clear();
-    this.activeTools.clear();
-    log.info('[MCP] All servers disconnected');
   }
 
   /**

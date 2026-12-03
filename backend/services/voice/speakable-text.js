@@ -18,8 +18,13 @@
 //
 // pure — no imports, no IO.
 
-// Fence lines (```js) and horizontal rules (---, ***, ___) carry no words.
+// Multi-line fenced code dumps (3+ lines) are visual blocks — never read raw source dumps aloud;
+// short 1-2 line fenced snippets keep their words with only the fence markers removed.
+const FENCED_CODE_DUMP = /^[ \t]*(```+|~~~+)[^\n]*\n(?:[^\n]*\n){3,}[ \t]*\1[ \t]*$/gm;
 const FENCE_LINE = /^\s*(?:```+|~~~+).*$/gm;
+const TABLE_SEP_LINE = /^\s*\|?(?:\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?\s*$/gm;
+const BARE_URL = /\bhttps?:\/\/[^\s<>()]+/gi;
+const INLINE_HTML = /<\/?[a-z][a-z0-9-]*(?:\s+[^<>]*)?\/?>/gi;
 const RULE_LINE = /^\s*(?:[-*_]\s*){3,}$/gm;
 // Line-leading furniture: headings, blockquotes, and bullet markers. Numbered
 // list markers are LEFT ALONE — "1." reads naturally as "one" and carries real
@@ -64,10 +69,14 @@ const SPACES = /[ \t]{2,}/g;
 export const speakableText = (text) => {
   if (typeof text !== 'string' || !text) return '';
   let out = text;
+  out = out.replace(FENCED_CODE_DUMP, ' ');
   out = out.replace(FENCE_LINE, '');
+  out = out.replace(TABLE_SEP_LINE, '');
   out = out.replace(RULE_LINE, '');
   out = out.replace(IMAGE, '$1');
   out = out.replace(LINK, '$1');
+  out = out.replace(BARE_URL, '');
+  out = out.replace(INLINE_HTML, ' ');
   out = out.replace(LEADING_MARKER, '');
   out = out.replace(BOLD_ITALIC, '$1');
   out = out.replace(BOLD, '$1');

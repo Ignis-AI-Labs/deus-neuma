@@ -16,8 +16,8 @@ import { attestClaimedServing, publishServingClaimAuthority } from './serving-cl
 import {
   prepareServingArtifacts,
   releasePreparedServingArtifacts,
-  spawnPreparedServingArtifacts,
 } from './refinement-artifact-staging.js';
+import { spawnGatedServingArtifacts } from './serving-gate/gate-launch.js'; // the server behind its gate (serving-gate/)
 import { attestServingLaunch } from './serving-launch-attestation.js';
 import {
   assertRefinementProcessOperation,
@@ -159,10 +159,10 @@ export const startSupervised = async (config, { waitMs = DEFAULT_START_WAIT_MS }
     let operation;
     try {
       operation = createRefinementProcessOperation({ timeoutMs: 5 * 60_000 });
-      // Avoid hashing and staging a model when this endpoint already serves.
       if (await isServing(requestedLaunch.port, requestedLaunch.host)) return { status: 'already-serving' };
-      const held = await heldPortFailure(requestedLaunch);
+      const held = await heldPortFailure(requestedLaunch, { waitMs });
       if (held) { lastError = held; throw new Error(held.error); }
+      if (await isServing(requestedLaunch.port, requestedLaunch.host)) return { status: 'already-serving' };
       // Base-only carries no SOURCE authority; the operation rides for staging.
       const sourceAuthority = requestedLaunch.servingModel === null
         ? null : await openRefinementSourceAuthority({ operation });
@@ -237,7 +237,7 @@ const bootToHealthy = async ({
   deliberateStop = false;
   let owner;
   try {
-    owner = await spawnPreparedServingArtifacts(prepared, {
+    owner = await spawnGatedServingArtifacts(prepared, {
       stdio,
       gpuAuthority,
       operation,
@@ -257,7 +257,7 @@ const bootToHealthy = async ({
     log.error('supervised launch authorities did not close', { err: error.message });
   });
   child = current;
-  writeClaim(owner.pid, owner.port, { model: cfg.model, servingModel: cfg.servingModel });
+  writeClaim(owner.pid, owner.port, { model: cfg.model, servingModel: cfg.servingModel, gatePid: owner.gatePid });
   log.info('llama-server spawned', {
     pid: owner.pid,
     port: owner.port,

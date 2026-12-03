@@ -1,4 +1,5 @@
 import { deskOwnerClaim, ownerClaimHeaders } from './owner-claim.js';
+import { lockEmbeddedWallet } from './wallet-session.js';
 
 /**
  * Wallet service for Web3 connections via any EIP-1193 provider.
@@ -11,10 +12,13 @@ export class WalletService {
     this.signer = null;
     this.address = null;
     this.chainId = null;
+    this._onAccountsChanged = null;
+    this._onChainChanged = null;
   }
 
   /** Set the EIP-1193 provider (from WalletDiscovery or WalletPicker). */
   setProvider(provider) {
+    this._detachListeners();
     this.provider = provider;
     this._attachListeners();
   }
@@ -60,12 +64,16 @@ export class WalletService {
     }
   }
 
-  /** Disconnect the wallet — clears provider, address, and all localStorage tokens. */
+  /** Disconnect the wallet — clears provider, locks embedded key, and clears tokens. */
   async disconnect() {
+    const wasEmbedded = Boolean(this.provider?.isEmbedded);
+    this._detachListeners();
     this.provider = null;
     this.signer = null;
     this.address = null;
     this.chainId = null;
+
+    if (wasEmbedded) await lockEmbeddedWallet().catch(() => {});
 
     localStorage.removeItem('walletConnected');
     localStorage.removeItem('walletAddress');
@@ -119,7 +127,7 @@ export class WalletService {
       throw new Error('Wallet not connected');
     }
 
-    const challengeRes = await fetch(`/api/v1/auth/challenge?address=${address}`);
+    const challengeRes = await fetch(`/api/v1/auth/challenge?address=${encodeURIComponent(address)}`);
     if (!challengeRes.ok) throw new Error('Failed to get auth challenge');
     const { challenge } = await challengeRes.json();
 
@@ -145,21 +153,37 @@ export class WalletService {
     return sessionStorage.getItem('authToken');
   }
 
+  _detachListeners() {
+    if (!this.provider || typeof this.provider.removeListener !== 'function') return;
+    if (this._onAccountsChanged) this.provider.removeListener('accountsChanged', this._onAccountsChanged);
+    if (this._onChainChanged) this.provider.removeListener('chainChanged', this._onChainChanged);
+    this._onAccountsChanged = null;
+    this._onChainChanged = null;
+  }
+
   /** Attach accountsChanged / chainChanged listeners to the current provider. */
   _attachListeners() {
     if (!this.provider || !this.provider.on) return;
 
-    this.provider.on('accountsChanged', (accounts) => {
-      if (accounts.length === 0) {
+    this._onAccountsChanged = (accounts) => {
+      if (!Array.isArray(accounts) || accounts.length === 0) {
         this.disconnect();
       } else {
-        this.address = accounts[0];
+        const prev = (this.address || localStorage.getItem('walletAddress') || '').toLowerCase();
+        const next = String(accounts[0] || '');
+        if (prev && next.toLowerCase() !== prev) {
+          sessionStorage.removeItem('authToken');
+        }
+        this.address = next;
         localStorage.setItem('walletAddress', this.address);
       }
-    });
+    };
 
-    this.provider.on('chainChanged', () => {
+    this._onChainChanged = () => {
       window.location.reload();
-    });
+    };
+
+    this.provider.on('accountsChanged', this._onAccountsChanged);
+    this.provider.on('chainChanged', this._onChainChanged);
   }
 }

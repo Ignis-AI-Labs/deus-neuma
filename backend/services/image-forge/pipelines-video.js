@@ -31,6 +31,9 @@ export const VIDEO_MODELS = Object.freeze({
     upscalerName: 'ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors',
     videoVaeName: 'ltx-2.5-video-vae-bf16.safetensors',
     audioVaeName: 'ltx-2.5-audio-vae-bf16.safetensors',
+    // The writer `enhance` runs on: a Gemma 4 instruction model (text_encoders/), optional on a machine. This file is
+    // the one proven here (2026-11-21); the publisher's recipe names the smaller gemma4_e2b_it_int8_convrot, untested here.
+    enhancerName: 'gemma4_e4b_it_fp8_scaled.safetensors',
     companions: Object.freeze({
       textEncoder: Object.freeze({ sha256: '6ce688a0aa98a5fa36a9f1e6c3f42152a498cc2b53ee8c15674c64244f91487f', bytes: 15372969374 }),
       upscaler: Object.freeze({ sha256: 'eb5a71fe4068ee87ccdb1c3aa635e547ca76bd2d30ae20ae889f2c325c0677e8', bytes: 995778752 }),
@@ -66,25 +69,32 @@ export const VIDEO_MODELS = Object.freeze({
 /** The file names a video model entry may carry, handed to its graph builder by name. */
 export const VIDEO_FILE_KEYS = Object.freeze([
   'unetName', 'textEncoderName', 'upscalerName', 'videoVaeName', 'audioVaeName',
-  'highNoiseName', 'lowNoiseName', 'highLoraName', 'lowLoraName', 'vaeName',
+  'highNoiseName', 'lowNoiseName', 'highLoraName', 'lowLoraName', 'vaeName', 'enhancerName',
 ]);
 
-/** Landscape and portrait — the two canvases measured (1280x720, 720x1280). */
+/**
+ * Landscape and portrait — the two canvases measured (1280x720, 720x1280) — and
+ * `portrait_hd`, the LTX publisher's own vertical canvas: a 544x960 first pass
+ * doubled to 1088x1920. Its half divides by 32 as the model's grid asks (half of
+ * 720 does not), and it is full HD with no resize after. LTX only.
+ */
 export const VIDEO_ASPECTS = Object.freeze({
   landscape: Object.freeze({ width: 1280, height: 720 }),
   portrait: Object.freeze({ width: 720, height: 1280 }),
+  portrait_hd: Object.freeze({ width: 1088, height: 1920 }),
 });
+const COMMON_ASPECTS = Object.freeze(['landscape', 'portrait']);
 
 /**
  * @param {object} PROMPT_SLOTS from pack-registry (polarity-tagged)
  * @param {object} SAMPLER_SLOTS from pack-registry
  */
 // The slots every video pipeline offers — the canvas, and the length its model is trained for.
-const videoSlots = (PROMPT_SLOTS, SAMPLER_SLOTS, maxSeconds = 10) => Object.freeze({
+const videoSlots = (PROMPT_SLOTS, SAMPLER_SLOTS, maxSeconds = 10, aspects = COMMON_ASPECTS) => Object.freeze({
   positive: PROMPT_SLOTS.positive,
   seed: SAMPLER_SLOTS.seed,
   seconds: Object.freeze({ type: 'int', min: 2, max: maxSeconds, default: 5 }),
-  aspect: Object.freeze({ type: 'enum', values: Object.freeze(Object.keys(VIDEO_ASPECTS)), default: 'landscape' }),
+  aspect: Object.freeze({ type: 'enum', values: aspects, default: 'landscape' }),
 });
 
 export const buildVideoPipelines = (PROMPT_SLOTS, SAMPLER_SLOTS) => Object.freeze({
@@ -92,14 +102,18 @@ export const buildVideoPipelines = (PROMPT_SLOTS, SAMPLER_SLOTS) => Object.freez
     id: 'video.ltx.i2v',
     kind: 'video',
     label: 'LTX-2.5 — image to video, with sound',
-    description: 'Animates one of YOUR images into a short clip with synchronized sound. Pass the image id as `image` (a render of yours from the forge). Describe the motion, the camera and what is heard; a line in quotes is spoken aloud. 5 seconds by default, 2 to 10. `aspect` landscape (1280x720) or portrait (720x1280, vertical for short-form). The whole house pauses while it renders: about half a minute on a large card. The model\'s licence forbids sexually explicit content, so this pipeline refuses it.',
+    description: 'Animates one of YOUR images into a short clip with synchronized sound. Pass the image id as `image` (a render of yours from the forge). Describe the motion, the camera and what is heard; a line in quotes is spoken aloud. 5 seconds by default, 2 to 10. `aspect` landscape (1280x720), portrait (720x1280, vertical for short-form) or portrait_hd (1088x1920, sharper and slower). `enhance: "on"` has the engine\'s writer look at your image and write the full shot description the model was trained on, for stronger motion. The whole house pauses while it renders: about half a minute on a large card. The model\'s licence forbids sexually explicit content, so this pipeline refuses it.',
     template: 'ltxi2v',
     modelId: 'ltx-2.5-22b-distilled',
     requiresSourceImage: true,
     needGB: MIN_ENGINE_VRAM_GB,
     // The LTX-2.x Acceptable Use Policy: […].
     licenceRefuses: Object.freeze(['sexual_explicit']),
-    slots: videoSlots(PROMPT_SLOTS, SAMPLER_SLOTS),
+    slots: Object.freeze({
+      ...videoSlots(PROMPT_SLOTS, SAMPLER_SLOTS, 10, Object.freeze([...COMMON_ASPECTS, 'portrait_hd'])),
+      // `on`: the engine's writer looks at the image and writes the long shot description the model was trained on.
+      enhance: Object.freeze({ type: 'enum', values: Object.freeze(['off', 'on']), default: 'off' }),
+    }),
   }),
   // The adult-capable video pipeline: Apache-2.0 carries no content ban of its own, so only the
   // platform's law applies here (adult content allowed; minors and the other hard lines never).

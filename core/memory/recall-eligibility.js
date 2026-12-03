@@ -17,6 +17,7 @@ const allowedRecallSpaces = (space, fallbackToGeneral) => {
  */
 export const isValidAt = (doc, asOf = null) => {
   if (!doc) return false;
+  if (doc.epistemic?.standing === 'refuted') return false;
   const t = asOf != null ? new Date(asOf).getTime() : Date.now();
   if (Number.isNaN(t)) return true;
   if (doc.occurredAt) {

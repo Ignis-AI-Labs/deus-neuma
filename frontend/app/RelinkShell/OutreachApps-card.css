@@ -296,3 +296,7 @@
   gap: var(--space-2);
   max-width: 100%;
 }
+
+/* The way out to the real post, said in words: the handle is a link too, but nothing about a handle says so. */
+.queue-open-x { margin-left: auto; color: var(--signal); text-decoration: none; white-space: nowrap; }
+.queue-open-x:hover { color: var(--color-text-primary); }

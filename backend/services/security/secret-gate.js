@@ -212,8 +212,9 @@ export const judgeAddedLines = (lines, secrets) => {
       findings.push({ file: shown(file), line, commit, kind: 'live', what: `the live value of ${live.name} (from ${live.file})${live.encoding ? `, ${live.encoding}` : ''}` });
       continue;
     }
-    if (isAllowlisted(file)) continue;
-    for (const hit of scanLine(text)) findings.push({ file: shown(file), line, commit, kind: 'shape', what: `something shaped like a secret (${hit.patternId})` });
+    for (const hit of scanLine(text, '', { allowlisted: isAllowlisted(file) })) {
+      findings.push({ file: shown(file), line, commit, kind: 'shape', what: `something shaped like a secret (${hit.patternId})` });
+    }
   }
   return findings;
 };

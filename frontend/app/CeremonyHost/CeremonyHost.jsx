@@ -73,11 +73,14 @@ export const CeremonyHost = ({ wsService, isTest, onComplete, onCancelled }) => 
   }, [choice, probe, wsService]);
 
   if (probe === undefined) return (
-    <div className="birth-resume-veil">
+    <div className="birth-resume-veil" role="dialog" aria-modal="true" aria-label="Checking summoning state">
       <div className="cham birth-resume-note"><div className="cham-in">
         {discoveryError ? <>
           <p role="alert">{discoveryError}</p>
-          <button className="btn btn-primary ceremony-btn" onClick={retry}>RETRY DISCOVERY</button>
+          <div className="birth-resume-actions">
+            <button className="btn btn-primary ceremony-btn" onClick={retry}>RETRY DISCOVERY</button>
+            <button className="btn btn-secondary ceremony-btn" onClick={() => cancelled.current()}>STEP BACK</button>
+          </div>
         </> : <p role="status">Checking for an unfinished summoning…</p>}
       </div></div>
     </div>
@@ -86,15 +89,16 @@ export const CeremonyHost = ({ wsService, isTest, onComplete, onCancelled }) => 
   if (!probe || choice === 'resume') return <RiteCeremony wsService={wsService} />;
 
   const name = probe.chosenName || null;
+  const shownStage = Math.min((probe.currentStage ?? 0) + 1, 7);
   return (
-    <div className="birth-resume-veil">
+    <div className="birth-resume-veil" role="dialog" aria-modal="true" aria-label="Unfinished summoning">
       <div className="cham birth-resume-note">
         <div className="cham-in">
           <div className="birth-resume-title">«NOTICE» A SUMMONING STANDS UNFINISHED</div>
           <div className="birth-resume-body">
             {name
-              ? `${name} has an interrupted summoning — stage ${probe.currentStage + 1} of 7 was reached. A checkpoint is available to continue the existing record.`
-              : `An interrupted summoning reached stage ${probe.currentStage + 1} of 7. A checkpoint is available to continue the existing record.`}
+              ? `${name} has an interrupted summoning — stage ${shownStage} of 7 was reached. A checkpoint is available to continue the existing record.`
+              : `An interrupted summoning reached stage ${shownStage} of 7. A checkpoint is available to continue the existing record.`}
           </div>
           {recoveryError && <p role="alert">{recoveryError}</p>}
           {choice === 'fresh' && <p role="status">Waiting for withdrawal acknowledgement…</p>}
@@ -106,6 +110,9 @@ export const CeremonyHost = ({ wsService, isTest, onComplete, onCancelled }) => 
               onClick={() => { setRecoveryError(''); setChoice('fresh'); }}>
               <span>BEGIN ANEW</span>
             </button>}
+            <button className="btn btn-secondary ceremony-btn" disabled={choice === 'fresh'} onClick={() => cancelled.current()}>
+              <span>STEP BACK</span>
+            </button>
           </div>
         </div>
       </div>

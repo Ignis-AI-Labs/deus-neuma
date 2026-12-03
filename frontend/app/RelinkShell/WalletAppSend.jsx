@@ -10,6 +10,7 @@ import { allocAmount, allocFraction, trimEth } from './wallet-tx.js';
 import { explorerTxUrl, explorerName, fetchTxBreakdown } from './wallet-receipt.js';
 import { formatAddress } from '../../utils/format.js';
 import { uiSound } from '../../services/ui-sound.js';
+import { checkPastedAddress } from '../../services/clipboard-guard.js';
 import { useSettled } from './use-settled.js';
 import { useCopyAddress } from './use-copy-address.js';
 
@@ -97,6 +98,7 @@ export const SendLayer = ({ wallet, identities, onSent }) => {
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
   const [error, setError] = useState(null);
+  const [pasteWarn, setPasteWarn] = useState(null);
   const [busy, setBusy] = useState(false);
   const [hash, setHash] = useState(null);
   const [house, setHouse] = useState([]);
@@ -152,7 +154,15 @@ export const SendLayer = ({ wallet, identities, onSent }) => {
         </div>
       ) : null}
       <input className="wal-in wal-in-wide" placeholder="0x recipient address" value={to}
-        onChange={(e) => setTo(e.target.value)} spellCheck={false} />
+        onChange={(e) => { setTo(e.target.value); setPasteWarn(null); }}
+        onPaste={(e) => {
+          const text = e.clipboardData?.getData('text') || '';
+          const warn = checkPastedAddress(text);
+          setPasteWarn(warn);
+          if (warn) uiSound('deny');
+        }}
+        spellCheck={false} />
+      {pasteWarn ? <p className="wal-err label-data" role="alert">{pasteWarn}</p> : null}
 
       <h3 className="wal-h label-data">AMOUNT</h3>
       <div className="wal-send-display" aria-live="polite">

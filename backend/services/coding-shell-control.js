@@ -13,20 +13,22 @@ import { writeJsonAtomic } from './user-realm.js';
 import { createLogger } from './logger.js';
 
 const log = createLogger('CodingShellControl');
+const SHELL_TOOL_NAMES = Object.freeze(new Set(['sandbox_status', 'sandbox_recover', 'inspect', 'execute', 'ground_git', 'ground_sync']));
 const interrupted = () => new DOMException('Shell recovery interrupted or its lane/session/focus changed', 'AbortError');
 const capture = (connection) => {
   const binding = connection.companion;
   const laneId = binding?.neumaId;
-  const source = focusGroundOf(connection);
+  const source = focusGroundOf(connection) || connection._turnSandboxSource?.sourceRoot || connection._turnSandbox?.sourceRoot || null;
   const session = connection.sessionId;
   const turn = connection.activeTurn;
   const wallet = connection.walletAddress;
   const socket = connection.ws;
   const controller = new AbortController();
+  const currentSource = () => focusGroundOf(connection) || connection._turnSandboxSource?.sourceRoot || connection._turnSandbox?.sourceRoot || null;
   const isCurrent = () => connection.companion === binding && binding?.neumaId === laneId
     && connection.sessionId === session && connection.activeTurn === turn
     && connection.walletAddress === wallet && connection.ws === socket
-    && socket?.readyState === socket?.OPEN && focusGroundOf(connection) === source && !turn?.signal?.aborted;
+    && socket?.readyState === socket?.OPEN && currentSource() === source && !turn?.signal?.aborted;
   const abort = () => controller.abort();
   turn?.signal?.addEventListener('abort', abort, { once: true });
   if (turn?.signal?.aborted) abort();
@@ -50,10 +52,14 @@ const refreshCatalog = async (connection, origin, sandbox, error = null) => {
   connection._turnSandbox = sandbox;
   connection._turnSandboxError = error?.message || null;
   connection._turnSandboxRecoverable = error?.code === 'OVERLAY_CONFLICT';
+  const defaults = connection._turnPolicyState?.defaults || GLOBAL_DEFAULTS;
   const tools = annotateToolAccess(codingToolsForState(sandbox, connection._turnSandboxRecoverable),
-    resolvePolicy(GLOBAL_DEFAULTS, lanePolicy, connection._sessionToolPolicy), normalizeToolMode(connection.toolMode),
-    resolvePolicy({}, lanePolicy, connection._sessionToolPolicy));
-  connection._turnCatalog = [...(connection._turnCatalog || []).filter((tool) => tool.server !== 'coding'), ...tools];
+    resolvePolicy(defaults, lanePolicy, connection._sessionToolPolicy), normalizeToolMode(connection.toolMode),
+    resolvePolicy({}, lanePolicy, connection._sessionToolPolicy), connection.sandboxEnabled === false);
+  connection._turnCatalog = [
+    ...(connection._turnCatalog || []).filter((tool) => !(tool.server === 'coding' && SHELL_TOOL_NAMES.has(tool.name))),
+    ...tools,
+  ];
   connection._turnDisclosedToolIds = new Set([...(connection._turnDisclosedToolIds || []),
     ...tools.filter((tool) => tool.access !== 'denied').map((tool) => `coding/${tool.name}`)]);
 };
@@ -115,6 +121,9 @@ export const handleCodingShellControl = async ({ ws, connection, toolName, args,
     origin.assertCurrent();
     if (toolName === 'sandbox_status') {
       const sandbox = await ensureTurnSandbox(connection);
+      // A refused preparation is told with ITS reason; read as a shell, the null
+      // answered […].
+      if (!sandbox) throw new Error(connection._turnSandboxError || 'No focused workspace is open');
       await refreshCatalog(connection, origin, sandbox);
       const content = `${sandboxStatusText(sandbox)}\nUse coding/sandbox_recover to preserve old work and start a fresh shell when blocked.`;
       emit({ status: 'ok', summary: 'active shell ready', detail: content });

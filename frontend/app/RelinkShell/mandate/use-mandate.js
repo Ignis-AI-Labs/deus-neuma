@@ -22,13 +22,14 @@ const publish = (next) => {
 };
 
 // impure — one read for every surface.
-const read = async () => {
+export const refreshMandate = async () => {
   try {
     publish({ view: await getMandate(), error: null });
   } catch (err) {
     publish({ ...shared, error: err.message });
   }
 };
+const read = refreshMandate;
 
 /**
  * impure — { view, error, refresh, act }: `act(fn)` runs one mandate act and
@@ -45,7 +46,11 @@ export const useMandate = () => {
     }
     return () => {
       listeners.delete(setState);
-      if (!listeners.size) { clearInterval(timer); timer = null; }
+      if (!listeners.size) {
+        clearInterval(timer);
+        timer = null;
+        shared = { view: null, error: null };
+      }
     };
   }, []);
   const act = useCallback(async (fn) => {

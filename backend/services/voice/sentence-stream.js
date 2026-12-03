@@ -42,6 +42,8 @@ const STRONG_SOURCE = '(?:[.!?…]["\'’”’\\)\\]]?(?:\\s+|$)|[。！？]["\
 // The same rule, walkable — splitBuffer needs every boundary, not just the
 // first, so it can take the one that clears the floor.
 const STRONG_BOUNDARY_G = new RegExp(STRONG_SOURCE, 'gu');
+// Common abbreviations & numbered list markers ("Dr. ", "e.g. ", "1. ") must not fragment TTS prosody.
+const NON_SENTENCE_DOT = /(?:^|[\s(["'])(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|Fig|No|e\.g|i\.e|\d{1,3})\.$/i;
 const SOFT_BOUNDARY = /[,;:—]\s+/u;
 const DEFAULT_MIN = 24;
 const DEFAULT_MAX = 240;
@@ -68,6 +70,7 @@ const splitBuffer = (buffer, minLength, maxLength) => {
   let strong;
   while ((strong = STRONG_BOUNDARY_G.exec(buffer)) !== null) {
     const cut = strong.index + strong[0].length;
+    if (strong[0].startsWith('.') && NON_SENTENCE_DOT.test(buffer.slice(0, strong.index + 1))) continue;
     if (cut >= minLength) return [buffer.slice(0, cut), buffer.slice(cut)];
   }
 
@@ -83,7 +86,7 @@ const splitBuffer = (buffer, minLength, maxLength) => {
 
   const spaceIdx = window.lastIndexOf(' ');
   if (spaceIdx > minLength) {
-    return [buffer.slice(0, spaceIdx), buffer.slice(spaceIdx + 1)];
+    return [buffer.slice(0, spaceIdx + 1), buffer.slice(spaceIdx + 1)];
   }
 
   // No boundary at all — emit the whole window as a last resort.
@@ -120,7 +123,7 @@ export const createSentenceStream = (onSentence, options = {}) => {
       const [head, tail] = splitBuffer(buffer, floor, maxLength);
       if (head === null) break;
       const trimmed = head.trim();
-      if (trimmed) { onSentence(trimmed); emitted += 1; }
+      if (trimmed) { onSentence(trimmed, head); emitted += 1; }
       buffer = tail;
     }
   };
@@ -133,7 +136,7 @@ export const createSentenceStream = (onSentence, options = {}) => {
     },
     flush() {
       const trimmed = buffer.trim();
-      if (trimmed) onSentence(trimmed);
+      if (trimmed) onSentence(trimmed, buffer);
       buffer = '';
     },
     reset() {

@@ -34,9 +34,8 @@
  * a LoRA never could.
  */
 
-import { canonicalSha256 } from '../shared/plain-data-canonical.js';
-import { assertSiloIntegrity } from './compile-silo.js';
-import { verifySiloSeal } from './seal-silo.js';
+import { assertSiloIntegrity, siloLayerSha256 } from './compile-silo.js';
+import { verifySiloSeal, verifySiloPlatformAttestation } from './seal-silo.js';
 import {
   buildNeumaIdentityBundle,
   buildWitnessIdentityBundle,
@@ -134,6 +133,7 @@ export const mountSilo = (silo, engineProfile = null, {
   witness = null,
   allocate = null,
   extraSections = [],
+  platformAddress = null,
   beingAddress = null,
   standing = 'full',
 } = {}) => {
@@ -151,9 +151,23 @@ export const mountSilo = (silo, engineProfile = null, {
   // done nothing wrong. But a silo that CLAIMS a seal must survive it: a
   // present-and-invalid seal is a forgery or a corruption, and either way the
   // artifact is not what it says it is.
-  const seal = verifySiloSeal(silo, { beingAddress: beingAddress || null });
+  const seal = verifySiloSeal(silo, {
+    platformAddress: platformAddress || null,
+    beingAddress: beingAddress || null,
+  });
   if (seal.sealed && !seal.ok) fail(`seal is present and invalid — ${seal.failures.join('; ')}`);
   const sealed = seal.sealed && seal.ok;
+
+  const attestation = verifySiloPlatformAttestation(silo, {
+    platformAddress: platformAddress || null,
+  });
+  if (attestation.attested && !attestation.ok) {
+    fail(`platform attestation is present and invalid — ${attestation.failures.join('; ')}`);
+  }
+  const platformAttested = sealed || (attestation.attested && attestation.ok);
+  const resolvedPlatformAddress = silo.manifest.signature?.platformAddress
+    || attestation.platformAddress
+    || null;
 
   // Step 2.
   const profile = resolveEngineProfile(engineProfile);
@@ -171,12 +185,41 @@ export const mountSilo = (silo, engineProfile = null, {
     ? allocate({ sections, contextWindow: profile.contextWindow })
     : null;
 
+  const proof = silo.layers?.proof || null;
+  const birthSeal = proof && ('genesisSeal' in proof || 'localSealVerified' in proof || 'onchainSeal' in proof)
+    ? Object.freeze({
+      local: Boolean(proof.localSealVerified?.complete),
+      onchain: Boolean(proof.onchainSeal?.txHash),
+      txHash: proof.onchainSeal?.txHash || null,
+      chainId: proof.onchainSeal?.chainId ?? null,
+      genesisHash: proof.genesisSeal?.genesisHash || null,
+    })
+    : null;
+  const skillsLayer = silo.layers?.skills || null;
+  const skillsSummary = skillsLayer
+    ? Object.freeze({
+      installed: Array.isArray(skillsLayer.installed) ? skillsLayer.installed.length : 0,
+      acquired: Array.isArray(skillsLayer.skillTree?.skills) ? skillsLayer.skillTree.skills.length : 0,
+    })
+    : null;
+  const delegationLayer = silo.layers?.delegation || null;
+  const delegationSummary = delegationLayer
+    ? Object.freeze({
+      openTasks: (delegationLayer.taskLedger?.tasks || [])
+        .filter((t) => t?.status === 'open' || t?.status === 'active').length,
+      hasPlan: Boolean(delegationLayer.planRecord?.goal),
+      title: delegationLayer.grants?.title || null,
+      offices: Object.freeze([...(delegationLayer.grants?.offices || [])]),
+    })
+    : null;
+
   // Step 5.
   return Object.freeze({
     schema: MOUNT_SCHEMA,
     neumaId: silo.manifest.neumaId,
     seat,
     sealed,
+    platformAttested,
     profile,
     sections: allocation ? allocation.sections : sections,
     shed: allocation ? allocation.shed : Object.freeze([]),
@@ -198,6 +241,13 @@ export const mountSilo = (silo, engineProfile = null, {
       layerHashes: Object.freeze({ ...silo.manifest.layerHashes }),
       deferred: Object.freeze([...(silo.manifest.deferred || [])]),
       sealed,
+      platformAttested,
+      platformAddress: resolvedPlatformAddress,
+      birthSeal,
+      keypairCustody: proof?.keypairCustody ?? null,
+      voiceSealed: Boolean(silo.layers?.voice?.seal),
+      skillsSummary,
+      delegationSummary,
       engine: profile.model,
       contextWindow: profile.contextWindow,
     }),
@@ -239,14 +289,17 @@ export const unmountSilo = (silo, authored = {}) => {
 const rehashed = (manifest, layers, now) => {
   const layerHashes = {};
   for (const name of Object.keys(manifest.layerHashes || {})) {
-    layerHashes[name] = canonicalSha256(layers[name]);
+    layerHashes[name] = siloLayerSha256(name, layers[name]);
   }
-  return {
+  const next = {
     ...manifest,
     layerHashes,
     updatedAt: now || new Date().toISOString(),
-    // Contents changed, so any seal over the old contents is void. Silence
-    // here would leave a stale signature vouching for material it never saw.
+    // Contents changed, so any seal or platform attestation over the old
+    // contents is void. Silence here would leave a stale signature vouching
+    // for material it never saw.
     signature: null,
   };
+  delete next.platformAttestation;
+  return next;
 };

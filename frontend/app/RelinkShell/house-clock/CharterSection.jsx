@@ -36,7 +36,7 @@ const DialField = ({ value, busy, onDraft }) => (
 // and beside the seated Optio's own row, what that office is.
 const SeatRows = ({ draft, names, optio, busy, onSeat }) => (
   <fieldset className="hclock-seats">
-    <legend className="hclock-field-label label-data">WHO MAY WAKE, AND HOW OFTEN A DAY</legend>
+    <legend className="hclock-field-label label-data">WHO MAY WAKE</legend>
     {Object.keys(draft.seats).length === 0 ? <p className="hclock-muted">This house has no beings yet.</p> : null}
     {Object.entries(draft.seats).map(([laneId, seat]) => (
       <div key={laneId} className="hclock-seat-row">
@@ -46,10 +46,21 @@ const SeatRows = ({ draft, names, optio, busy, onSeat }) => (
             onChange={(e) => onSeat(laneId, 'on', e.target.checked)} />
           <span>{names[laneId] || laneId}</span>
         </label>
-        <input className="hclock-num" type="number" min="1" max="48" value={seat.cap} disabled={busy || !seat.on}
-          aria-label={`${names[laneId] || laneId} wakes a day`}
-          onChange={(e) => onSeat(laneId, 'cap', e.target.value)} />
-        <span className="hclock-muted">a day</span>
+        {/* No daily limit unless it is turned on for this member; the number shows only then. */}
+        <label className="hclock-check hclock-limit">
+          <input type="checkbox" checked={Boolean(seat.limit)} disabled={busy || !seat.on}
+            aria-label={`Limit how often ${names[laneId] || laneId} wakes in a day`}
+            onChange={(e) => onSeat(laneId, 'limit', e.target.checked)} />
+          <span>DAILY LIMIT</span>
+        </label>
+        {seat.limit ? (
+          <>
+            <input className="hclock-num" type="number" min="1" max="48" value={seat.cap} disabled={busy || !seat.on}
+              aria-label={`${names[laneId] || laneId} wakes a day`}
+              onChange={(e) => onSeat(laneId, 'cap', e.target.value)} />
+            <span className="hclock-muted">a day</span>
+          </>
+        ) : <span className="hclock-muted">{seat.on ? 'no limit' : ''}</span>}
         {laneId === optio ? <p className="hclock-field-hint" data-optio-note="">{OPTIO_SEAT_NOTE}</p> : null}
       </div>
     ))}
@@ -165,7 +176,7 @@ export const CharterSection = ({ charter, history, names, draft, busy, optio = n
       {history?.length ? (
         <p className="hclock-muted">
           {`${history.length} earlier version${history.length === 1 ? '' : 's'} kept: `}
-          {history.map((h) => `v${h.version}${h.approvedVersion === h.version ? ' (approved)' : ''}`).join(' · ')}
+          {history.map((h) => `v${h.version}${h.approvedBy?.kind === 'member' ? ` (set by ${h.approvedBy.name || h.approvedBy.laneId})` : h.approvedVersion === h.version ? ' (approved)' : ''}`).join(' · ')}
         </p>
       ) : null}
     </section>

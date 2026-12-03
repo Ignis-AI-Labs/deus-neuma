@@ -14,8 +14,8 @@ shutdown stuck […]).
   Whisper large-v3, instead (GPU fp16 when there is one, else CPU int8).
 * WS /stream — the live sitting and hold-to-talk dictation: NVIDIA Nemotron
   Speech Streaming (the "live" files in engines.json, nemotron_lane.py) on the
-  GPU when it has 2 GB free, else the CPU (NEMOTRON_DEVICE=cpu|cuda forces;
-  WHISPER_FORCE_CPU=1 keeps it off the GPU), Silero VAD from the local ONNX
+  CPU, out of RAM (NEMOTRON_DEVICE=cuda puts it on the GPU when it has 2 GB
+  free; WHISPER_FORCE_CPU=1 keeps everything off the GPU), Silero VAD from the local ONNX
   (stream_vad.py). WHISPER_STREAM_ENGINE=base falls back to the "stream" whisper
   model (stream_lane.py, CPU int8). Override the whisper models with
   WHISPER_MODEL_DIR / WHISPER_STREAM_MODEL_DIR (a local CTranslate2 export,
@@ -93,7 +93,7 @@ from browser_guard import assert_loopback_bind, guard  # noqa: E402  (audits 202
 @app.middleware("http")
 async def _track_activity(request, call_next):
     # Marked on arrival AND completion: idle counts from the end of the last real request.
-    answer = guard(request.headers, request.url.path, request.url.query)  # browser_guard.py: page, key
+    answer = guard(request.headers, request.url.path, request.url.query, local=request.scope.get("server"))
     if answer:
         return JSONResponse(answer[1], status_code=answer[0])
     global _last_activity
@@ -159,8 +159,13 @@ LIVE_GPU_MIN_FREE = 2 * 1024**3
 
 
 def _live_device() -> str:
-    """NEMOTRON_DEVICE=cpu|cuda forces; auto (default) = the GPU when present and roomy."""
-    want = os.environ.get("NEMOTRON_DEVICE", "auto")
+    """The CPU unless NEMOTRON_DEVICE asks otherwise: cuda forces the GPU, auto = the GPU when present and roomy.
+
+    THE PROCESSOR BY DEFAULT (Design note, 2026-11-28: […]). Measured on the 285K (REO card .reo/dictation.json): 95.1 % of 448 words right,
+    the final 0.32 s after release (p50), ready 2.9 s from spawn, 3.3 GB of RAM. On the GPU it held ~2 GB
+    beside the house model, slowed the house while it decoded, and was reaped to free that memory, so the
+    next hold waited on a cold load."""
+    want = os.environ.get("NEMOTRON_DEVICE", "cpu")
     if want in ("cpu", "cuda"):
         return want
     if os.environ.get("WHISPER_FORCE_CPU") == "1":
@@ -241,6 +246,7 @@ async def health() -> JSONResponse:
         "model": _state["label"],
         "streamModel": _state["stream_label"],
         "streamDevice": _state["stream_device"],
+        "smartTurn": bool(getattr(_state["stream_proc"], "turn_detector", None)),
         "device": _state["device"],
         "idle_seconds": round(time.monotonic() - _last_activity, 1),
     }
@@ -332,7 +338,7 @@ async def _stream_ready(timeout_s: float = 300.0) -> bool:
 async def stream_ws(websocket: WebSocket):
     global _last_activity
     # HTTP middleware never runs for a socket: a page's socket is refused here, before accept
-    if guard(websocket.headers, "/stream"):
+    if guard(websocket.headers, "/stream", local=websocket.scope.get("server")):
         await websocket.close(code=1008)
         return
     if not _stream_slot.acquire(blocking=False):
@@ -346,7 +352,8 @@ async def stream_ws(websocket: WebSocket):
 
     def emit(event: dict) -> None:
         # Text and event kinds only — PCM never crosses this boundary.
-        asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(event)), loop)
+        fut = asyncio.run_coroutine_threadsafe(websocket.send_text(json.dumps(event)), loop)
+        fut.add_done_callback(lambda f: f.exception() if not f.cancelled() else None)
 
     try:
         await websocket.accept()
@@ -385,8 +392,24 @@ async def stream_ws(websocket: WebSocket):
                     continue
                 kind = ctrl.get("type")
                 if kind in stream_lane.CONTROL_FRAMES:
-                    # Through the SAME FIFO as the PCM: a control frame never overtakes audio.
-                    frames_q.put(stream_lane.CONTROL_FRAMES[kind])
+                    # Never block the asyncio event loop on a full PCM queue: for reset, drain stale
+                    # PCM first; otherwise evict one stale frame if full before enqueuing control.
+                    ctrl_frame = stream_lane.CONTROL_FRAMES[kind]
+                    if kind == "reset":
+                        while True:
+                            try:
+                                frames_q.get_nowait()
+                            except queue.Empty:
+                                break
+                    while True:
+                        try:
+                            frames_q.put_nowait(ctrl_frame)
+                            break
+                        except queue.Full:
+                            try:
+                                frames_q.get_nowait()
+                            except queue.Empty:
+                                break
                     continue
                 pcm_b64 = ctrl.get("pcm")
                 if isinstance(pcm_b64, str):

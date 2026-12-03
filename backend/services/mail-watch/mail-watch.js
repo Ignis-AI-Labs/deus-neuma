@@ -14,6 +14,9 @@
 // OFF until the operator turns on the "House mailbox watch" connection
 // (electron/connections.json; Design note, 2026-10-25. The first look at a mailbox
 // wakes nobody: it marks where the watch begins.
+// Before any wake, each new message settles for the lead engine
+// (sales/mail-upkeep.js): a lead's reply marks the lead; a bounce or a
+// request to be left alone closes the address, by fixed rules, no model.
 // impure (timers, IMAP, the house's files).
 
 import path from 'path';
@@ -24,11 +27,13 @@ import { readJson, writePrivate, ABSENT } from '../house-office-legacy.js';
 import { resolveEmailCredential } from '../email/email-credentials.js';
 import { emailBinding } from '../email/email-binding.js';
 import { EMAIL_ACCOUNT } from '../email/email-registry.js';
-import { listInbox, INBOX_MAX_MESSAGES } from '../email/imap-reader.js';
+import { listInbox, SCAN_MAX_MESSAGES } from '../email/imap-reader.js';
+import { normalizeEmail } from '../sales/suppress-shape.js';
 import { croDesignation } from '../revenue/cro-designation.js';
 import { listCompanies } from '../company-line/company-store.js';
 import { readRaise } from '../raise/raise-store.js';
 import { leadLedgerFor } from '../leads/lead-ledger.js';
+import { settleMail } from '../sales/mail-upkeep.js';
 import { signalWake } from '../house-clock/wake-signal.js';
 import { createLogger } from '../logger.js';
 
@@ -54,10 +59,11 @@ export const bareAddress = (from) => {
  */
 export const routeMail = ({ from, investors, leads, mercator, holder }) => {
   const sender = bareAddress(from);
+  const norm = sender ? normalizeEmail(sender) : null;
   const seller = mercator ?? holder;
-  const investor = sender && investors.find((i) => String(i.email).toLowerCase() === sender);
+  const investor = norm && investors.find((i) => normalizeEmail(i.email) === norm);
   if (investor && seller) return { seat: seller, thread: `investor ${investor.name} [${investor.id}] on ${investor.company}'s raise` };
-  const lead = sender && leads.find((l) => String(l.contact ?? '').toLowerCase() === sender);
+  const lead = norm && leads.find((l) => normalizeEmail(l.contact) === norm);
   if (lead && seller) return { seat: seller, thread: `lead [${lead.id}]` };
   return holder ? { seat: holder, thread: null } : null;
 };
@@ -78,28 +84,40 @@ const conversations = async (house) => {
 export const watchHouse = async (house) => {
   const credentials = await resolveEmailCredential(house).catch(() => null);
   if (!credentials) return { house, mailbox: false };
-  const listed = await listInbox(credentials, { limit: INBOX_MAX_MESSAGES });
-  if (!listed.ok) return { house, mailbox: true, error: listed.detail };
-  const top = Math.max(0, ...listed.messages.map((m) => m.uid));
   const state = await readJson(stateFile(house));
-  if (state === ABSENT || !Number.isInteger(state?.lastUid)) {
-    await writePrivate(stateFile(house), { lastUid: top, since: new Date().toISOString() });
+  const hasState = state !== ABSENT && Number.isInteger(state?.lastUid);
+  const listed = await listInbox(credentials, { limit: SCAN_MAX_MESSAGES, max: SCAN_MAX_MESSAGES, ...(hasState ? { sinceUid: state.lastUid } : {}) });
+  if (!listed.ok) return { house, mailbox: true, error: listed.detail };
+  const uidReset = hasState && Number.isInteger(state.uidValidity) && Number.isInteger(listed.uidValidity) && state.uidValidity !== listed.uidValidity;
+  const top = Math.max(0, ...listed.messages.map((m) => m.uid));
+  if (!hasState || uidReset) {
+    const baseline = uidReset ? await listInbox(credentials, { limit: SCAN_MAX_MESSAGES, max: SCAN_MAX_MESSAGES }) : listed;
+    const baseTop = baseline.ok ? Math.max(0, ...baseline.messages.map((m) => m.uid)) : top;
+    await writePrivate(stateFile(house), { lastUid: baseTop, ...(Number.isInteger(listed.uidValidity) ? { uidValidity: listed.uidValidity } : {}), since: new Date().toISOString() });
     return { house, mailbox: true, first: true, woke: 0 };
   }
   const fresh = listed.messages.filter((m) => m.uid > state.lastUid).sort((a, b) => a.uid - b.uid);
-  if (!fresh.length) return { house, mailbox: true, woke: 0 };
+  if (!fresh.length) {
+    if (Number.isInteger(listed.uidValidity) && state.uidValidity !== listed.uidValidity) {
+      await writePrivate(stateFile(house), { ...state, uidValidity: listed.uidValidity });
+    }
+    return { house, mailbox: true, woke: 0 };
+  }
   const [bindings, officer, { investors, leads }] = await Promise.all([
     emailBinding.load(house).catch(() => ({})), croDesignation.getOfficer(house).catch(() => null), conversations(house),
   ]);
   const holder = bindings?.[EMAIL_ACCOUNT.id]?.neumaId ?? null;
+  const leadSet = new Set(leads.map((l) => normalizeEmail(l.contact)).filter(Boolean));
   let woke = 0;
   for (const m of fresh) {
+    const sender = bareAddress(m.from);
     const route = routeMail({ from: m.from, investors, leads, mercator: officer?.laneId ?? null, holder });
+    await settleMail(house, { credentials, message: m, sender, isLead: Boolean(sender && leadSet.has(normalizeEmail(sender))), leads });
     if (!route) continue;
-    signalWake({ seat: route.seat, reason: 'mail', ref: `mail:${m.uid}`, detail: { uid: m.uid, from: bareAddress(m.from), thread: route.thread } });
+    signalWake({ seat: route.seat, reason: 'mail', ref: `mail:${m.uid}`, detail: { uid: m.uid, from: sender, thread: route.thread } });
     woke += 1;
   }
-  await writePrivate(stateFile(house), { lastUid: Math.max(state.lastUid, top), since: state.since });
+  await writePrivate(stateFile(house), { lastUid: Math.max(state.lastUid, ...fresh.map((m) => m.uid)), ...(Number.isInteger(listed.uidValidity) ? { uidValidity: listed.uidValidity } : {}), since: state.since });
   return { house, mailbox: true, woke };
 };
 

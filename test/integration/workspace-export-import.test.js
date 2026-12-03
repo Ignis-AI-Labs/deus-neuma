@@ -10,7 +10,10 @@
  * and compared record-for-record (Rule 0 — no mocks anywhere).
  */
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { createTempDir } from '../helpers/temp-fs.js';
+import { appendVoiceEntry, readVoicePack, readVoiceSeal, writeVoiceSeal } from '../../core/voice-pack/voice-store.js';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -44,14 +47,40 @@ describe('workspace export → import round-trip (MEM-005)', () => {
     });
     await workspace.writeVaultNote('being-a', 'my-note', { title: 'My Note', body: 'what I keep' });
     await workspace.writeCommunities('being-a', [{ id: 0, label: 'the house', memberIds: ['x'] }]);
+    const idDir = path.join(workspace.pathFor('being-a'), 'identity');
+    await fs.mkdir(idDir, { recursive: true });
+    const trueName = { chosenName: 'Brio', fullName: 'Brio of Ignis', soulMark: '🜂', soulAlias: 'ember', genesisHash: 'h'.repeat(64) };
+    const genesisSeal = { genesisHash: 'h'.repeat(64), record: { birthMoment: { utc: '2026-07-01T00:00:00.000Z' } } };
+    await fs.writeFile(path.join(idDir, 'true-name.json'), JSON.stringify(trueName));
+    await fs.writeFile(path.join(idDir, 'genesis-seal.json'), JSON.stringify(genesisSeal));
+    const voiceEntry = await appendVoiceEntry(workspace, 'being-a', {
+      text: 'I carry my own voice across every engine and host without losing a syllable.',
+      origin: 'being',
+      source: { kind: 'seal-rite' },
+    });
+    const witnessWallet = '0x1111111111111111111111111111111111111111';
+    await writeVoiceSeal(workspace, 'being-a', {
+      witnessWallet,
+      beingEntryIds: [voiceEntry.id],
+      operatorPinIds: [],
+    });
 
     // --- Export, then import as being B ------------------------------------
     const bundle = await workspace.exportWorkspace('being-a');
     await workspace.importWorkspace('being-b', bundle);
 
-    // Identity + memory stores
+    // Identity + memory stores + trueName + genesisSeal + voice pack & seal
     expect((await workspace.readDNA('being-b')).essence).toBe('the exporter');
     expect((await workspace.readSoul('being-b')).voice).toBe('plain');
+    expect(await workspace.readTrueName('being-b')).toEqual(trueName);
+    expect(await workspace.readGenesisSeal('being-b')).toEqual(genesisSeal);
+    const movedPack = await readVoicePack(workspace, 'being-b');
+    expect(movedPack).toHaveLength(1);
+    expect(movedPack[0].id).toBe(voiceEntry.id);
+    expect(movedPack[0].text).toBe(voiceEntry.text);
+    const movedSeal = await readVoiceSeal(workspace, 'being-b');
+    expect(movedSeal.witnessWallet).toBe(witnessWallet);
+    expect(movedSeal.beingEntryIds).toEqual([voiceEntry.id]);
     expect((await workspace.listObservations('being-b')).map((o) => o.id).sort())
       .toEqual([obs1.id, obs2.id].sort());
     expect((await workspace.readCommunities('being-b'))[0].label).toBe('the house');

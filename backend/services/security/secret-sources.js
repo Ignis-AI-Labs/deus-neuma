@@ -72,10 +72,17 @@ const readSource = (full) => {
 };
 
 /** impure — the secret store paths this machine uses, de-duplicated. */
-const secretStorePaths = () => [...new Set(
-  [path.join(os.homedir(), '.neuma', 'secrets.json'), process.env.NEUMA_SECRETS_FILE]
-    .filter(Boolean).map((p) => path.resolve(p)),
+const secretStorePaths = (repoRoot) => [...new Set(
+  [
+    path.join(os.homedir(), '.neuma', 'secrets.json'),
+    process.env.NEUMA_SECRETS_FILE,
+    repoRoot ? path.join(repoRoot, 'data', 'retired-masters.json') : null,
+  ].filter(Boolean).map((p) => path.resolve(p)),
 )];
+
+const extraEnvPaths = () => [
+  path.join(os.homedir(), '.config', 'deus-neuma', 'release.env'),
+];
 
 // impure — env-style files under a checkout: the root's, plus every ignored one deeper.
 const envFilesUnder = (repoRoot) => {
@@ -100,7 +107,13 @@ export const collectLiveSecretSources = (repoRoot) => {
     if (text !== null) sources.push({ file: rel, text });
   }
   const home = os.homedir();
-  for (const store of secretStorePaths()) {
+  for (const extraEnv of extraEnvPaths()) {
+    const text = readSource(extraEnv);
+    if (text === null) continue;
+    const file = extraEnv.startsWith(`${home}${path.sep}`) ? `~/${path.relative(home, extraEnv)}` : extraEnv;
+    sources.push({ file, text });
+  }
+  for (const store of secretStorePaths(repoRoot)) {
     const text = readSource(store);
     if (text === null) continue;
     let json;

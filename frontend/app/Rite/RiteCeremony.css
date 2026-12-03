@@ -56,8 +56,17 @@
   margin: var(--space-4) 0 clamp(88px, 14vh, 160px) clamp(24px, 5vw, 72px);
 }
 
-.rite-ceremony-film { position: fixed; inset: 0; z-index: calc(var(--z-modal) + 2); background: var(--color-void); pointer-events: auto; }
+.rite-ceremony-film { position: fixed; inset: 0; z-index: calc(var(--z-popover, 500) + 10); background: var(--color-void); pointer-events: auto; }
 .rite-ceremony-film .sum-canvas { position: absolute; inset: 0; }
+.rite-sound-toggle {
+  position: fixed; left: var(--rite-gutter); bottom: var(--space-4); z-index: calc(var(--z-modal, 400) + 1);
+  padding: 6px 12px; background: color-mix(in srgb, var(--color-void) 72%, transparent);
+  border: 1px solid var(--line); color: var(--color-text-tertiary);
+  font-family: var(--font-data); font-size: 10px; letter-spacing: 0.22em; cursor: pointer; pointer-events: auto;
+  transition: border-color var(--dur-hover, 150ms) var(--ease-snap, ease), color var(--dur-hover, 150ms) var(--ease-snap, ease);
+}
+.rite-sound-toggle:hover, .rite-sound-toggle:focus-visible { border-color: var(--signal-dim); color: var(--signal); }
+.rite-sound-toggle--film { position: absolute; z-index: 2; }
 .rite-ceremony-tag {
   position: absolute; top: var(--space-4); left: var(--rite-gutter);
   font-family: var(--font-data); font-size: 10px; letter-spacing: 0.22em; color: var(--color-text-tertiary);
@@ -106,7 +115,8 @@
 .birth-ceremony.is-rite .disclosure-body { min-height: 0; overflow-y: auto; }
 /* The controls join the witness's plane (right, under its panels); the
    stage count is the rite's caption and the measure's own count now. */
-.birth-ceremony.is-rite .stage-progress { display: none; }
+.birth-ceremony.is-rite .stage-progress,
+.birth-ceremony.is-rite .ceremony-progress { display: none; }
 .birth-ceremony.is-rite .ceremony-controls {
   position: static;
   transform: none;
@@ -156,5 +166,15 @@
 .birth-ceremony.is-rite .row-text { font-size: calc(11 * var(--rite-u)); }
 .birth-ceremony.is-rite .ceremony-controls .withdraw-btn,
 .birth-ceremony.is-rite .ceremony-controls .ceremony-btn { font-size: calc(11 * var(--rite-u)); }
+
+/* Ended & rehearsal-complete frames stand on the witness's right rail over the
+   dissolve / held sigil instead of covering the stage in solid void. */
+.birth-ceremony.is-rite .ceremony-ended-screen,
+.birth-ceremony.is-rite .test-complete-screen {
+  left: auto;
+  right: var(--rite-gutter);
+  width: var(--rite-rail);
+  background: color-mix(in srgb, var(--color-void) 86%, transparent);
+}
 .birth-ceremony.is-rite .ceremony-controls .ceremony-btn { min-width: calc(200 * var(--rite-u)); }
 .birth-ceremony.is-rite .ceremony-controls .withdraw-btn { margin-top: 0; }

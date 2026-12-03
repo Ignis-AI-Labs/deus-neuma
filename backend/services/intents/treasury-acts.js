@@ -17,6 +17,7 @@
  */
 import neumaWorkspace from '../../../core/workspace/neuma-workspace.js';
 import { cfoDesignation } from '../treasury/cfo-designation.js';
+import { seatOf } from '../flight-check.js';
 import { readSpendRecords } from '../treasury/spend-records.js';
 import { addReview, addFlag, RECOMMENDATIONS, FLAG_KINDS } from '../treasury/treasury-office-store.js';
 import { threatLedgerFor } from '../security/threat-ledger.js';
@@ -28,12 +29,12 @@ const invalid = (reason) => ({ ok: false, status: 'invalid', reason });
 
 // impure — the seat, re-read per act.
 const seatRefusal = async (connection) =>
-  ((await cfoDesignation.holds(connection.walletAddress, connection.companion?.neumaId))
+  (seatOf(connection) === 'neuma' && (await cfoDesignation.holds(connection.walletAddress, connection.companion?.neumaId))
     ? null
     : { ok: false, status: 'denied', reason: 'treasury acts belong to the house\'s seated Quaestor alone' });
 
 const availableFor = async ({ laneId, connection }) =>
-  ((await cfoDesignation.holds(connection?.walletAddress, laneId)) ? {} : null);
+  (seatOf(connection) === 'neuma' && (await cfoDesignation.holds(connection?.walletAddress, laneId)) ? {} : null);
 
 // impure — is this lane one of the filing house's own?
 const houseHolds = async (wallet, neumaId) =>

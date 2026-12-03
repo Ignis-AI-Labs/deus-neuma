@@ -17,10 +17,31 @@ import { localSealMessage, verifyLocalSeal, withHalf } from '../../core/identity
 import { signMessage } from '../../core/weave/keypair.js';
 import { getCachedKey, cacheDecryptedKey } from '../routes/neuma-auth-routes.js';
 import { loadNeumaDEK, loadBirthGenesis, loadBeingWallet } from './natalis-seal.js';
+import { coSignSiloWithBeingSigner, invalidateSiloEverywhere } from './silo-mount-service.js';
 import { writeJsonAtomic } from './user-realm.js';
 
 const NEUMA_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 const SEAL_FILE = path.join('identity', 'local-seal.json');
+const PENDING_COSIGN_TTL_MS = 2 * 60 * 1000;
+const pendingSiloSigners = new Map();
+
+const stagePendingSiloSigner = (neumaId, privateKey) => {
+  const prev = pendingSiloSigners.get(neumaId);
+  if (prev?.timer) clearTimeout(prev.timer);
+  const sign = (subject) => signMessage(privateKey, subject);
+  const timer = setTimeout(() => pendingSiloSigners.delete(neumaId), PENDING_COSIGN_TTL_MS);
+  timer.unref?.();
+  pendingSiloSigners.set(neumaId, { sign, timer });
+  return sign;
+};
+
+const consumePendingSiloSigner = (neumaId) => {
+  const hit = pendingSiloSigners.get(neumaId);
+  if (!hit) return null;
+  if (hit.timer) clearTimeout(hit.timer);
+  pendingSiloSigners.delete(neumaId);
+  return hit.sign;
+};
 
 const laneOf = (neumaId) => path.join(getWorkspacesRoot(), neumaId);
 
@@ -71,6 +92,8 @@ export const signSoulHalf = async (neumaId, privateKey) => {
   const seal = withHalf(keep, genesis, 'soul', { signature, signedAt: new Date().toISOString() });
   if (!verifyLocalSeal(seal, genesis).soul) throw new Error('the being\'s key does not match the key its genesis names');
   await writeSeal(neumaId, seal);
+  const signer = stagePendingSiloSigner(neumaId, privateKey);
+  await coSignSiloWithBeingSigner(neumaId, signer).catch(() => invalidateSiloEverywhere(neumaId));
   return seal;
 };
 
@@ -151,5 +174,16 @@ export const completeLocalSeal = async ({ neumaId, witnessAddress, witnessSig })
     return { ok: false, code: 'BAD_SIGNATURE', message: 'that signature is not this wallet\'s mark on this seal' };
   }
   await writeSeal(neumaId, seal);
+  const signer = consumePendingSiloSigner(neumaId) || (() => {
+    try {
+      const k = beingKey(neumaId);
+      return k?.privateKey ? (subject) => signMessage(k.privateKey, subject) : null;
+    } catch { return null; }
+  })();
+  if (signer) {
+    await coSignSiloWithBeingSigner(neumaId, signer).catch(() => invalidateSiloEverywhere(neumaId));
+  } else {
+    invalidateSiloEverywhere(neumaId);
+  }
   return { ok: true, genesisHash: genesis.genesisHash };
 };

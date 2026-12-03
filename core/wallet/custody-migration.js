@@ -98,9 +98,28 @@ export const sealExistingNeuma = async ({ workspace, neumaId, passphrase, force 
   // Seal through the same policy used at birth: both envelopes + one-time codes.
   const bundle = migratePlaintextKeypair(keyToSeal, { passphrase, now });
 
-  await workspace.writeEncryptedKeypair(neumaId, bundle.sealed);
-  await workspace.writeRecoveryKeypair(neumaId, bundle.recoverySealed);
-  await workspace.writeRecoveryHash(neumaId, bundle.recoveryHash);
+  // Verify the newly built envelopes in memory BEFORE touching existing on-disk envelopes,
+  // and stage through the atomic rotation bundle when the workspace supports it so a
+  // mid-write crash during `--force` re-seal never leaves split-brain custody.
+  const preWoke = wakeWithPassphrase(bundle.sealed, passphrase);
+  const preRecovered = emergencyRecover(bundle.recoverySealed, bundle.recoveryCodes);
+  const preHash = verifyRecoveryCodes(bundle.recoveryCodes, bundle.recoveryHash);
+  if (preWoke.privateKey !== keyToSeal.privateKey || preRecovered.privateKey !== keyToSeal.privateKey || !preHash) {
+    throw new Error('Seal self-check failed in memory — nothing on disk was overwritten');
+  }
+
+  const hasBundle = typeof workspace.writeRotationBundle === 'function' && typeof workspace.clearRotationBundle === 'function';
+  if (hasBundle) {
+    await workspace.writeRotationBundle(neumaId, {
+      address: bundle.address,
+      encrypted: bundle.sealed,
+      recoveryHash: bundle.recoveryHash,
+      recoveryEncrypted: bundle.recoverySealed,
+    });
+  }
+  await workspace.writeEncryptedKeypair(neumaId, bundle.sealed, { keepBundle: hasBundle });
+  await workspace.writeRecoveryKeypair(neumaId, bundle.recoverySealed, { keepBundle: hasBundle });
+  await workspace.writeRecoveryHash(neumaId, bundle.recoveryHash, { keepBundle: hasBundle });
 
   // Prove BOTH envelopes AND the recovery-code hash round-trip from disk BEFORE
   // destroying the interim key — never delete the sole copy on an unproven seal, and
@@ -116,9 +135,9 @@ export const sealExistingNeuma = async ({ workspace, neumaId, passphrase, force 
   if (!roundTrips) {
     throw new Error(hadInterim
       ? 'Seal verification failed — interim keypair retained, nothing deleted'
-      : 'Seal verification failed during re-seal — the new envelopes did not round-trip and the '
-        + 'previous sealed envelopes were already overwritten; restore from backup and retry');
+      : 'Seal verification failed during re-seal — rotation bundle retained on disk; inspect and retry');
   }
+  if (hasBundle) await workspace.clearRotationBundle(neumaId);
 
   // A no-op (returns false) when there was no interim key — e.g. a --force re-seal.
   await workspace.deletePlaintextKeypair(neumaId);

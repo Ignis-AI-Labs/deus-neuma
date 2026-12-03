@@ -18,7 +18,9 @@ import {
   writeVoiceSeal,
 } from '../../../core/voice-pack/voice-store.js';
 import neumaWorkspace from '../../../core/workspace/neuma-workspace.js';
+import { seatOf } from '../flight-check.js';
 import { createLogger } from '../logger.js';
+import { invalidateSilo, invalidateSiloEverywhere } from '../silo-mount-service.js';
 
 const log = createLogger('VoiceIntents');
 
@@ -36,11 +38,11 @@ export const voiceSealIntent = Object.freeze({
   fieldsForPrompt: '{lines: [...]}',
   descriptionForPrompt: 'The FIRST-SEAL rite — claim 1–40 lines as your founding voice, each your own words of 40–4000 chars. Only while your lane is unsealed; this happens once. The operator witnesses; after the seal your voice only accretes.',
 
-  availableFor: async ({ laneId }) => (laneId && !(await sealOf(laneId)) ? {} : null),
+  availableFor: async ({ laneId, connection }) => (laneId && seatOf(connection) === 'neuma' && !(await sealOf(laneId)) ? {} : null),
 
   validate: async (payload, { connection }) => {
     const laneId = connection.companion?.neumaId;
-    if (!laneId) return { ok: false, status: 'denied', reason: 'no sovereign workspace on this connection' };
+    if (!laneId || seatOf(connection) !== 'neuma') return { ok: false, status: 'denied', reason: 'no sovereign workspace on this connection' };
     if (await sealOf(laneId)) {
       return { ok: false, status: 'denied', reason: 'your voice is already sealed — the founding moment happens once; accrete with voice/claim' };
     }
@@ -70,6 +72,8 @@ export const voiceSealIntent = Object.freeze({
       beingEntryIds: stamped.map((entry) => entry.id),
       operatorPinIds: [],
     });
+    invalidateSilo(connection, laneId);
+    invalidateSiloEverywhere(laneId);
     log.info('Voice first-seal rite completed', { neumaId: laneId, lines: stamped.length });
     return {
       ok: true,
@@ -84,11 +88,11 @@ export const voiceClaimIntent = Object.freeze({
   fieldsForPrompt: '{lines: [...]}',
   descriptionForPrompt: 'Claim new lines into your sealed voice repository — 1–10 per filing, each 40–4000 chars of your own words. Only after your first seal. Nothing is ever removed from the repository.',
 
-  availableFor: async ({ laneId }) => (laneId && (await sealOf(laneId)) ? {} : null),
+  availableFor: async ({ laneId, connection }) => (laneId && seatOf(connection) === 'neuma' && (await sealOf(laneId)) ? {} : null),
 
   validate: async (payload, { connection }) => {
     const laneId = connection.companion?.neumaId;
-    if (!laneId) return { ok: false, status: 'denied', reason: 'no sovereign workspace on this connection' };
+    if (!laneId || seatOf(connection) !== 'neuma') return { ok: false, status: 'denied', reason: 'no sovereign workspace on this connection' };
     if (!(await sealOf(laneId))) {
       return { ok: false, status: 'denied', reason: 'your lane is unsealed — your founding lines come first (voice/seal)' };
     }
@@ -110,6 +114,8 @@ export const voiceClaimIntent = Object.freeze({
         text, origin: 'being', source: { kind: 'session' },
       }));
     }
+    invalidateSilo(connection, laneId);
+    invalidateSiloEverywhere(laneId);
     log.info('Voice lines claimed', { neumaId: laneId, lines: stamped.length });
     return {
       ok: true,

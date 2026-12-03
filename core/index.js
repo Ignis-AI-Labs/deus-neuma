@@ -18,7 +18,7 @@ export { loadEmanonCore, isFrameworkQuery } from './runtime/emanon-core-loader.j
 export { buildMeditationPrompt, MEDITATION_NOTES_MAX } from './runtime/meditation-prompt.js';
 export { parseMeditationClose } from './runtime/meditation-close.js';
 export { detectEmotion, detectEmotionIntensity } from './runtime/emotion-detector.js';
-export { sanitizeMemoryForPrompt } from './runtime/memory-sanitizer.js';
+export { KEPT_MESSAGE_CHARS, KEPT_RESPONSE_CHARS, sanitizeMemoryForPrompt } from './runtime/memory-sanitizer.js';
 export { sanitizeModelOutput, trimDegenerationTail } from './runtime/output-sanitizer.js';
 export { stripLeadingClockStamps, createClockStampFilter } from './runtime/clock-stamps.js';
 export { isValidTimeZone, zoneOffsetMinutes, zoneOffsetLabel } from './runtime/time-zone.js';

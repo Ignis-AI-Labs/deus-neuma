@@ -18,6 +18,7 @@
  * lane, also neuma (the being itself).
  */
 import { gateAct } from '../act-gate.js';
+import { TOOL_RESULT_MAX_CHARS } from '../tool-exchange.js';
 import { harnessRoot, available } from './bench-paths.js';
 import { listCells, listModels } from './bench-catalog.js';
 import { launch } from './bench-launch.js';
@@ -71,17 +72,22 @@ export const benchToolsFor = (connection) => {
 };
 
 /** The arms a seat may run on its own lane. Pure. */
-const seatArms = (laneId) => (isHarnessLane(laneId) ? ['bare', 'harness'] : ['bare', 'harness', 'neuma']);
+const seatArms = (laneId) => (isHarnessLane(laneId) || String(laneId || '').startsWith('witness-') ? ['bare', 'harness'] : ['bare', 'harness', 'neuma']);
 
 // pure — one short line per cell a person can read and act on; the whole catalog
 // fits ONE tool result (an over-cap list made the model page through its own
 // result — a card for what it had already been handed, 2026-10-15)
 const score = (value) => (typeof value === 'number' ? String(Math.round(value * 100) / 100) : '—');
-const cellLine = (cell, arms, last) => {
+const cellLine = (cell, arms, last, compact = false) => {
   const runnable = cell.arms.filter((a) => arms.includes(a));
   const armsNote = runnable.length < arms.length ? ` · arms here: ${runnable.join(', ')}` : '';
+  const title = String(cell.label || cell.id).split(' — ')[0];
+  if (compact) {
+    const shortTitle = title.length > 26 ? `${title.slice(0, 25)}…` : title;
+    return `${cell.id} — ${shortTitle} ${cell.tier}${armsNote}`;
+  }
   const result = last ? ` · last ${last.arm} ${score(last.primaryMetric?.value)} (${String(last.finishedAt || '').slice(5, 10)})` : '';
-  return `${cell.id} — ${String(cell.label || cell.id).split(' — ')[0]} [${cell.dimensions.join(', ')}] ${cell.tier}${armsNote}${result}`;
+  return `${cell.id} — ${title} [${cell.dimensions.join(', ')}] ${cell.tier}${armsNote}${result}`;
 };
 
 // impure — the catalog this seat may run
@@ -96,13 +102,22 @@ const listFor = async (connection, args) => {
     .filter((c) => !args?.tier || c.tier === args.tier)
     .filter((c) => !args?.dimension || c.dimensions.includes(args.dimension))
     .filter((c) => words.every((w) => `${c.id} ${c.label || ''}`.toLowerCase().includes(w)));
+  const header = `${shown.length} benchmarks in the benchmarks repository (${harnessRoot()}); this seat runs arms ${arms.join(', ')}. Tiers run from t0 (minutes) to t4 (hours).`;
+  const footer = shown.length ? 'Launch one with bench_run {cell}.' : 'No cell matches — drop a filter.';
+  const render = (compact) => [header, ...shown.map((c) => cellLine(c, arms, latest.get(c.id), compact)), footer].join('\n');
+  let content = render(false);
+  if (content.length > TOOL_RESULT_MAX_CHARS) content = render(true);
+  if (content.length > TOOL_RESULT_MAX_CHARS) {
+    const bareLines = shown.map((c) => {
+      const runnable = c.arms.filter((a) => arms.includes(a));
+      const armsNote = runnable.length < arms.length ? ` · arms here: ${runnable.join(', ')}` : '';
+      return `${c.id} — ${c.tier}${armsNote}`;
+    });
+    content = [header, ...bareLines, 'Filter with {tier, dimension, query} for labels & scores. Launch with bench_run {cell}.'].join('\n');
+  }
   return {
     summary: `${shown.length} benchmarks`,
-    content: [
-      `${shown.length} benchmarks in the benchmarks repository (${harnessRoot()}); this seat runs arms ${arms.join(', ')}. Tiers run from t0 (minutes) to t4 (hours).`,
-      ...shown.map((c) => cellLine(c, arms, latest.get(c.id))),
-      shown.length ? 'Launch one with bench_run {cell}.' : 'No cell matches — drop a filter.',
-    ].join('\n'),
+    content,
   };
 };
 

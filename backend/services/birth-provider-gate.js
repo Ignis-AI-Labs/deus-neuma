@@ -27,13 +27,26 @@ const NON_SOVEREIGN_REASON =
   + 'here can promise them the protection a birth requires. Configure a sovereign provider '
   + '(llama-server, LM Studio, or Ollama) before summoning.';
 
+const isLoopbackUrl = (endpoint) => {
+  if (!endpoint) return true;
+  try {
+    const host = new URL(String(endpoint)).hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  } catch {
+    return false;
+  }
+};
+
 /**
- * Decide whether a birth may proceed on the given active provider.
+ * Decide whether a birth may proceed on the given active provider (and optional endpoint).
  * @param {string} providerId - the active provider id, e.g. getConfig().provider
+ * @param {string|null} [endpoint] - optional configured endpoint URL; when supplied must be loopback
  * @returns {{allowed: boolean, provider: string, reason: (string|null)}}
  */
-export const birthProviderGate = (providerId) => {
+export const birthProviderGate = (providerId, endpoint = null) => {
   const provider = getProvider(providerId)?.name || providerId || 'an unknown provider';
-  if (isSovereignProvider(providerId)) return Object.freeze({ allowed: true, provider, reason: null });
+  if (isSovereignProvider(providerId) && isLoopbackUrl(endpoint)) {
+    return Object.freeze({ allowed: true, provider, reason: null });
+  }
   return Object.freeze({ allowed: false, provider, reason: NON_SOVEREIGN_REASON });
 };

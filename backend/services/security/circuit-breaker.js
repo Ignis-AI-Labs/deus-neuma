@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import fsSync from 'node:fs';
 import path from 'path';
 import { isIP } from 'net';
 import { getSettingsDir } from '../data-root.js';
@@ -232,11 +233,24 @@ export const createCircuitBreaker = ({ path: statePath = circuitBreakerPath, now
       : Object.freeze({ blocked: false, source: canonical, reason: null });
   };
 
+  const loadSync = () => {
+    const file = target();
+    if (cache && cacheTarget === file && now() < cacheExpiresAt) return cache;
+    try {
+      const raw = JSON.parse(fsSync.readFileSync(file, 'utf8'));
+      return remember(normalizeBreakerState(raw, now()));
+    } catch (error) {
+      if (error.code === 'ENOENT') return remember(initialState());
+      return cache || initialState();
+    }
+  };
+
   const isBlockedNow = (source) => {
     const canonical = normalizeSource(source);
-    if (!cache || !canonical || isLoopbackSource(canonical)) return false;
-    if (cache.lockdown && Date.parse(cache.lockdown.until) > now()) return true;
-    return cache.blockedSources.some((entry) => entry.source === canonical && Date.parse(entry.until) > now());
+    if (!canonical || isLoopbackSource(canonical)) return false;
+    const state = loadSync();
+    if (state.lockdown && Date.parse(state.lockdown.until) > now()) return true;
+    return state.blockedSources.some((entry) => entry.source === canonical && Date.parse(entry.until) > now());
   };
 
   const autoContain = async ({ source, signal, durationSeconds = MAX_AUTOMATIC_DURATION_SECONDS } = {}) => {

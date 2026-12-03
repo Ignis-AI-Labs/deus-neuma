@@ -114,7 +114,8 @@ export const writeClaim = (pid, port, identity = {}) => {
     const declared = Object.fromEntries(['model', 'servingModel']
       .filter((k) => typeof identity?.[k] === 'string' && identity[k].length > 0)
       .map((k) => [k, identity[k]]));
-    writeFileSync(file, JSON.stringify({ pid, port, at: new Date().toISOString(), ...declared }));
+    const gate = Number.isInteger(identity?.gatePid) && identity.gatePid > 0 ? { gatePid: identity.gatePid } : {};
+    writeFileSync(file, JSON.stringify({ pid, port, at: new Date().toISOString(), ...declared, ...gate }));
   } catch (err) {
     log.warn('could not record the substrate claim — cross-process ownership degrades', { err: err.message });
   }

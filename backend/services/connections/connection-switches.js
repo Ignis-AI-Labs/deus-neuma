@@ -52,3 +52,30 @@ export const setConnection = async (id, on) => {
   await fs.writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`);
   await fs.rename(tmp, file);
 };
+
+/**
+ * Air-Gap mode: turn EVERY switched platform connection OFF in one atomic write,
+ * and optionally disable web access too. impure — fs.
+ * @param {{ includeWeb?: boolean }} [opts]
+ * @returns {Promise<{ turnedOff: string[], webDisabled: boolean }>}
+ */
+export const setAllConnectionsOff = async ({ includeWeb = false } = {}) => {
+  const file = switchFile();
+  const prev = readSwitchFile(file) || {};
+  const next = {};
+  const turnedOff = [];
+  for (const id of SWITCHED) {
+    if (prev[id] === true) turnedOff.push(id);
+    next[id] = false;
+  }
+  await fs.mkdir(dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  await fs.writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`);
+  await fs.rename(tmp, file);
+  let webDisabled = false;
+  if (includeWeb && typeof webSettings.setEnabled === 'function') {
+    await webSettings.setEnabled(false);
+    webDisabled = true;
+  }
+  return { turnedOff, webDisabled };
+};

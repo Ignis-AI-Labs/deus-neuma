@@ -32,6 +32,9 @@ import { getSubstrateProfile } from './services/substrate-detector.js';
 import { runPreflight, startSubstrateIdleMonitor } from './services/substrate-lifecycle.js';
 import { startHeartbeat, stopHeartbeat } from './services/heartbeat.js';
 import { gracefulShutdown } from './services/shutdown.js';
+import { settleCutTurns, keepTurnsNow } from './services/turn-keep.js';
+import { fireLostWatches } from './services/chat-watch.js';
+import { RUN_WATCH, RUN_LOST_WORDS } from './services/sales/lead-run-watch.js';
 import { listenServer } from './services/server-listen.js';
 import { watchDeskParent } from './services/desk-parent-watch.js';
 import { getDataRoot, getVaultRoot } from './services/data-root.js';
@@ -43,18 +46,31 @@ import { startPostScheduler } from './services/social/post-scheduler.js';
 import { startStatsSweep } from './services/social/stats/stats-sweep.js';
 import { startStatusScheduler } from './services/staff/status-sweep.js';
 import { startHouseClock } from './services/house-clock/house-clock.js';
+import { startLpReports } from './services/umbrae-lp/lp-report.js';
+import { startLpWatch } from './services/umbrae-lp/lp-watch.js';
 import { startReplyListener } from './services/social/reply-listener.js';
 import { startSecurityScheduler } from './services/security/security-scheduler.js';
+import { startRamKeeper } from './services/ram-keeper/ram-keeper.js';
+import { startSttAtBoot, usesManagedStt } from './services/managed-stt.js';
+import { startDictationAtBoot } from './services/voice/dictation-at-boot.js';
+import { shutdownAll as shutdownVoiceEngines } from './services/voice/engine-manager.js';
+import { startSystemDictation } from './services/system-dictation/system-dictation.js';
 import { startLegalScheduler } from './services/legal/legal-scheduler.js';
 import { startDraftReview } from './services/marketing/draft-review.js';
 import { startMoneyInScheduler } from './services/money-in/money-in-scheduler.js';
 import { startCostMeter } from './services/cost-meter/cost-meter-scheduler.js';
+import { startCardSettle } from './services/invoices/card-settle-scheduler.js';
+import { startLeadRunSchedule } from './services/sales/lead-run-scheduler.js';
+import { startNetworkRecorder } from './services/network/network-recorder.js';
+import { startHardwareFaultWatch } from './services/hardware/pcie-health.js';
 import { startMailWatch } from './services/mail-watch/mail-watch.js';
+import { startMeetingReminders } from './services/calendar/meeting-reminders.js';
 import { startChatBridge } from './services/channels/chat-supervisor.js';
-import { startBenchWatchdog, stopBenchWatchdog } from './services/bench/bench-watchdog.js';
+import { startBenchWatchdog } from './services/bench/bench-watchdog.js';
 import { settleLostChains } from './services/bench/bench-matched.js';
 import { resumeBenchChain } from './services/bench/bench-launch.js';
 import { startLineWidthWatch } from './services/substrate-lease.js';
+import { startServingRefitWatch } from './services/serving-refit-watch.js';
 import { comfyShutdown } from './services/image-forge/comfyui-supervisor.js';
 import { startRemoteTunnel, stopRemoteTunnel } from './services/remote/wire.js';
 import { hydrateStoredSecrets } from './services/stored-secrets.js';
@@ -86,19 +102,34 @@ export const bootServer = ({ server, wss, terminalWss, dictateWss, config, log }
     });
   });
 
-  // Held so graceful shutdown can silence the campaign lane before draining.
+  // Held so graceful shutdown can silence every standing loop before draining.
+  let stopSubstrateIdle = null;
   let stopPostScheduler = null;
   let stopReplyListener = null;
+  let stopStatsSweep = null;
   let stopMeditation = null;
   // Same for the CSO's standing watch.
   let stopSecurityScheduler = null;
   let stopLegalScheduler = null;
+  let stopDraftReview = null;
   let stopMoneyIn = null;
+  let stopCardSettle = null;
+  let stopLeadRunSchedule = null;
+  let stopNetworkRecorder = null;
+  let stopHardwareFaultWatch = null;
   let stopCostMeter = null;
   let stopMailWatch = null;
+  let stopMeetingReminders = null;
   let stopChatBridge = null;
   let stopStatusSweep = null;
   let stopHouseClock = null;
+  let stopRamKeeper = null;
+  let stopLpReports = null;
+  let stopLpWatch = null;
+  let stopBenchWatchdog = null;
+  let stopLineWidthWatch = null;
+  let stopServingRefitWatch = null;
+  let stopRehearsalSweep = null;
 
   // --- Directory bootstrapping ---
 
@@ -241,7 +272,7 @@ export const bootServer = ({ server, wss, terminalWss, dictateWss, config, log }
     // it sits idle, reloaded on the next summon. Guarded: a monitor that can't
     // start must not stop the server from listening.
     try {
-      startSubstrateIdleMonitor({ idleMinutes: config.substrateIdleMinutes });
+      stopSubstrateIdle = startSubstrateIdleMonitor({ idleMinutes: config.substrateIdleMinutes });
     } catch (err) {
       log.error('idle monitor failed to start — continuing to boot', { err: err.message });
     }
@@ -286,46 +317,81 @@ export const bootServer = ({ server, wss, terminalWss, dictateWss, config, log }
     stopReplyListener = startGuarded('reply listener', startReplyListener);
     // The stats sweep — what the house's posts did, read back on a decaying
     // schedule, read-only; NEUMA_STATS_SWEEP=0 keeps it down.
-    startGuarded('stats sweep', startStatsSweep);
+    stopStatsSweep = startGuarded('stats sweep', startStatsSweep);
     // The CSO's standing watch — the 24-hour dependency/secret/host/house scan.
     stopSecurityScheduler = startGuarded('security scheduler', startSecurityScheduler);
+    // Dictation on an installed app: the speech server loads now, so a held key never waits on it.
+    startGuarded('speech server', startSttAtBoot);
+    // Dictation in a source checkout: the live lane loads now and stays (on the processor, never reaped).
+    startGuarded('dictation lane', () => startDictationAtBoot({ managed: usesManagedStt() }));
+    // Dictation in every app, when the install owner turned it on: it listens for its key now.
+    startGuarded('dictation in every app', () => { startSystemDictation().catch((err) => log.error('dictation in every app did not start', { err: err.message })); });
     // The CLO's standing watch — licences shipped, the house's papers, and
     // what the new work touches, every 24 hours.
     stopLegalScheduler = startGuarded('legal scheduler', startLegalScheduler);
     // The claims check — every waiting draft read against its company's kit;
     // what needs a legal reading is filed with the CLO office. It flags, never holds.
-    startGuarded('claims review', startDraftReview);
+    stopDraftReview = startGuarded('claims review', startDraftReview);
     // The money-in watch — what the house received, every 10 minutes, read-only.
     stopMoneyIn = startGuarded('money-in watch', startMoneyInScheduler);
+    // The card-invoice watch — whether an invoice was paid on Stripe, every 10 minutes, only while CARD PAYMENTS is on.
+    stopCardSettle = startGuarded('card-invoice watch', startCardSettle);
+    // The daily lead runs — each audience the operator turned on, started once a day from its hour (off until turned on).
+    stopLeadRunSchedule = startGuarded('daily lead runs', startLeadRunSchedule);
+    // The network's history — what this machine was connected to, kept from its own socket table every few seconds (nothing goes out).
+    stopNetworkRecorder = startGuarded('network history', startNetworkRecorder);
+    // Hardware PCIe AER fault watch — polls sysfs AER counters every 30s and alerts before GPU Xid 79 hangs.
+    stopHardwareFaultWatch = startGuarded('hardware fault watch', startHardwareFaultWatch);
     // The cost meter — the GPU's power draw once a minute, only for a house
     // whose operator set the electricity rate.
     stopCostMeter = startGuarded('cost meter', startCostMeter);
     // The house mailbox watch — a reply wakes the seat that holds the
     // conversation; off until the operator turns the connection on.
     stopMailWatch = startGuarded('mail watch', startMailWatch);
+    // Meetings on the calendars the operator added: announced before they start, and a call with a lead written
+    // onto the lead; off until the operator turns the connection on.
+    stopMeetingReminders = startGuarded('meeting reminders', startMeetingReminders);
     // The chat bridge — the house's Telegram and Discord bots hear the people
     // the operator approved; off until the operator turns the connection on.
     stopChatBridge = startGuarded('chat bridge', startChatBridge);
     // The Optio office's cadence — standing status checks on open charges.
     stopStatusSweep = startGuarded('status sweep', startStatusScheduler);
+    // A turn a quit or a crash cut short lands on its chat's record, as the take it was (turn-keep.js).
+    settleCutTurns().then((landed) => { if (landed) log.info('cut turns are back on the record', { landed }); })
+      .catch((err) => log.warn('cut turns were not swept at start', { err: err.message }));
+    // Shadow clones working in the background when the app closed: their chat is told, never left waiting (shadow-clone.js).
+    fireLostWatches('clones', (w) => `They were cut off when the app closed before they finished. Each one's sitting is filed under this chat with whatever it had done; nothing was reported back. Resume them where they left off — shadow_clone {resume: "${String(w.ref).split(':')[0]}"} — or your operator presses RESUME on their tabs.`)
+      .catch((err) => log.warn('lost clone splits were not told at start', { err: err.message }));
+    // …and a lead run the app's close cut off: the chat that started it is told, never left waiting (lead-run-watch.js).
+    fireLostWatches(RUN_WATCH, () => RUN_LOST_WORDS).catch((err) => log.warn('lost lead runs were not told at start', { err: err.message }));
     // The house clock — the house wakes itself for its own work, inside the
     // charter its operator approved (house-clock.js).
     stopHouseClock = startGuarded('house clock', startHouseClock);
+    // The RAM keeper — idle engines rest, stale /tmp leftovers go, short memory is named (ram-keeper/).
+    stopRamKeeper = startGuarded('RAM keeper', startRamKeeper);
+    // The LP wallets' daily report — once a local day, one card per house
+    // member with positions, actions or a waiting deposit (lp-report.js).
+    stopLpReports = startGuarded('LP daily report', startLpReports);
+    stopLpWatch = startGuarded('LP watch (round the clock)', startLpWatch);
     // The bench watch — sees and says (stalls, crunch, serving incidents);
     // never kills, never relights. No-op when no harness stands on this box.
-    startGuarded('bench watchdog', startBenchWatchdog);
+    stopBenchWatchdog = startGuarded('bench watchdog', startBenchWatchdog);
     // A set the last process ran is carried on (its arms outlive the desk);
     // a set that cannot be is told to the chat that watched it.
     startGuarded('lost bench watches', async () => settleLostChains(await resumeBenchChain()));
     // The house's model line runs as wide as this rig was MEASURED to run — the
     // only cap on parallel sittings; open tabs are never capped (2026-10-15).
-    startGuarded('line width', startLineWidthWatch);
+    stopLineWidthWatch = startGuarded('line width', startLineWidthWatch);
+    // A house lit small beside a heavy job relights with the bigger pool at an idle moment (serving-refit-watch.js).
+    stopServingRefitWatch = startGuarded('serving re-fit watch', () => startServingRefitWatch());
     // Rehearsals abandoned mid-walk leave their lanes in the house; past their
     // two-hour life they are swept, at boot and every hour (rehearsal-sweep.js).
-    startGuarded('rehearsal sweep', () => {
+    stopRehearsalSweep = startGuarded('rehearsal sweep', () => {
       const sweep = () => sweepExpiredRehearsals(neumaWorkspace, log).catch((err) => log.warn('rehearsal sweep failed', { err: err.message }));
       sweep();
-      setInterval(sweep, 60 * 60 * 1000).unref();
+      const timer = setInterval(sweep, 60 * 60 * 1000);
+      timer.unref?.();
+      return () => clearInterval(timer);
     });
     // The meditation loop — piggyback-only dreams; the portal turn truth is injected.
     stopMeditation = startGuarded('meditation scheduler', () => startMeditationScheduler({ turnSnapshot: localTurnSnapshot }));
@@ -347,18 +413,10 @@ export const bootServer = ({ server, wss, terminalWss, dictateWss, config, log }
   // server actually drains, with a hard deadline. Clean enough for systemd
   // Restart and node --watch (no more wedged :3333 on restart — resolves #37).
   const shutdown = () => {
-    stopPostScheduler?.(); // no tick may fire into the drain window
-    stopReplyListener?.(); // the reply lane's heartbeat stops with it
-    stopSecurityScheduler?.(); // the CSO's watch stops with the server
-    stopLegalScheduler?.(); // the CLO's watch stops with the server
-    stopMoneyIn?.(); // the money-in watch stops with the server
-    stopCostMeter?.(); // the cost meter's minute stops with the server
-    stopMailWatch?.(); // the mailbox watch stops with the server
-    stopChatBridge?.(); // every chat bot's line closes with the server
-    stopStatusSweep?.(); // the office's cadence stops with the server
-    stopHouseClock?.(); // no wake starts into the drain window
-    stopBenchWatchdog(); // the bench watch stops with the server
-    stopMeditation?.(); // an in-flight dream aborts; nothing of it lands
+    for (const stop of [stopSubstrateIdle, stopPostScheduler, stopReplyListener, stopStatsSweep, stopSecurityScheduler, stopLegalScheduler, stopDraftReview, stopMoneyIn, stopCardSettle, stopLeadRunSchedule, stopNetworkRecorder, stopHardwareFaultWatch, stopCostMeter, stopMailWatch, stopMeetingReminders, stopChatBridge, stopStatusSweep, stopHouseClock, stopRamKeeper, stopLpReports, stopLpWatch, stopLineWidthWatch, stopServingRefitWatch, stopRehearsalSweep, stopBenchWatchdog, stopMeditation]) {
+      try { stop?.(); } catch { /* best-effort drain */ }
+    }
+    shutdownVoiceEngines().catch(() => {}); // stop spawned voice/dictation sidecars cleanly
     stopRemoteTunnel?.().catch(() => {}); // the native road's listeners close with it
     // Owned ComfyUI must not outlive a clean exit (B-4 law); adopted instances
     // are left alone. Fire-and-forget: the drain deadline still governs.
@@ -376,7 +434,10 @@ export const bootServer = ({ server, wss, terminalWss, dictateWss, config, log }
       sockets: [wss, terminalWss, dictateWss].filter(Boolean),
       stopHeartbeat,
       log,
-      exit: (code) => process.exit(code),
+      // Every running turn is written down before the process goes (turn-keep.js).
+      exit: (code) => {
+        Promise.race([keepTurnsNow(), new Promise((resolve) => { setTimeout(resolve, 1000); })]).finally(() => process.exit(code));
+      },
     });
   };
   process.on('SIGTERM', shutdown);

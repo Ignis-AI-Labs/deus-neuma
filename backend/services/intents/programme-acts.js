@@ -12,19 +12,18 @@
  */
 import { readCharter } from '../house-clock/charter-store.js';
 import { makeProgramme, openProgramme, closeProgramme, PROGRAMME_RUNS_MAX } from '../programmes/programme-store.js';
-import { seatOf } from '../flight-check.js';
+import { requireCosAuthority, isSeatedCos } from '../staff/cos-authority.js';
 
-const refusal = (connection) => (connection.companion?.neumaId && connection.walletAddress && seatOf(connection) === 'neuma'
-  ? null : { ok: false, status: 'denied', reason: 'programmes are a lead\'s, in its own house — a witness seat does not lead team runs' });
+const refusal = (connection) => requireCosAuthority(connection, 'open or manage a multi-run team programme');
 
 export const programmeOpenIntent = Object.freeze({
   name: 'programme/open',
   policyTool: 'programme.open',
   fieldsForPrompt: '{name, goal, maxRuns}',
-  descriptionForPrompt: 'Open a PROGRAMME you lead: several team runs toward one goal, re-planned between them. name a few words; goal the one sentence every run serves and how you will know it is met; maxRuns how many runs it may take (the charter bounds it). Each run you dispatch while it is open joins it; when one ends you are woken to plan the next from what it taught, or to close it.',
-  availableFor: async ({ connection }) => (refusal(connection) ? null : {}),
+  descriptionForPrompt: 'CHIEF OF STAFF ONLY. Open a PROGRAMME you lead: several team runs toward one goal, re-planned between them. name a few words; goal the one sentence every run serves and how you will know it is met; maxRuns how many runs it may take (the charter bounds it). Each run you dispatch while it is open joins it; when one ends you are woken to plan the next from what it taught, or to close it.',
+  availableFor: async ({ laneId, connection }) => (laneId && await isSeatedCos(connection?.walletAddress, laneId) ? {} : null),
   validate: async (payload, { connection }) => {
-    const denied = refusal(connection);
+    const denied = await refusal(connection);
     if (denied) return denied;
     const charter = await readCharter(connection.walletAddress).catch(() => null);
     const cap = charter?.delegation?.maxProgrammeRuns ?? PROGRAMME_RUNS_MAX;
@@ -47,9 +46,9 @@ export const programmeCloseIntent = Object.freeze({
   policyTool: 'programme.close',
   fieldsForPrompt: '{why, met}',
   descriptionForPrompt: 'Close the programme you lead: why says what its runs came to; met is true when its goal is met. A lead holds one open programme at a time.',
-  availableFor: async ({ connection }) => (refusal(connection) ? null : {}),
+  availableFor: async ({ laneId, connection }) => (laneId && await isSeatedCos(connection?.walletAddress, laneId) ? {} : null),
   validate: async (payload, { connection }) => {
-    const denied = refusal(connection);
+    const denied = await refusal(connection);
     if (denied) return denied;
     return { ok: true, value: { why: payload?.why, met: payload?.met === true } };
   },

@@ -121,6 +121,21 @@ describe('the table still tells the truth it always did', () => {
     expect(html).toContain('NO BEINGS IN THIS HOUSE YET');
   });
 
+  it('offers SEAL ON THIS COMPUTER when bound and BIND TO SEAL when unbound for an owed birth seal', () => {
+    const birthOwed = {
+      house: { name: 'Ashgrove' },
+      beings: [
+        { neumaId: 'kael-1', name: 'Kael', keypairCustody: true, sealed: true, birthSealed: false },
+        { neumaId: 'rugevil-1', name: 'Rugevil', keypairCustody: true, sealed: true, birthSealed: false },
+      ],
+    };
+    const html = render({ standing: birthOwed, activeId: 'kael-1' });
+    expect(html).toContain('data-testid="seal-local-kael-1"');
+    expect(html).toContain('SEAL ON THIS COMPUTER');
+    expect(tagAround(html, 'SEAL ON THIS COMPUTER')).toMatch(/^<button/);
+    expect(html).toContain('data-testid="bind-birth-rugevil-1"');
+  });
+
   it('survives with no onBind handler rather than throwing at the operator', () => {
     expect(() => render({ onBind: undefined })).not.toThrow();
     expect(render({ onBind: undefined })).toContain('BIND TO SEAL');

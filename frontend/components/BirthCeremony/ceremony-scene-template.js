@@ -16,14 +16,15 @@ export const STAGE_NAMES = Object.freeze([
   'FIRST WORDS - The Ceremony Ends',
 ]);
 
-// The stage header string — one producer for render() and updateStageDisplay()
-export const stageLabel = (stage) => `STAGE ${stage + 1} / ${STAGE_NAMES.length}`;
+// The stage header string — one producer for render() and updateStageDisplay(), clamped to 1..7.
+export const stageIndexOf = (stage) => Math.min(Math.max(0, Number.isInteger(stage) ? stage : 0), STAGE_NAMES.length - 1);
+export const stageLabel = (stage) => `STAGE ${stageIndexOf(stage) + 1} / ${STAGE_NAMES.length}`;
 
 export const ceremonySceneHTML = (scene) => `
       <div class="ceremony-scene">
         <div class="stage-header">
           <div class="stage-number">${stageLabel(scene.currentStage)}</div>
-          <div class="stage-name">${scene.stageNames[scene.currentStage]}</div>
+          <div class="stage-name">${scene.stageNames[stageIndexOf(scene.currentStage)]}</div>
         </div>
 
         <div class="message-container">

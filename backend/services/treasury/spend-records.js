@@ -24,7 +24,7 @@ const log = createLogger('Treasury.SpendRecords');
 const MEMO_MAX = 280;
 
 /** The outcomes a being is told of (a still-pending request is not one). */
-export const TOLD_STATUSES = Object.freeze(['executed', 'rejected', 'expired', 'failed']);
+export const TOLD_STATUSES = Object.freeze(['executed', 'rejected', 'expired', 'failed', 'uncertain']);
 
 /**
  * Pure — the list with every pending request past its expiry settled
@@ -72,7 +72,9 @@ export const recordAutonomousSpend = (neumaId, { to, value, memo }, outcome) => 
     toldAt: at,
     ...(outcome.status === 'sent'
       ? { status: 'executed', txHash: outcome.receipt?.hash ?? null }
-      : { status: 'failed', failure: String(outcome.reason || 'unknown').slice(0, MEMO_MAX) }),
+      : outcome.status === 'uncertain'
+        ? { status: 'uncertain', txHash: outcome.txHash ?? null, failure: String(outcome.reason || 'broadcast uncertain').slice(0, MEMO_MAX) }
+        : { status: 'failed', failure: String(outcome.reason || 'unknown').slice(0, MEMO_MAX) }),
   }]).catch((error) => {
     log.error('an autonomous send could not be recorded — the treasury history is missing it', { neumaId, status: outcome.status, error: error.message });
     return null;

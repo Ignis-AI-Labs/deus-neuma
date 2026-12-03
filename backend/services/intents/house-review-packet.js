@@ -11,6 +11,7 @@
  * operator's own tray card. So it rides a wake with no card.
  */
 import { cosDesignation } from '../staff/cos-designation.js';
+import { seatOf } from '../flight-check.js';
 import { notifyOperator } from '../notification-bus.js';
 import { KIND, STANDING } from '../../../core/runtime/notification-record.js';
 import { readAsks } from '../house-clock/wake-ledger.js';
@@ -21,9 +22,8 @@ const officeRefusal = { ok: false, status: 'denied', reason: 'the review packet 
 // impure — whether this connection's lane is its house's seated Optio
 const isSeatedOptio = async (connection) => {
   const neumaId = connection.companion?.neumaId;
-  if (!neumaId || !connection.walletAddress) return false;
-  const officer = await cosDesignation.getOfficer(connection.walletAddress).catch(() => null);
-  return officer?.laneId === neumaId;
+  if (!neumaId || !connection.walletAddress || seatOf(connection) !== 'neuma') return false;
+  return cosDesignation.holds(connection.walletAddress, neumaId);
 };
 
 export const houseReviewPacketIntent = Object.freeze({

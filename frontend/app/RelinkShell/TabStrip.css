@@ -11,9 +11,9 @@
   align-items: flex-end;
   gap: var(--space-2);
   flex-wrap: wrap;
-  padding: var(--space-1) var(--space-2) 0;
+  padding: 4px var(--space-2) 0;
   border-bottom: 1px solid var(--line-hover);
-  background: color-mix(in srgb, var(--color-white) 3.5%, var(--color-void));
+  background: color-mix(in srgb, var(--color-white) 2.5%, var(--color-void));
 }
 
 /* The rail scrolls sideways when the tabs outrun it. A sideways scroller is a
@@ -23,9 +23,10 @@
    sight. The rail takes that pixel itself (down over the rule, padded back),
    and never scrolls down. */
 .tabstrip-rail {
+  flex: 1 1 0;
   display: flex;
   align-items: stretch;
-  gap: 1px; /* a hairline between tabs, not a gutter */
+  gap: 2px;
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
@@ -35,6 +36,7 @@
 }
 
 .tabstrip-tab {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   border: 1px solid transparent;
@@ -47,8 +49,9 @@
    ground, laid over the rail's bottom rule so the two read as one surface. */
 .tabstrip-tab.is-on {
   border-color: var(--line-hover);
+  border-top-color: var(--signal);
   background: var(--color-void);
-  box-shadow: inset 0 2px 0 var(--signal);
+  box-shadow: inset 0 1px 0 var(--signal);
   margin-bottom: -1px;
   padding-bottom: 1px;
 }
@@ -64,14 +67,14 @@
 .tabstrip-face {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 6px;
   background: transparent;
   border: none;
-  padding: var(--space-1) var(--space-2);
+  padding: 5px 8px 5px 10px;
   color: var(--color-text-secondary);
   cursor: pointer;
   min-width: 0;
-  max-width: 180px;
+  max-width: 192px;
 }
 
 .tabstrip-face:hover .tabstrip-name {
@@ -157,17 +160,27 @@
 }
 
 .tabstrip-open {
+  flex: 0 0 auto;
+  align-self: center;
   display: flex;
   gap: var(--space-1);
+  padding-bottom: 4px;
   margin-left: auto;
 }
 
 .tabstrip-new {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
   background: transparent;
   border: 1px solid var(--line);
-  padding: var(--space-1) var(--space-2);
+  padding: 0 var(--space-2);
+  line-height: 1;
+  white-space: nowrap;
   color: var(--color-text-tertiary);
   cursor: pointer;
+  transition: color var(--snap), border-color var(--snap);
 }
 
 .tabstrip-new:hover {
@@ -214,14 +227,10 @@
   color: var(--signal);
 }
 
-/* The LIVE mark — this sitting is mid-turn. SIGNAL, and breathing: it is the
-   one place the strip must read as alive, above all on a background tab. */
-.tabstrip-live {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  flex: 0 0 auto;
-  background: var(--signal);
+/* The LIVE mark — KindMark wears SIGNAL and breathes while a sitting is
+   mid-turn, keeping one node per tab with zero width shift. */
+.tabstrip-mark.is-live {
+  color: var(--signal);
   animation: tabstrip-live-breathe 1.6s ease-in-out infinite;
 }
 
@@ -241,19 +250,20 @@
 .tabstrip-ground {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 10ch;
+  max-width: 12ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding-left: var(--space-1);
-  margin-left: var(--space-1);
+  padding-left: 6px;
+  margin-left: 2px;
   border-left: 1px solid var(--color-border-primary);
   color: var(--tabstrip-ground-ink, #b9a2d0);
-  font-size: var(--text-xs);
-  letter-spacing: var(--tracking-wide);
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.1em;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .tabstrip-close { transition: none; }
-  .tabstrip-live { animation: none; }
+  .tabstrip-mark.is-live { animation: none; }
 }

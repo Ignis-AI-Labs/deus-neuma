@@ -64,18 +64,41 @@ export const decayedLevel = (rms, silentForMs, decayMs = PLAYBACK_ACTIVITY_MS) =
  *   dispose: () => void,
  * }}
  */
-export const createVoiceSink = ({ createContext, enabled = true } = {}) => {
-  const scheduler = createVoiceScheduler({ createContext, enabled });
+// pure — duration in ms for a raw PCM chunk (0 for encoded chunks whose length
+// is only known once decoded asynchronously).
+const rawChunkDurationMs = (bytes, { format = 'pcm_s16le', sampleRate = 24000, channels = 1 } = {}) => {
+  const fmt = String(format || 'pcm_s16le').toLowerCase();
+  if (!RAW_FORMATS.has(fmt) || !bytes?.byteLength) return 0;
+  const bps = fmt === 'pcm_f32le' ? 4 : 2;
+  const ch = Math.max(1, (channels | 0) || 1);
+  const sr = Number(sampleRate) > 0 ? Number(sampleRate) : 24000;
+  const frames = Math.floor(bytes.byteLength / bps / ch);
+  return (frames / sr) * 1000;
+};
 
-  // THE PLAYBACK LEVEL TAP (SPEECH SYSTEM F-04): the being's voice as numbers
-  // — the RMS of each real chunk passing through pushAudio, decaying to
-  // silence. This is deliberately NOT an AnalyserNode on the playback graph:
-  // voice-scheduler.js owns that graph (and is another workstream's file),
-  // and the bytes ARE the audio — measuring exactly what gets scheduled is
-  // measuring the stream itself, with no second graph to keep in step.
+export const createVoiceSink = ({ createContext, enabled = true } = {}) => {
+  // THE PLAYBACK LEVEL TAP (SPEECH SYSTEM F-04): tracks BOTH the RMS of real
+  // chunks AND when the scheduled audio actually finishes playing out of the
+  // speakers (`scheduledEndWallMs`). Fast local TTS (CSM/Kokoro, RTF 0.11-0.25)
+  // delivers a 4 s sentence over WS in ~500 ms — tracking real scheduled duration
+  // prevents early SPEAKING→WAITING drops and hands-free self-barge-in.
   let lastRms = 0;
   let lastSoundAt = 0;
-  const silenceTap = () => { lastRms = 0; lastSoundAt = 0; };
+  let scheduledEndWallMs = 0;
+  const silenceTap = () => { lastRms = 0; lastSoundAt = 0; scheduledEndWallMs = 0; };
+
+  const scheduler = createVoiceScheduler({
+    createContext,
+    enabled,
+    onScheduled: (durationSec) => {
+      if (!(durationSec > 0)) return;
+      const now = Date.now();
+      const durMs = durationSec * 1000;
+      if (scheduledEndWallMs < now + durMs * 0.5) {
+        scheduledEndWallMs = Math.max(scheduledEndWallMs, now) + durMs;
+      }
+    },
+  });
 
   return {
     // Queue one voice:audio frame for in-order playback.
@@ -90,8 +113,11 @@ export const createVoiceSink = ({ createContext, enabled = true } = {}) => {
         return;
       }
       if (bytes.byteLength === 0) return;
+      const now = Date.now();
       lastRms = chunkRms(bytes, frame.format, frame.channels);
-      lastSoundAt = Date.now();
+      lastSoundAt = now;
+      const durMs = rawChunkDurationMs(bytes, frame);
+      if (durMs > 0) scheduledEndWallMs = Math.max(scheduledEndWallMs, now) + durMs;
       scheduler.pushChunk(bytes, frame);
     },
 
@@ -112,12 +138,14 @@ export const createVoiceSink = ({ createContext, enabled = true } = {}) => {
     isSupported() { return scheduler.isSupported(); },
 
     // impure — the live playback read-out for the visualization layer:
-    // { level, active }, frozen. active = real audio was scheduled within the
-    // activity window AND the sink is enabled; level decays to silence after
-    // the last chunk (encoded frames report activity with level 0 — honest).
+    // { level, active }, frozen. active = real audio is still playing (on the
+    // scheduled playback timeline) or within the trailing decay window, AND the
+    // sink is enabled. Encoded frames report activity with honest level 0.
     getPlaybackState(now = Date.now()) {
-      const silentFor = lastSoundAt > 0 ? now - lastSoundAt : Infinity;
-      const active = scheduler.isEnabled() && silentFor < PLAYBACK_ACTIVITY_MS;
+      if (!scheduler.isEnabled()) return Object.freeze({ level: 0, active: false });
+      const endAt = Math.max(lastSoundAt, scheduledEndWallMs);
+      const silentFor = endAt > 0 ? Math.max(0, now - endAt) : Infinity;
+      const active = endAt > 0 && silentFor < PLAYBACK_ACTIVITY_MS;
       return Object.freeze({
         level: active ? decayedLevel(lastRms, silentFor) : 0,
         active,

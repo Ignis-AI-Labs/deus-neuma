@@ -30,12 +30,13 @@ import { MIND_TOOLS } from '../../backend/services/mind-tools.js';
 import { MAP_TOOLS } from '../../backend/services/map-being-tools.js';
 import { PLAN_SUBMIT_TOOL } from '../../backend/services/team-tool-defs.js';
 import { SOCIAL_TOOLS } from '../../backend/services/portal-tools/social-read-tools.js';
+import { PDF_FORM_TOOLS } from '../../backend/services/pdf-form/pdf-form-tools.js';
 
 /** The real catalog a being carries, assembled from the real definitions. */
 const CATALOG = Object.freeze([
   TOOL_SEARCH_TOOL, PLAN_SUBMIT_TOOL, ACCESS_REQUEST_TOOL,
   ...FS_PRIMITIVE_TOOLS, ...WEB_TOOLS, ...MIND_TOOLS, ...MAP_TOOLS,
-  ...SOCIAL_TOOLS,
+  ...SOCIAL_TOOLS, ...PDF_FORM_TOOLS,
 ]);
 
 /** One search through the real code path. The connection shape is the real one. */
@@ -239,6 +240,13 @@ describe('the 2026-08-31 trim — helpers never answer an action phrase, and the
     const helper = result.tools.find(({ id }) => id === 'filesystem/request_file_access');
     expect(helper.description).toBe(ACCESS_REQUEST_TOOL.description);
     expect(helper.call).toBe('system/call {"tool": "filesystem/request_file_access", "args": {…}}');
+  });
+
+  // Keir, House Aldmere, 2026-11-25: she searched the tool's own name and was told "no tool matched".
+  test('a tool is found by its name written whole, with or without its family', () => {
+    expect(idsFor('pdf_form_fill')).toEqual(['press/pdf_form_fill']);
+    expect(idsFor('press/pdf_form_fill')).toEqual(['press/pdf_form_fill']);
+    expect(new Set(idsFor('pdf_form'))).toEqual(new Set(['press/pdf_form_read', 'press/pdf_form_fill']));
   });
 
   test('a family ask still returns the WHOLE family — the default cap never cuts the hands', () => {

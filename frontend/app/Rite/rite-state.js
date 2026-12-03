@@ -68,8 +68,12 @@ export const riteAt = (rite, t) => {
     open: begin ? ease(since(begin.at, t, RITE.BEGIN_MS)) : 0,
   };
 
-  // II — the measure: each stage's pitch, as it is measured
-  const measure = seen.filter((e) => e.type === 'birth:measured').map((e) => ({ ...measuredOf(e), lit: ease(since(e.at, t, 900)) }));
+  // II — the measure: each stage's pitch, deduplicated by stage so retries replace rather than stack
+  const byStage = new Map();
+  for (const e of seen) {
+    if (e.type === 'birth:measured') byStage.set(e.stage, e);
+  }
+  const measure = [...byStage.values()].map((e) => ({ ...measuredOf(e), lit: ease(since(e.at, t, 900)) }));
 
   // — the forging: finalize's steps as they complete
   const forge = {
@@ -85,11 +89,13 @@ export const riteAt = (rite, t) => {
     opacity: ease(since(born, t, RITE.FILM_FADE_MS)),
   };
 
+  // Legacy film-only re-watch starts directly at birth:complete (born <= 0, no threshold events).
+  const hasThreshold = Boolean(begin) || seen.some((e) => e.type.startsWith('rite:')) || born > 0;
   return {
     movement,
     threshold,
-    // the threshold layer: whole until the lens opens, gone as stage 0 speaks
-    thresholdOpacity: 1 - threshold.open,
+    // the threshold layer: whole until the lens opens, gone as stage 0 speaks; 0 on film-only re-watch
+    thresholdOpacity: hasThreshold ? (1 - threshold.open) : 0,
     // the living piece: in after the lens opens, out as the film begins
     piece: (begin ? ease(since(begin.at, t, RITE.BEGIN_MS)) : 0) * (1 - ease(since(born, t, RITE.FILM_FADE_MS))),
     measure,

@@ -124,8 +124,8 @@ const postToOptio = async ({ wallet, from, re, body, reason = 'run-check-in', re
   const { root } = await loadHouseWorkspace(wallet).catch(() => ({ root: null }));
   if (!root) return false;
   const text = body.length > POST_BODY_MAX ? `${body.slice(0, POST_BODY_MAX - 1)}…` : body;
-  const post = await appendPost(root, makePost({ from, to: officer.laneId, re, body: text, now: new Date().toISOString() }), { wake });
-  // The Optio has work — the run's watch: the house clock may wake it.
+  // Append without triggering a second generic 'post' wake — the explicit reason wake below carries it once.
+  const post = await appendPost(root, makePost({ from, to: officer.laneId, re, body: text, now: new Date().toISOString() }), { wake: false });
   if (wake) signalWake({ seat: officer.laneId, reason, ref: `${ref}:${post.id}`, detail: { from, re } });
   return true;
 };

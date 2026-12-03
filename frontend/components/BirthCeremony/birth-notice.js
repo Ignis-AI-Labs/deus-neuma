@@ -35,7 +35,7 @@ export const birthTerminalNotice = (type, data = {}) => {
     case 'birth:resume_completion_error':
       return {
         title: 'THE SUMMONING FALTERED',
-        message: data.error
+        message: data.message || data.error
           || 'Completion could not be confirmed. Return to the gateway to check for an unfinished summoning before starting another.',
       };
     case 'birth:completion_error':
@@ -51,7 +51,9 @@ export const birthTerminalNotice = (type, data = {}) => {
       };
     case 'birth:blocked':
       return {
-        title: 'THE SUBSTRATE MUST BE SOVEREIGN',
+        title: data.code === 'install_owner_required'
+          ? 'INSTALL OWNER REQUIRED'
+          : 'THE SUBSTRATE MUST BE SOVEREIGN',
         message: data.reason
           || 'A neuma must be born through a SOVEREIGN door — a model in this house\'s own custody. Configure llama-server, LM Studio, or Ollama before summoning.',
       };

@@ -27,7 +27,11 @@ import { focusGroundOf } from './focus-ground.js';
 import { isLiveShell } from './open-folder-autonomy.js';
 import { normalizeToolMode } from './tool-policy.js';
 import { isWitnessLaneId } from './witness-lane.js';
+import { isHarnessLane, resolveHarnessRoute } from './harness-lane.js';
 import { ensureTurnSandbox } from './turn-sandbox.js';
+import { mountForTurn } from './silo-mount-service.js';
+import { houseSeatFor } from './house-titles.js';
+import neumaWorkspace from '../../core/workspace/neuma-workspace.js';
 import { createLogger } from './logger.js';
 
 const log = createLogger('FlightCheck');
@@ -74,7 +78,7 @@ export const reachLines = ({ focusGround, sandbox }) => {
     : '                without a focused folder, every path raises a card.');
   if (sandbox?.direct) {
     lines.push(`  shell         DIRECT on ${sandbox.sourceRoot} (SANDBOX OFF)`);
-    lines.push('                commands use the operator\'s normal OS user, environment, network and permissions; no overlay or masks.');
+    lines.push('                commands require approval and use the operator\'s OS user, an allowlisted environment, network and permissions; no overlay or masks.');
   } else if (sandbox?.live) {
     lines.push(`  shell         LIVE on ${sandbox.sourceRoot} (SANDBOX ON, AUTO in the operator's open folder)`);
     lines.push('                shell writes land in that folder; .git and secret-shaped paths are masked.');
@@ -103,6 +107,51 @@ const substrateLines = (route) => {
   ];
 };
 
+const shortHex = (value) => (typeof value === 'string' && value.length > 12
+  ? `${value.slice(0, 8)}…${value.slice(-4)}`
+  : value || null);
+
+// pure — silo + local/on-chain seal readout when a silo account is present.
+const siloLines = (silo) => {
+  if (!silo) return [];
+  const layers = Array.isArray(silo.layers) ? silo.layers : [];
+  const deferred = Array.isArray(silo.deferred) ? silo.deferred : [];
+  const compileSeal = silo.sealed
+    ? 'DUAL-SEALED — platform key + your own wallet signed all layer hashes'
+    : silo.platformAttested
+      ? `LOCAL PLATFORM SEALED${silo.platformAddress ? ` (${shortHex(silo.platformAddress)})` : ''} — all ${layers.length} layer hashes signed locally`
+      : 'UNSEALED — layer hashes verified; awaiting local platform signing';
+  const birth = silo.birthSeal;
+  const birthLine = birth
+    ? `on this computer ${birth.local ? '✓' : '○'} · on Ethereum ${birth.onchain ? `✓${birth.txHash ? ` (${shortHex(birth.txHash)})` : ''}` : '(optional)'}`
+    : '(not recorded on this seat)';
+  const custodyParts = [];
+  if (silo.keypairCustody === true) custodyParts.push('keypair custody secured');
+  else if (silo.keypairCustody === false) custodyParts.push('keypair custody owed');
+  custodyParts.push(silo.voiceSealed ? 'founding voice sealed' : 'founding voice unsealed');
+  return [
+    `  schema        ${silo.schema} · ${layers.length} layers verified (${layers.join(', ')})`,
+    ...(deferred.length ? [`  deferred      ${deferred.join(', ')}`] : []),
+    `  compile seal  ${compileSeal}`,
+    `  birth seal    ${birthLine}`,
+    `  custody       ${custodyParts.join(' · ')}`,
+  ];
+};
+
+// pure — delegation standing when present.
+const delegationLines = (delegation) => {
+  if (!delegation) return [];
+  const seatText = delegation.houseName
+    ? `House ${delegation.houseName}${delegation.title ? ` · ${delegation.title}` : ' · member (not yet seated with a title)'}`
+    : (delegation.title || 'member');
+  const planText = delegation.hasPlan ? 'standing plan active' : 'no standing plan';
+  return [
+    `  seat          ${seatText}`,
+    `  work          ${delegation.openTasks} open task(s) · ${planText}`,
+    `  channels      ${delegation.channels?.length ? delegation.channels.join(', ') : '(none advertised this turn)'}`,
+  ];
+};
+
 /**
  * Render one report as the text a being reads and may hand to its operator.
  * Pure.
@@ -116,11 +165,19 @@ export const formatFlightCheck = (report) => {
       `  ${TIER_LABEL[tier]} (${names.length}):`,
       ...names.map((n) => `    ${n}`),
     ]);
+  const skillExtra = [];
+  if (report.skillDoors?.length) {
+    skillExtra.push(`  doors         ${report.skillDoors.join(' · ')}`);
+  }
+  if (Array.isArray(report.acquiredSkills)) {
+    skillExtra.push(`  acquired      ${report.acquiredSkills.length ? report.acquiredSkills.join(', ') : '(none summoned yet — summon via skill/use_skill to record)'}`);
+  }
   return [
     `FLIGHT CHECK — ${report.name} · ${report.seat} seat · ${report.checkedAt}`,
     '',
     'SUBSTRATE',
     ...substrateLines(report.substrate),
+    ...(report.silo ? ['', 'SILO & SEALS', ...siloLines(report.silo)] : []),
     '',
     'REACH',
     ...reachLines(report.reach),
@@ -130,6 +187,8 @@ export const formatFlightCheck = (report) => {
     '',
     `SKILLS — ${report.skills.length}`,
     ...(report.skills.length ? [`  ${report.skills.join(', ')}`] : ['  (none loaded)']),
+    ...skillExtra,
+    ...(report.delegation ? ['', 'DELEGATION', ...delegationLines(report.delegation)] : []),
     '',
     'LIMITS',
     ...report.limits.map((l) => `  ${l}`),
@@ -166,12 +225,15 @@ export const FLIGHT_CHECK_TOOLS = Object.freeze([
  * wrong custody, wrong wallet standing, wrong route resolver. The lane id names
  * the same truth independently, so the two together cannot both go quiet.
  * @param {object} connection
- * @returns {'neuma'|'witness'}
+ * @returns {'neuma'|'witness'|'harness'}
  */
 export const seatOf = (connection) => (
   connection?.companion?.participantKind === 'witness'
   || isWitnessLaneId(connection?.companion?.neumaId)
-    ? 'witness' : 'neuma');
+    ? 'witness'
+    : connection?.companion?.participantKind === 'harness'
+      || isHarnessLane(connection?.companion?.neumaId)
+      ? 'harness' : 'neuma');
 
 /** pure — does this dispatch match the flight check? */
 export const isFlightCheckTool = (match) =>
@@ -201,7 +263,9 @@ const routeFor = async (seat, laneId) => {
   try {
     return maskRoute(seat === 'witness'
       ? await resolveWitnessRoute(laneId)
-      : await resolveNeumaRoute(laneId));
+      : seat === 'harness'
+        ? await resolveHarnessRoute(laneId)
+        : await resolveNeumaRoute(laneId));
   } catch (err) {
     log.warn('flight check could not resolve route', { laneId, seat, err: err.message });
     return maskRoute({ provider: '(unresolved)', model: null, endpoint: null, source: 'error', configured: false, reason: err.message });
@@ -221,22 +285,56 @@ const routeFor = async (seat, laneId) => {
  * @param {string} input.checkedAt ISO timestamp supplied by the caller
  * @returns {Promise<object>} the report
  */
+const DELEGATION_TOOL_IDS = new Set([
+  'team/shadow_clone', 'team/plan_submit', 'tasks/task_list', 'tasks/task_add', 'tasks/task_update',
+]);
+
 const readFlightCheck = async ({ connection, seat, tools, skills = [], sandbox = null, checkedAt }) => {
   const laneId = connection?.companion?.neumaId || null;
   const live = isLiveShell({ mode: normalizeToolMode(connection?.toolMode), sourceRoot: sandbox?.sourceRoot, ground: focusGroundOf(connection) });
   const substrate = await routeFor(seat, laneId);
+  const [driver, tree, houseSeat] = await Promise.all([
+    seat === 'neuma' && laneId
+      ? mountForTurn(connection, laneId, substrate).catch(() => null)
+      : null,
+    laneId ? neumaWorkspace.readSkillTree(laneId).catch(() => null) : null,
+    seat === 'neuma' && connection?.walletAddress && laneId
+      ? houseSeatFor(connection.walletAddress, laneId).catch(() => null)
+      : null,
+  ]);
+  const toolIds = (tools || []).map((t) => `${t.server}/${t.name}`);
+  const skillDoors = toolIds.filter((id) => id.startsWith('skill/')).sort();
+  const delegationChannels = toolIds.filter((id) => DELEGATION_TOOL_IDS.has(id) || id.startsWith('team/') || id.startsWith('staff/')).sort();
+  const acquiredSkills = Array.isArray(tree)
+    ? tree.map((s) => s?.skill || s?.name).filter(Boolean).sort()
+    : Array.isArray(tree?.skills)
+      ? tree.skills.map((s) => s?.skill || s?.name).filter(Boolean).sort()
+      : null;
+  const delSummary = driver?.account?.delegationSummary || null;
   return {
     name: connection?.companion?.name || laneId || 'unnamed',
     seat,
     checkedAt,
     substrate,
+    silo: driver?.account || null,
     reach: { focusGround: focusGroundOf(connection) || null, sandbox: sandbox && { ...sandbox, live } },
     tools: summarizeTools(tools),
     skills: (skills || []).map((s) => (typeof s === 'string' ? s : s?.name)).filter(Boolean).sort(),
+    skillDoors,
+    ...(acquiredSkills ? { acquiredSkills } : {}),
+    delegation: seat === 'neuma' && (delSummary || houseSeat || delegationChannels.length)
+      ? {
+        houseName: houseSeat?.houseName || null,
+        title: houseSeat?.title || delSummary?.title || null,
+        openTasks: delSummary?.openTasks ?? 0,
+        hasPlan: Boolean(delSummary?.hasPlan),
+        channels: delegationChannels,
+      }
+      : null,
     limits: [
       `session tool mode: ${connection?.toolMode || 'ask'} — governs WHETHER an act asks, never WHERE it may reach`,
       ...(sandbox?.direct ? [
-        'shell commands: SANDBOX OFF — direct execution with the normal OS user, environment, network and permissions; no overlay or masks',
+        'shell commands: SANDBOX OFF — approval-required direct execution with the operator\'s OS user, an allowlisted environment, network and permissions; no overlay or masks',
       ] : sandbox ? [
         'shell commands: 30s default timeout (120s max), final 50 KiB per output stream retained (display truncation does not stop execution), network requires its own grant, empty HOME',
         live ? 'shell writes land in the operator\'s open folder (AUTO); .git and secrets stay masked, so history is the safety net'

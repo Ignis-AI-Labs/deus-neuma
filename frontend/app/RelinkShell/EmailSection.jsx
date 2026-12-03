@@ -133,7 +133,9 @@ export const EmailSection = ({ account, error, onChanged, stateFilter, openKey, 
   const [roster, setRoster] = useState([]);
 
   useEffect(() => {
-    getRosterForBinding().then(setRoster).catch(() => setRoster([]));
+    getRosterForBinding()
+      .then((list) => setRoster(list.filter((m) => m.participantKind === 'neuma')))
+      .catch(() => setRoster([]));
   }, []);
 
   const item = emailItem(account);

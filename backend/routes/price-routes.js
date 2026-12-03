@@ -19,19 +19,20 @@
 import express from 'express';
 import { requireAuth } from '../services/auth.js';
 import { createLogger } from '../services/logger.js';
+import { testEndpoint } from '../services/test-endpoint-door.js';
+import { isConnectionOn } from '../services/connections/connection-switches.js';
+
+const MARKET_PRICES_CONNECTION = 'market-prices';
 
 const router = express.Router();
 const log = createLogger('Prices');
 
 router.use(requireAuth);
 
-// The upstream price feed. Read PER CALL through NEUMA_COINGECKO_URL — the
-// same isolation law as the settings paths — so this route can be aimed at a
-// mirror, a cache, or a local server. Without it the URL was a hardcoded
-// const, which meant the price lane could not be exercised at all without
-// reaching the live public API: rate-limited, flaky, and outbound network from
-// a test suite that has no business making any (#390 tranche 6).
-const coingecko = () => process.env.NEUMA_COINGECKO_URL || 'https://api.coingecko.com/api/v3';
+// The upstream price feed is pinned in production. NEUMA_COINGECKO_URL admits
+// a loopback stand-in only under NODE_ENV=test, so the real route can be exercised
+// without rate-limited, flaky outbound network from a test suite (#390 tranche 6).
+const coingecko = () => testEndpoint(process.env, 'NEUMA_COINGECKO_URL', 'https://api.coingecko.com/api/v3');
 const TTL_MS = 60_000;   // one upstream call per minute, shared across clients
 const FETCH_MS = 6000;   // upstream timeout — never hang the wallet on a slow feed
 
@@ -93,6 +94,7 @@ const loadEthPrice = async () => {
 // GET /api/v1/prices/eth → { usd, change24h, asOf } | { usd: null }
 router.get('/eth', async (_req, res) => {
   try {
+    if (!isConnectionOn(MARKET_PRICES_CONNECTION)) return res.json({ usd: null, off: true });
     if (ethCache && Date.now() - ethCache.at < TTL_MS) return res.json(ethCache.data);
     // Coalesce concurrent cold-miss callers onto one in-flight upstream request.
     if (!ethInFlight) ethInFlight = loadEthPrice().finally(() => { ethInFlight = null; });
@@ -125,6 +127,7 @@ const loadTokenPrices = async (ids, key) => {
 // caller renders "—" rather than a fabricated value.
 router.get('/tokens', async (req, res) => {
   try {
+    if (!isConnectionOn(MARKET_PRICES_CONNECTION)) return res.json({});
     const ids = [...new Set(String(req.query.ids || '').split(',').map((s) => s.trim()).filter(Boolean))]
       .filter((id) => ID_RE.test(id));
     if (ids.length === 0) return res.json({});

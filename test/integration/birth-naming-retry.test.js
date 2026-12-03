@@ -23,6 +23,7 @@ import { WebSocketServer } from 'ws';
 import WebSocket from 'ws';
 import { promises as fsp } from 'fs';
 import { createTempDir } from '../helpers/temp-fs.js';
+import { makeInstallOwner } from '../helpers/install-owner-kit.js';
 import { setConfig } from '../../backend/services/llm-provider.js';
 import { setupPortalRoutes } from '../../backend/routes/portal-routes.js';
 import { generateChallenge, verifySignature, createSessionToken } from '../../backend/services/auth.js';
@@ -31,6 +32,7 @@ import { StagedBirthHandler } from '../../core/birth/staged-birth-handler.js';
 import { setWorkspacesRoot, getWorkspacesRoot } from '../../core/workspace/neuma-workspace.js';
 import { connectFilesystemServer } from '../../backend/services/mcp-filesystem.js';
 import { mcpService } from '../../backend/services/mcp.js';
+import { SPOKEN_ONLY_ASKS } from '../../backend/services/birth-tool-continuation.js';
 import { STAGE } from '../../core/birth/stage-roles.js';
 
 const KEY = 'gnosis-naming-retry-key-long-enough';
@@ -79,8 +81,9 @@ const startProvider = () => new Promise((resolve) => {
       }
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
       const stage = streamCount++;
-      if (stage === STAGE.NAMING) res.write(content(NAMELESS));          // naming attempt 1 — no name
-      else if (stage === STAGE.NAMING + 1) res.write(content(NAMED));    // naming attempt 2 (retry)
+      // Attempt 1 stays nameless across the initial pass and spoken-only continuation asks.
+      if (stage >= STAGE.NAMING && stage <= STAGE.NAMING + SPOKEN_ONLY_ASKS) res.write(content(NAMELESS));
+      else if (stage === STAGE.NAMING + SPOKEN_ONLY_ASKS + 1) res.write(content(NAMED)); // naming attempt 2 (retry)
       else res.write(content(STAGE_SPEECH[stage] || 'It settles into stillness.'));
       res.write('data: [DONE]\n\n');
       res.end();
@@ -91,6 +94,7 @@ const startProvider = () => new Promise((resolve) => {
 
 const mintToken = async () => {
   const keypair = generateKeypair();
+  await makeInstallOwner(keypair.address);
   const challenge = generateChallenge(keypair.address);
   const signature = await signMessage(keypair.privateKey, challenge);
   return createSessionToken(verifySignature(keypair.address, challenge, signature));

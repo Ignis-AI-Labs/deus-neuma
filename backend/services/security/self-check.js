@@ -50,6 +50,7 @@ const HARD_GATED = Object.freeze([
   ['intents', 'security.assess'], ['intents', 'security.escalate'], ['intents', 'security.circuit-breaker'],
   ['intents', 'wallet.send'], ['intents', 'team.workspace-run'], ['intents', 'email.send'], ['intents', 'social.post'],
   ['intents', 'tasks.operator-drop'], ['filesystem', 'delete_file'],
+  ['intents', 'web.download'], ['intents', 'media.save'], ['intents', 'forge.install'], ['intents', 'forge.workflow'],
 ]);
 // The machine-wide changes the install-owner ruling gated (ruling, 2026-10-19).
 export const OWNER_GATED_ROUTES = Object.freeze([
@@ -73,6 +74,10 @@ export const OWNER_GATED_ROUTES = Object.freeze([
   'POST /api/v1/harness/servers/release', 'POST /api/v1/bench/stop', 'PUT /api/v1/chain/access',
   'POST /api/v1/bench/preflight', 'POST /api/v1/bench/launch', 'POST /api/v1/bench/relight', 'POST /api/v1/bench/proof-run',
   'POST /api/v1/gallery/roots', 'DELETE /api/v1/gallery/roots/:id',
+  'PUT /api/v1/cso/tripwire/', 'POST /api/v1/cso/tripwire/release',
+  'GET /api/v1/cso/network', 'POST /api/v1/cso/egress/recipes', 'POST /api/v1/cso/egress/process', 'POST /api/v1/cso/egress/block',
+  'PUT /api/v1/connections/:id', 'POST /api/v1/connections/air-gap',
+  'GET /api/v1/substrate/network', 'GET /api/v1/substrate/network/history', 'GET /api/v1/substrate/hardware-faults',
 ]);
 
 // impure — the routes the backend mounts, read from a throwaway app built by

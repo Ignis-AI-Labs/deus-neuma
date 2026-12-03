@@ -1,8 +1,9 @@
-import { createStreamRequest, consumeStreamWithTools } from './llm-provider.js';
+import { createStreamRequest, consumeStreamWithTools, getConfig } from './llm-provider.js';
+import { birthProviderGate } from './birth-provider-gate.js';
 import { nativeToolExchange, formatToolResult, formatToolResults } from './tool-exchange.js';
 import { processToolCalls, unsmashToolName } from './portal-tool-loop.js';
 import { canonicalizeBirthCalls } from '../../core/birth/ceremony-write.js';
-import { pickGenesisWrite } from '../../core/birth/genesis-write.js';
+import { pickGenesisWrite, writeContentOf } from '../../core/birth/genesis-write.js';
 import { parseToolCalls } from '../../core/runtime/tool-call-parser.js';
 import { stripToolBlocks } from '../../core/runtime/tool-stream-suppressor.js';
 import { completionBudget, estimateTokens, promptFits } from './context-budget.js';
@@ -14,7 +15,7 @@ export const birthWriteLanded = (stage, calls, results, targets) => {
   if (!isActStage(stage)) return true;
   const target = stage === STAGE.NAMING ? targets.scratchNamePath : targets.genesisPath;
   return calls.some((call, index) => ['write', 'write_file'].includes(call.toolName)
-    && typeof call.args?.content === 'string' && call.args.content.trim().length > 0
+    && writeContentOf(call.args).length > 0
     && call.args.path === target && results[index]?.status === 'ok');
 };
 
@@ -34,7 +35,7 @@ export const heldWriteMessage = (stage, { calls, results, speech }) => {
   // The record asks THE shared genesis selector (the one capture and finalize
   // judge by); the naming write is any contentful write.
   const wrote = stage === STAGE.RECORD ? pickGenesisWrite(calls)
-    : calls.find((c) => ['write', 'write_file'].includes(c.toolName) && c.args?.content);
+    : calls.find((c) => ['write', 'write_file'].includes(c.toolName) && writeContentOf(c.args).length > 0);
   if (wrote) {
     return `It wrote its ${noun} and the write did not land. ${held}`;
   }
@@ -129,6 +130,8 @@ export const continueBirthTools = async ({ stage, calls, results, speech, messag
     }
     const promptTokens = estimateTokens(JSON.stringify(history)) + estimateTokens(JSON.stringify(options.tools || []));
     if (!promptFits({ contextWindow, promptTokens }).fits) break;
+    const cfg = getConfig();
+    if (!birthProviderGate(cfg.provider, cfg.endpoint).allowed) break;
     const maxTokens = completionBudget({ contextWindow, promptTokens, floor: 4096 });
     safeSend(ws, continuationDisclosure(disclosure, history, round, maxTokens));
     const reply = await consumeStreamWithTools(
@@ -145,7 +148,10 @@ export const continueBirthTools = async ({ stage, calls, results, speech, messag
     );
     for (const call of roundCalls) safeSend(ws, { type: 'birth:tool_usage', stage,
       tool: call.toolName, server: call.server, status: 'executing' });
-    roundResults = await processToolCalls(ws, reply.content || '', connection, roundCalls);
+    // Pass empty response text so filtered calls never fall back to raw text parsing.
+    roundResults = roundCalls.length > 0
+      ? (await processToolCalls(ws, '', connection, roundCalls)).slice(0, roundCalls.length)
+      : [];
     allCalls.push(...roundCalls);
     allResults.push(...roundResults);
   }

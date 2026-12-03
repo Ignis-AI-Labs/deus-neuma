@@ -43,6 +43,9 @@ export const runInWake = (wake, fn) => context.run({ depth: wake.depth ?? 0, wak
  */
 export const runOutsideWake = (fn) => context.exit(fn);
 
+/** How deep in a chain of house turns the caller runs: 0 outside any (an operator's chat). */
+export const wakeDepth = () => context.getStore()?.depth ?? 0;
+
 /**
  * A seat has work. Fire-and-forget.
  * @param {{seat: string, reason: string, ref: string, detail?: Object}} signal

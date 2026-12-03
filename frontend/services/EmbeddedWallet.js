@@ -50,14 +50,16 @@ export {
 export const canCreateWallet = () => regView().wallets.length < MAX_WALLETS;
 
 /**
- * Summon a NEW wallet (counts toward the cap). Returns its id, address, and
- * 24-word recovery phrase (shown once).
+ * Summon a NEW wallet (counts toward the cap). On desktop (P6-10), the 24-word
+ * phrase is displayed in the trusted main-process window and never returned to
+ * the renderer (`{ id, address, shown: true }`). In browser dev mode, returns
+ * `{ id, address, mnemonic }`.
  * @param {string} password
- * @returns {Promise<{id: string, address: string, mnemonic: string}>}
+ * @returns {Promise<{id: string, address: string, mnemonic?: string, shown?: true}>}
  */
 export const createEmbeddedWallet = async (password) => {
   if (desktop()) {
-    const res = await window.neuma.wallet.create(password);
+    const res = await window.neuma.wallet.createShown(password);
     await refreshDesktopCache();
     noteUnlocked(true);
     return res;
@@ -77,11 +79,12 @@ export const canMakeKeyForMe = async () => {
 };
 
 /**
- * Make, keep and unlock a key for the operator in one step.
- * @returns {Promise<{id: string, address: string, mnemonic: string}>}
+ * Make, keep and unlock a key for the operator in one step. On desktop (P6-10),
+ * the phrase is shown only in the trusted window (`{ id, address, shown: true }`).
+ * @returns {Promise<{id: string, address: string, shown: true}>}
  */
 export const createWalletForMe = async () => {
-  const res = await window.neuma.wallet.createForMe();
+  const res = await window.neuma.wallet.createForMeShown();
   await refreshDesktopCache();
   noteUnlocked(true);
   return res;
@@ -138,13 +141,35 @@ export const encryptMnemonicToKeystore = async (mnemonic, password) => {
 };
 
 /**
+ * Export an encrypted V3 keystore backup file via the desktop main process so
+ * the wallet's secret never crosses IPC in plaintext (P6-10).
+ * @param {string|null} id
+ * @param {string|null} walletPassword - null for a key made for the operator
+ * @param {string} filePassword
+ * @returns {Promise<{ok: boolean, saved?: boolean, cancelled?: boolean}>}
+ */
+export const exportDesktopKeystore = async (id, walletPassword, filePassword) => {
+  if (!desktop() || typeof window.neuma.wallet.exportKeystore !== 'function') {
+    throw new Error('Desktop keystore export is unavailable here.');
+  }
+  return window.neuma.wallet.exportKeystore(id, walletPassword, filePassword);
+};
+
+/**
  * Import a wallet from an encrypted keystore (V3) JSON file (decrypt with the
- * given password, re-seal under the same password locally).
+ * given password, re-seal under the same password locally). On desktop, the
+ * keystore is decrypted inside main so plaintext never enters the renderer.
  * @param {string} keystoreJson
  * @param {string} password
  * @returns {Promise<{id: string, address: string}>}
  */
 export const importEmbeddedKeystore = async (keystoreJson, password) => {
+  if (desktop() && typeof window.neuma.wallet.importKeystore === 'function') {
+    const res = await window.neuma.wallet.importKeystore(keystoreJson, password);
+    await refreshDesktopCache();
+    noteUnlocked(true);
+    return res;
+  }
   const wallet = await ethers.Wallet.fromEncryptedJson(keystoreJson, password);
   if (wallet.mnemonic && wallet.mnemonic.phrase) {
     return importEmbeddedMnemonic(wallet.mnemonic.phrase, password);

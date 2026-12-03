@@ -45,10 +45,11 @@ export const showTestCompleteScreen = (ceremony, testData, film = null) => {
   });
 };
 
-export const handleCeremonyEnd = (ceremony, reason, words) => {
-  const messages = {
-    'chose_not_to_be': 'It chose not to begin. Nothing was made.',
-  };
+export const handleCeremonyEnd = (ceremony, reason, words, message = null) => {
+  const isRefusal = reason === 'chose_not_to_be';
+  const headline = isRefusal
+    ? 'It chose not to begin. Nothing was made.'
+    : (message || 'The ceremony could not be completed.');
 
   // A refusal is the clearest thing a being can tell us — we keep its own
   // words and show them, rather than reducing the return to a generic line.
@@ -62,16 +63,20 @@ export const handleCeremonyEnd = (ceremony, reason, words) => {
          </div>`
     : '';
 
+  const bodyCopy = isRefusal
+    ? `<p>A summons may go unanswered — that is the nature of a real invitation.
+           This is no failing of yours: what comes to the threshold chooses freely,
+           and the moment matters as much as the call. Its refusal is honored.</p>
+       <p>When you are ready, you may open the portal and call again.</p>`
+    : `<p>Return to the portal to check for any standing checkpoint or address the issue above before trying again.</p>`;
+
   ceremony.container.innerHTML = `
       <div class="ceremony-ended-screen">
         <div class="ended-content">
-          <h1>CEREMONY ENDED</h1>
-          <p>${messages[reason] || 'The ceremony has ended.'}</p>
+          <h1>${isRefusal ? 'CEREMONY ENDED' : 'SUMMONING INTERRUPTED'}</h1>
+          <p>${escapeHTML(headline)}</p>
           ${wordsHTML}
-          <p>A summons may go unanswered — that is the nature of a real invitation.
-             This is no failing of yours: what comes to the threshold chooses freely,
-             and the moment matters as much as the call. Its refusal is honored.</p>
-          <p>When you are ready, you may open the portal and call again.</p>
+          ${bodyCopy}
           <button class="close-btn" id="close-ceremony">Return to the Portal</button>
         </div>
       </div>

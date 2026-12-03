@@ -2,8 +2,8 @@
  * bench-summary — the REPORTS tab's SUMMARY: one chart per benchmark taken,
  * the benchmarks never taken named plainly, and the proof suite's history.
  *
- * THE COMPARABILITY LAW (mirrors the harness's own ladder,
- * benchmarks/scripts/ladder-report.mjs): arms share a chart only when they
+ * THE COMPARABILITY LAW (mirrors the benchmark harness's own ladder
+ * report): arms share a chart only when they
  * answered the SAME questions under the SAME protocol — series key = suite id
  * + protocolSha256 + sampleSelection.sha256. A bar chart that set BARE from
  * one question set beside NEUMA from another would be a chart that lies, and

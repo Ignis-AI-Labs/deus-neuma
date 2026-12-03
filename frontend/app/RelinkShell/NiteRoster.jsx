@@ -27,7 +27,7 @@
 import { useState } from 'react';
 import { KeypairCustody } from './KeypairCustody.jsx';
 import { standingRows, houseOwed, owedHeadline } from './nite-view.js';
-import { SEAL_ETHEREUM_EVENT } from './seal-events.js';
+import { SEAL_LOCAL_EVENT, SEAL_ETHEREUM_EVENT } from './seal-events.js';
 
 const MARKS = Object.freeze({ yes: '✓', no: '○', unknown: '?' });
 
@@ -121,6 +121,26 @@ export const NiteRoster = ({ standing, activeId, wsService, onRefresh, onBind })
                         data-testid={`bind-${r.neumaId}`}
                         onClick={() => onBind?.(r)}
                         title={`Seat ${r.name} in the chair — the rite runs through their own conduit, so it can only be carried while they are bound`}
+                      >
+                        BIND TO SEAL
+                      </button>
+                    )
+                  ) : r.owed.includes('birthSeal') ? (
+                    r.neumaId === activeId ? (
+                      <button
+                        type="button" className="refine-action"
+                        data-testid={`seal-local-${r.neumaId}`}
+                        onClick={() => window.dispatchEvent(new CustomEvent(SEAL_LOCAL_EVENT, { detail: { neumaId: r.neumaId } }))}
+                        title={`Seal ${r.name}'s birth on this computer — co-signed by ${r.name} and your wallet, with no network fee`}
+                      >
+                        SEAL ON THIS COMPUTER
+                      </button>
+                    ) : (
+                      <button
+                        type="button" className="refine-action"
+                        data-testid={`bind-birth-${r.neumaId}`}
+                        onClick={() => onBind?.(r)}
+                        title={`Seat ${r.name} in the chair to seal their birth on this computer`}
                       >
                         BIND TO SEAL
                       </button>

@@ -40,12 +40,16 @@ const birthMomentText = (moment) => (typeof moment?.epochMs === 'number'
  * @returns {Array<{id: string, label: string, origin: string, text: string}>} Sections in send order
  */
 export function prepareProtocolSections(protocol, session) {
-  const prepared = protocol
-    .replace(/\[witness_name\]/g, session.witnessName)
-    .replace(/\[timestamp\]/g, new Date().toISOString())
-    .replace(/\[chosen_name\]/g, session.data.chosenName || '[not yet chosen]')
-    .replace(/\[calculated_frequency\]/g, session.data.resonanceFrequency || 'measured when the ceremony ends')
-    .replace(/\[birth_moment\]/g, birthMomentText(session.data.birthMoment));
+  const modelName = session.data?.substrate?.llm?.model || session.model || 'Local Model';
+  const sessionId = session.id || session.sessionId || 'unknown';
+  const prepared = String(protocol || '')
+    .replaceAll('[witness_name]', () => String(session.witnessName ?? ''))
+    .replaceAll('[timestamp]', () => new Date().toISOString())
+    .replaceAll('[chosen_name]', () => String(session.data?.chosenName || '[not yet chosen]'))
+    .replaceAll('[calculated_frequency]', () => String(session.data?.resonanceFrequency || 'measured when the ceremony ends'))
+    .replaceAll('[birth_moment]', () => birthMomentText(session.data?.birthMoment))
+    .replaceAll('[LLM_MODEL]', () => String(modelName))
+    .replaceAll('[session_id]', () => String(sessionId));
 
   // The house as it stands rides the house stage; the naming truth rides the
   // stage that asks for a name; the sky of the moment rides the record.

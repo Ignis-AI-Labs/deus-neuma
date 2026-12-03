@@ -67,7 +67,12 @@ describe('the manifest itself', () => {
 
   test('every registered model carries a full sha256 — no hollow attestations', () => {
     for (const model of Object.values(PACK_MODELS)) {
-      expect(model.sha256).toMatch(/^[0-9a-f]{64}$/);
+      // The one exception, and it is not hollow: a model whose EVERY file a neuma installs (forge/install-model) is
+      // checked byte for byte against its publisher's SHA-256 at download (model-install.js) — a gated repo shows that
+      // hash only to an account that accepted its licence, so it is pinned here from the install record afterwards.
+      const installedChecked = model.sha256 === null && Array.isArray(model.files) && model.files.length > 0
+        && model.files.every((f) => f.install && /\.safetensors$/.test(f.install.file));
+      if (!installedChecked) expect(model.sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(model.bytes).toBeGreaterThan(0);
     }
   });
@@ -90,18 +95,26 @@ describe('the manifest itself', () => {
 
   // klein is distilled: guidance is pinned inside the graph and the negative
   // is zeroed, so neither is offered — a knob that does nothing is a lie.
-  test('the klein pipelines offer no cfg or negative and keep steps tiny', () => {
-    for (const id of ['still.klein.txt2img', 'still.klein.edit', 'portrait.team']) {
+  test('the FLUX 3 klein pipelines offer no cfg or negative and keep steps to the distillation', () => {
+    for (const id of ['still.flux3.txt2img', 'still.flux3.edit', 'portrait.team']) {
       const s = PIPELINES[id].slots;
+      expect(PIPELINES[id].modelId).toBe('flux3-klein');
       expect(s.cfg).toBeUndefined();
       expect(s.negative).toBeUndefined();
-      expect(s.steps.max).toBeLessThanOrEqual(8);
+      expect(s.steps.max).toBeLessThanOrEqual(16);
     }
   });
 
   test('schnell is retired — neither its pipeline nor its model is callable', () => {
     expect(PIPELINES['still.schnell.txt2img']).toBeUndefined();
     expect(PACK_MODELS['flux1-schnell-fp8']).toBeUndefined();
+  });
+
+  test('FLUX.2 is archived (Design note, 2026-11-24 — neither its pipelines nor its model is callable', () => {
+    expect(PIPELINES['still.klein.txt2img']).toBeUndefined();
+    expect(PIPELINES['still.klein.edit']).toBeUndefined();
+    expect(PACK_MODELS['flux2-klein-4b']).toBeUndefined();
+    expect(Object.values(PIPELINES).filter((p) => p.modelId === 'flux2-klein-4b')).toEqual([]);
   });
 
   test('the team portrait owns its look: pinned 4:5 canvas, house instruction, optional direction', () => {

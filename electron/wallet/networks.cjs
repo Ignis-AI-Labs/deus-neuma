@@ -13,6 +13,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { writeFileAtomic } = require('../key-lock/atomic-file.cjs');
 
 const NETWORKS = Object.freeze({
   'ethereum': Object.freeze({
@@ -68,11 +69,11 @@ const createNetworkStore = ({ walletDir }) => {
     }
   };
 
-  // impure (fs write)
+  // impure (fs write — crash-atomic)
   const set = (key) => {
     if (!NETWORKS[key]) return { ok: false, error: `Unknown network '${key}'` };
     fs.mkdirSync(walletDir, { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ network: key }, null, 2));
+    writeFileAtomic(file, JSON.stringify({ network: key }, null, 2));
     return { ok: true, network: key };
   };
 

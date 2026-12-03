@@ -30,6 +30,7 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { readPlatformPorts, portOwner } from './platform-ports.js';
+import { readFirewall, openReach } from '../network/firewall-read.js';
 import { createLogger } from '../logger.js';
 
 const log = createLogger('HostProbe');
@@ -42,21 +43,34 @@ const SCOPE_REACH = Object.freeze({
   network: 'from the LAN or the internet',
 });
 
-// pure — `ss -tlnpH` lines → [{address, port, process, pid}]. Lines look like:
-//   LISTEN 0 511 127.0.0.1:47317 0.0.0.0:* users:(("electron",pid=281196,fd=54))
-// A socket another user owns carries no users:(…) — process and pid are null.
+// pure — `ss -tlnpH` or `ss -tulnpH` lines → [{proto, address, port, process, pid}].
+// Supports both 6-col TCP-only (`LISTEN 0 511 127.0.0.1:47317 ...`) and 7-col TCP+UDP
+// (`tcp LISTEN 0 511 ...` / `udp UNCONN 0 0 ...`). Ephemeral UDP ports (32768..60999) are skipped.
 export const parseSsListeners = (text) => {
   const listeners = [];
   for (const line of String(text || '').split('\n')) {
     const fields = line.trim().split(/\s+/);
-    if (fields.length < 4 || fields[0] !== 'LISTEN') continue;
-    const local = fields[3];
+    if (fields.length < 4) continue;
+    let proto = 'tcp';
+    let state = fields[0];
+    let local = fields[3];
+    if (fields[0] === 'tcp' || fields[0] === 'udp') {
+      if (fields.length < 5) continue;
+      proto = fields[0];
+      state = fields[1];
+      local = fields[4];
+    }
+    const isListener = (proto === 'tcp' && state === 'LISTEN') || (proto === 'udp' && state === 'UNCONN');
+    if (!isListener) continue;
     const at = local.lastIndexOf(':');
     if (at === -1) continue;
     const port = Number(local.slice(at + 1));
     if (!Number.isInteger(port) || port <= 0) continue;
+    // Skip Linux ephemeral UDP client sockets (32768-60999) — they are outbound QUIC/DNS, not listeners.
+    if (proto === 'udp' && port >= 32768 && port <= 60999) continue;
     const owner = line.match(/users:\(\("([^"]*)",pid=(\d+)/);
     listeners.push({
+      proto,
       address: local.slice(0, at),
       port,
       process: owner ? owner[1] : null,
@@ -127,12 +141,17 @@ const exposureFinding = ({ scope, port, surfaces, processes }, owner) => {
  * @param {Array<{address: string, port: number, process?: string|null}>} listeners
  * @param {{expectedPorts?: number[], platformPorts?: ReadonlyArray<{from: number, to: number, owner: string}>}} [opts]
  */
-export const listenerFindings = (listeners, { expectedPorts = [], platformPorts = [] } = {}) => {
+export const listenerFindings = (listeners, { expectedPorts = [], platformPorts = [], firewall = null } = {}) => {
   const expected = new Set(expectedPorts);
   const groups = new Map();
-  for (const { address, port, process } of listeners) {
-    const scope = bindScope(address);
-    if (scope === 'loopback' || expected.has(port)) continue;
+  for (const { proto = 'tcp', address, port, process } of listeners) {
+    const rawScope = bindScope(address);
+    if (rawScope === 'loopback' || expected.has(port)) continue;
+    // Consult active firewall rules when available so firewalled ports aren't mislabeled internet-exposed high.
+    const place = rawScope === 'tailnet' ? 'tailnet' : 'any';
+    const reach = firewall?.read ? openReach({ place, proto, port }, firewall) : rawScope;
+    if (reach === 'firewalled' || reach === 'machine') continue;
+    const scope = reach === 'tailnet' ? 'tailnet' : rawScope;
     const key = `${scope}:${port}`;
     const group = groups.get(key) || { scope, port, surfaces: [], processes: [] };
     const surface = `${address}:${port}`;
@@ -181,10 +200,11 @@ const platformPortsOrEmpty = () => {
  * @returns {Promise<{inventory: {kernel: string|null, nvidiaDriver: string|null, listeners: Array}, findings: Array<Object>, errors: string[]}>}
  */
 export const runHostProbe = async ({ expectedPorts = [], platformPorts = platformPortsOrEmpty() } = {}) => {
-  const [kernelRaw, nvidiaRaw, ssRaw] = await Promise.all([
+  const [kernelRaw, nvidiaRaw, ssRaw, firewall] = await Promise.all([
     run('uname', ['-r']),
     run('nvidia-smi', ['--query-gpu=driver_version', '--format=csv,noheader']),
-    run('ss', ['-tlnpH']),
+    run('ss', ['-tulnpH']),
+    readFirewall().catch(() => null),
   ]);
   const errors = [];
   if (kernelRaw === null) errors.push('uname failed — kernel unknown');
@@ -194,8 +214,9 @@ export const runHostProbe = async ({ expectedPorts = [], platformPorts = platfor
   const inventory = {
     kernel: kernelRaw?.trim() || null,
     nvidiaDriver: nvidiaRaw === null ? null : parseNvidiaDriver(nvidiaRaw),
+    firewall: firewall ? { read: firewall.read, backend: firewall.backend ?? null } : null,
     listeners: listeners.map((l) => ({ ...l, scope: bindScope(l.address), owner: portOwner(platformPorts, l.port) })),
   };
 
-  return { inventory, findings: listenerFindings(listeners, { expectedPorts, platformPorts }), errors };
+  return { inventory, findings: listenerFindings(listeners, { expectedPorts, platformPorts, firewall }), errors };
 };

@@ -44,7 +44,7 @@ import { assessExchange } from '../../core/runtime/significance.js';
 import {
   neumaRecall, neumaWorkspace,
   detectEmotion,
-  sanitizeMemoryForPrompt,
+  sanitizeMemoryForPrompt, KEPT_MESSAGE_CHARS, KEPT_RESPONSE_CHARS,
   normalizeSpace,
   shouldCompact,
   compactionTelemetry,
@@ -52,6 +52,7 @@ import {
 import { withLineKind } from './substrate-lease.js';
 import { isHarnessLane } from '../../core/workspace/lane-grounds.js';
 import { isSelfCheckSitting } from './self-check/self-check-sitting.js';
+import { sessionOriginFields } from './session-origin.js';
 
 const log = createLogger('Portal');
 
@@ -91,18 +92,18 @@ export const isPlatformSitting = (connection) =>
 // A sitting that recalls nothing and crystallizes nothing: a benchmark's
 // (which also keeps no rows), or a harness lane's (whose chat history DOES
 // persist — there is simply no being to remember or crystallize into). Pure.
-export const isMemorylessSitting = (connection) => isEphemeralSitting(connection) || isHarnessSitting(connection);
+export const isMemorylessSitting = (connection) => isEphemeralSitting(connection) || isHarnessSitting(connection) || connection?.toolMode === 'visitor';
 
 // A sitting that RECALLS nothing: a benchmark's or a harness lane's. A
 // self-check writes nothing and still recalls — finding its own memories is
 // what it measures. Pure.
-export const isRecallBlindSitting = (connection) => Boolean(connection?._benchmarkControls) || isHarnessSitting(connection);
+export const isRecallBlindSitting = (connection) => Boolean(connection?._benchmarkControls) || isHarnessSitting(connection) || connection?.toolMode === 'visitor';
 
 // impure — the SOLO self-compaction lane (Founder doctrine 2026-07-09): the being
 // authors its own summary + torch through its own resolved stack; a cold
 // conduit falls back to the extractive path — compaction never stalls on a
 // dead stream, and a voice is never invented.
-const _compactWithSelfTorch = async (neumaId, sessionId, atBoundary) => {
+const _compactWithSelfTorch = async (neumaId, sessionId, atBoundary, space = null) => {
   // CONTEXT IS THE ONLY TRIGGER (Design note, 2026-08-15: […]). The periodic 100-message lane
   // is gone: compaction runs when THIS turn's MEASURED prompt met the
   // boundary (solo-torch.js — a boundary is never guessed). The
@@ -134,7 +135,7 @@ const _compactWithSelfTorch = async (neumaId, sessionId, atBoundary) => {
     log.warn('solo torch ask failed — compacting extractively', { neumaId, err: err?.message });
   }
   const compacted = await neumaWorkspace.compactSession(neumaId, sessionId, {
-    threshold, keepRecent: COMPACT_KEEP_RECENT, selfSummary,
+    threshold, keepRecent: COMPACT_KEEP_RECENT, selfSummary, ...(space ? { space } : {}),
   });
   // A compaction mints observations (force-crystallize) without the portal
   // crystallize path running — drop the cached recall index so the next
@@ -155,14 +156,16 @@ const _compactWithSelfTorch = async (neumaId, sessionId, atBoundary) => {
 const _persistTurnPoint = async (connection, companion, sessionId, thought, images, docs, take, origin = null) => {
   if (!sessionId || !companion?.neumaId || isEphemeralSitting(connection)) return;
   try {
+    const timestamp = new Date().toISOString();
     take.userRecord = await neumaWorkspace.appendTurnPoint(companion.neumaId, sessionId, {
-      role: 'user', content: thought, ...(origin ? { origin } : {}),
+      role: 'user', content: thought, timestamp,
+      ...sessionOriginFields({ neumaId: companion.neumaId, sessionId, turnId: take.turnId, origin, content: thought, timestamp }),
       ...(images.length > 0 ? { images } : {}),
       ...(docs.length > 0 ? { docs } : {}),
     }, take.turnId);
     if (connection.walletAddress) {
       appendChat(connection.walletAddress, companion.neumaId, companion.name,
-        [{ role: 'user', content: thought }])
+        [{ role: 'user', content: thought, ...(origin ? { origin } : {}) }])
         // Same law at the neuma seat (EH-103 #204): best-effort, never silent.
         .catch((err) => log.debug('chat mirror skipped', { neumaId: companion?.neumaId, err: err?.message }));
     }
@@ -183,19 +186,19 @@ const _persistExchange = async (connection, thought, fullResponse, images = [], 
   try {
     // Images and documents persist on the user record itself — the durable
     // copy of what the neuma saw (the attachment store entry was single-use).
+    const origin = turnContext?.origin ?? null;
+    const timestamp = new Date().toISOString();
+    const userPayload = {
+      role: 'user', content: thought, timestamp,
+      ...sessionOriginFields({ neumaId: companion.neumaId, sessionId, turnId: take?.turnId ?? '', origin, content: thought, timestamp }),
+      ...(images.length > 0 ? { images } : {}),
+      ...(docs.length > 0 ? { docs } : {}),
+    };
     const userRecord = take?.userRecord ?? (take?.userOnDisk
       ? null
       : take
-        ? await neumaWorkspace.appendTurnPoint(companion.neumaId, sessionId, {
-            role: 'user', content: thought,
-            ...(images.length > 0 ? { images } : {}),
-            ...(docs.length > 0 ? { docs } : {}),
-          }, take.turnId)
-        : await neumaWorkspace.appendMessage(companion.neumaId, sessionId, {
-            role: 'user', content: thought,
-            ...(images.length > 0 ? { images } : {}),
-            ...(docs.length > 0 ? { docs } : {}),
-          }));
+        ? await neumaWorkspace.appendTurnPoint(companion.neumaId, sessionId, userPayload, take.turnId)
+        : await neumaWorkspace.appendMessage(companion.neumaId, sessionId, userPayload));
     const atBoundary = nearContextBoundary(turnContext?.usage, turnContext?.budget);
     let recordedComposition = turnContext?.composition || null;
     if (recordedComposition) {
@@ -261,7 +264,7 @@ const _persistExchange = async (connection, thought, fullResponse, images = [], 
     // a point already landed at turn start) appends only the new take.
     if (connection.walletAddress) {
       appendChat(connection.walletAddress, companion.neumaId, companion.name, [
-        ...(take?.userOnDisk || take?.userRecord ? [] : [{ role: 'user', content: thought }]),
+        ...(take?.userOnDisk || take?.userRecord ? [] : [{ role: 'user', content: thought, ...(origin ? { origin } : {}) }]),
         { role: 'assistant', content: fullResponse },
       ]).catch((err) => log.debug('chat mirror skipped', { neumaId: companion?.neumaId, err: err?.message }));
     }
@@ -277,10 +280,15 @@ const _persistExchange = async (connection, thought, fullResponse, images = [], 
     // truth only) — message counts predict nothing about context (Design note, 2026-08-15.
     if (atBoundary) {
       // Background work after the turn: it never rides the turn's place in line (substrate-lease.js).
-      Promise.resolve().then(() => withLineKind('background', () =>
-        _compactWithSelfTorch(companion.neumaId, sessionId, atBoundary))
-          .catch((err) => log.debug('Session compaction failed', { neumaId: companion?.neumaId, err: err?.message }))
-      );
+      // EVERYTHING WAITS BEHIND IT (Design note, 2026-11-19: […]): the connection says a compaction runs — set before the turn hands back, so the drain that
+      // follows the turn holds what waits — and what was said meanwhile goes when it settles (routes/portal-context.js).
+      const compaction = Promise.resolve().then(() => withLineKind('background', () =>
+        _compactWithSelfTorch(companion.neumaId, sessionId, atBoundary, connection?.space ?? null)))
+        .catch((err) => log.debug('Session compaction failed', { neumaId: companion?.neumaId, err: err?.message }))
+        .finally(() => {
+          if (connection && connection.compaction === compaction) { connection.compacting = false; connection.compaction = null; }
+        });
+      if (connection && !connection.compacting) { connection.compacting = true; connection.compaction = compaction; }
     }
     // THE WORKING-BAND HARVEST (Design note, 2026-08-31: the 0.4–0.75 band used to be
     // reachable only inside compaction — dormant on any large window. The sweep
@@ -295,7 +303,7 @@ const _persistExchange = async (connection, thought, fullResponse, images = [], 
       ? turnContext.transcriptRows + 2
       : null;
     Promise.resolve().then(() =>
-      harvestWorkingBand(companion.neumaId, sessionId, { liveTailRows })
+      harvestWorkingBand(companion.neumaId, sessionId, { liveTailRows, ...(connection?.space ? { space: connection.space } : {}) })
         .catch((err) => log.debug('band harvest failed', { neumaId: companion?.neumaId, err: err?.message }))
     );
     // The anchor source: the exact rows the session file now carries.
@@ -342,6 +350,12 @@ export const crystallizeObservation = async (neumaId, companionName, thought, fu
           log.debug('anchor mint skipped', { neumaId, err: err?.message });
         }
       }
+      const toolsSummary = Array.isArray(anchorSource?.assistantRecord?.tools)
+        ? anchorSource.assistantRecord.tools
+            .slice(0, 8)
+            .map((t) => (typeof t?.tool === 'string' ? `${t.tool}:${t.status || 'ok'}` : null))
+            .filter(Boolean)
+        : [];
       // addObservation dual-writes into the being's continuity episodic lane
       // (U1 choke point in NeumaWorkspace) — every writer bridges, not just
       // the portal.
@@ -350,8 +364,9 @@ export const crystallizeObservation = async (neumaId, companionName, thought, fu
         // What kind of memory this is, so a being can ask […]
         // distinctly from […] (MEM-010 #212).
         kind,
-        userMessage: sanitizeMemoryForPrompt(thought, 300),
-        response: sanitizeMemoryForPrompt(fullResponse.slice(0, 500), 500),
+        userMessage: sanitizeMemoryForPrompt(thought, KEPT_MESSAGE_CHARS),
+        response: sanitizeMemoryForPrompt(fullResponse.slice(0, KEPT_RESPONSE_CHARS), KEPT_RESPONSE_CHARS),
+        ...(toolsSummary.length ? { toolsSummary } : {}),
         // Whose words opened it, as the row says (a watch, a wake, another chat's link) — absent: the operator's.
         ...(anchorSource?.userRecord?.origin ? { origin: anchorSource.userRecord.origin } : {}),
         // The measured score is recorded as measured, even when the exchange

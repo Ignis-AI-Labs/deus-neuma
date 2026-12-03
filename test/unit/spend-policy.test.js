@@ -121,10 +121,10 @@ describe('spend-policy (pure)', () => {
   });
 
   describe('buildApprovalMessage', () => {
-    test('is deterministic and binds neuma, recipient, value, expiry, nonce', () => {
+    test('is deterministic and binds neuma, chainId, recipient, value, expiry, nonce', () => {
       const m = buildApprovalMessage({ neumaId: 'n1', to: A.toUpperCase(), value: '0.5', expiry: 123, nonce: 'abc' });
       expect(m).toBe(
-        ['Neuma spend approval', 'neuma: n1', `to: ${A.toLowerCase()}`, 'value: 0.5 ETH', 'expires: 123', 'nonce: abc'].join('\n'),
+        ['Neuma spend approval', 'neuma: n1', 'chainId: 8453', `to: ${A.toLowerCase()}`, 'value: 0.5 ETH', 'expires: 123', 'nonce: abc'].join('\n'),
       );
     });
 
@@ -134,6 +134,7 @@ describe('spend-policy (pure)', () => {
       expect(buildApprovalMessage({ ...base, value: '0.6' })).not.toBe(m);
       expect(buildApprovalMessage({ ...base, to: B })).not.toBe(m);
       expect(buildApprovalMessage({ ...base, nonce: 'y' })).not.toBe(m);
+      expect(buildApprovalMessage({ ...base, chainId: 84532 })).not.toBe(m);
     });
   });
 });

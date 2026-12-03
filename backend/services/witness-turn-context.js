@@ -42,8 +42,9 @@ import { readVoicePack } from '../../core/voice-pack/voice-store.js';
 import { voiceSittingSection } from '../../core/voice/purpose.js';
 import { createLogger } from './logger.js';
 import { loadRecentImageMessages } from './recent-image-turn.js';
+import { besideTurnSections, toolDefinitionsOf } from './wire-sections.js';
 import { witnessHistoryTail, WITNESS_RECENT_MESSAGES_SANITY } from './witness-history.js';
-import { sessionTailBudgetFor } from './envelope-budget.js';
+import { allocateEnvelope, sessionTailBudgetFor } from './envelope-budget.js';
 import { estimateTokens } from './context-budget.js';
 import { latestTorch, nearContextBoundary, COMPACTION_BOUNDARY_RATIO } from './solo-torch.js';
 import { compactionTelemetry } from '../../core/runtime/session-compactor.js';
@@ -194,9 +195,18 @@ export const buildWitnessTurnContext = async (opts) => {
   // sitting was declared a conversation, nothing (byte-identical prompts)
   // for every working lane. (builtSections is frozen — derive, never push.)
   const voiceSitting = voiceSittingSection(connection);
-  const promptSections = voiceSitting
+  const assembledSections = voiceSitting
     ? [...builtSections, Object.freeze({ id: 'voiceSitting', label: 'VOICE SITTING', text: voiceSitting })]
     : builtSections;
+  const allocation = allocateEnvelope({ sections: assembledSections, contextWindow: contextBudget.contextTokens });
+  if (allocation.shed.length > 0) {
+    log.warn('witness envelope budget shed sections', {
+      laneId,
+      contextWindow: allocation.report.contextWindow,
+      shed: allocation.shed.map((s) => `${s.id}(~${s.tokens}tok)`),
+    });
+  }
+  const promptSections = allocation.sections;
   const systemPrompt = promptSections.map((section) => section.text).join('\n\n');
   // THE TAIL IS THE WINDOW'S TRUTH (#528 Stage D — the portal lane's law,
   // this seat): measured AFTER the sections stand, so the transcript gets
@@ -234,13 +244,21 @@ export const buildWitnessTurnContext = async (opts) => {
   const currentTurnText = Array.isArray(turnContent)
     ? turnContent.filter((part) => part?.type === 'text').map((part) => part.text || '').join('\n')
     : turnContent;
+  // The Anthropic cache breakpoint rides the witness lane too: the split of
+  // THIS seat's section list (its clock sits second, so the stable head is the
+  // seal identity alone — honest, and the marker stays off when no head stands).
+  const priorImages = await loadRecentImageMessages(laneId, sessionId, images, routeCapabilities.vision);
+  const beside = { transcript: recent.length, priorImages, queued: takeQueuedActionMessages(connection) };
+  const messages = [systemMessageWithCacheSplit(systemPrompt, stablePromptSplit(promptSections)), ...recent, ...priorImages, ...beside.queued, { role: 'user', content: turnContent }];
   // Unlike the neuma path, witness history rides as prior chat messages —
-  // count those wire sections too, or measured usage misattributes.
+  // count those wire sections too, or measured usage misattributes. So do
+  // earlier images and finished actions, and the tool definitions (wire-sections.js).
   const contextSections = Object.freeze([
     ...promptSections,
     ...(recentText ? [Object.freeze({
       id: 'recentConversation', label: 'RECENT CONVERSATION', text: recentText,
     })] : []),
+    ...besideTurnSections(messages, beside),
     Object.freeze({ id: 'currentTurn', label: 'CURRENT TURN', text: currentTurnText }),
   ]);
   // The session's compaction telemetry, computed on the rows ALREADY in hand
@@ -250,7 +268,7 @@ export const buildWitnessTurnContext = async (opts) => {
   const sessionCompaction = sessionRows.length ? compactionTelemetry(sessionRows) : null;
   const compositionFor = (usage, completionText = '', extraSections = []) => Object.freeze({
     ...buildCompositionEvent({
-      sections: [...contextSections, ...extraSections],
+      sections: [...contextSections, ...extraSections, ...toolDefinitionsOf(connection)],
       usage,
       completionText,
       budget: contextBudget,
@@ -275,11 +293,6 @@ export const buildWitnessTurnContext = async (opts) => {
   connection.contextComposition = initialComposition;
   safeSend(ws, initialComposition);
 
-  // The Anthropic cache breakpoint rides the witness lane too: the split of
-  // THIS seat's section list (its clock sits second, so the stable head is the
-  // seal identity alone — honest, and the marker stays off when no head stands).
-  const priorImages = await loadRecentImageMessages(laneId, sessionId, images, routeCapabilities.vision);
-  const messages = [systemMessageWithCacheSplit(systemPrompt, stablePromptSplit(promptSections)), ...recent, ...priorImages, ...takeQueuedActionMessages(connection), { role: 'user', content: turnContent }];
   // The wire before round one — system, prior chat, the turn — never folds.
   const wireHead = messages.length;
   return { messages, compositionFor, contextBudget, wireHead, runtime };

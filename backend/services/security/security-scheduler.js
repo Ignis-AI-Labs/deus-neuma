@@ -30,6 +30,7 @@ import { getSettingsDir } from '../data-root.js';
 import neumaWorkspace from '../../../core/workspace/neuma-workspace.js';
 import { webSettings } from '../web-settings.js';
 import { runAdvisoryScan } from './advisory-scan.js';
+import { recheckInstalledExtensions } from '../extensions/extension-install.js';
 import { sweepRepo, sweepFindingsAsThreats } from './secret-sweep.js';
 import { runHostProbe } from './host-probe.js';
 import { runHouseProbe } from './house-probe.js';
@@ -41,11 +42,14 @@ import { csoDesignation, legacyCsoPath } from './cso-designation.js';
 import { watchStoreFor } from './watch-store.js';
 import { threatLedgerFor } from './threat-ledger.js';
 import { alertOnNewCriticals, remindOpenCriticals } from './security-alerts.js';
+import { wakeCso } from './cso-wake.js';
 import { createLegacyMove, officeFile, settleLegacy } from '../house-office.js';
 import { houseKey } from '../staff/cos-designation.js';
 import { readServed } from '../house-served.js';
 import { installDeskHouse } from '../install-owner.js';
 import { createLogger } from '../logger.js';
+import { tripwire } from './tripwire/tripwire.js';
+import { fileToHouses } from './tripwire/tripwire-filing.js';
 
 // The alert's old home: callers and tests that read it from here keep working.
 export { alertOnNewCriticals };
@@ -227,6 +231,19 @@ export const runSecurityScan = ({ wallet, trigger = 'manual', watchStore, ledger
       repoLegs.push({ repo: repo.id, advisories, sweep, history });
     }
 
+    // EXTENSIONS — third-party code this install runs, checked again every day.
+    // A new high or critical finding blocks the extension (extension-install.js);
+    // its findings land in this ledger, so the operator hears of them like any other.
+    const extensionLegs = await recheckInstalledExtensions().catch((err) => {
+      summary.extensionsError = err.message;
+      return [];
+    });
+    for (const leg of extensionLegs) {
+      findings.push(...leg.scan.hits);
+      repoLegs.push({ repo: leg.repo, advisories: leg.scan });
+    }
+    summary.extensions = extensionLegs.map((leg) => ({ id: leg.repo, checked: leg.scan.checked, hits: leg.scan.hits.length, blocked: Boolean(leg.record?.blocked), error: leg.scan.error ?? null }));
+
     // HARDWARE — the rig itself, against the operator's named ports.
     summary.host = await runHostProbe({ expectedPorts: watch.host?.expectedPorts || [] })
       .catch((err) => ({ inventory: null, findings: [], errors: [err.message] }));
@@ -267,7 +284,17 @@ export const runSecurityScan = ({ wallet, trigger = 'manual', watchStore, ledger
         summary.reopened = reopened.length;
         summary.verified = verified.length;
         // One entry can be both reopened and re-rated; it is named once.
-        await alertOnNewCriticals([...new Set([...added, ...reopened, ...escalated])], house, { ledger });
+        const freshAlertable = [...new Set([...added, ...reopened, ...escalated])];
+        await alertOnNewCriticals(freshAlertable, house, { ledger });
+        const urgent = freshAlertable.filter((e) => e.severity === 'critical' || e.severity === 'high');
+        if (urgent.length) {
+          await wakeCso(house, {
+            ref: `scan:${urgent[0].externalId || urgent[0].id}`,
+            severity: urgent.some((e) => e.severity === 'critical') ? 'critical' : 'high',
+            title: `${urgent.length} new high/critical finding(s) in security scan (${urgent[0].title})`,
+            detail: { trigger, count: urgent.length, ids: urgent.slice(0, 5).map((e) => e.id) },
+          });
+        }
       } catch (err) {
         summary.error = `ledger ingest failed: ${err.message}`;
         log.error('security scan findings could not land in the ledger', { error: err.message });
@@ -391,5 +418,11 @@ export const startSecurityScheduler = ({ intervalMs = TICK_MS } = {}) => {
   }, intervalMs);
   timer.unref?.();
   log.info('security watch standing', { everyMs: intervalMs, runEveryMs: RUN_EVERY_MS });
-  return () => clearInterval(timer);
+  // The decoy watch stands with the scan watch — only when its operator turned it on.
+  tripwire.setFiler(fileToHouses({ houses: securityHouses }));
+  tripwire.start().catch((err) => log.error('the decoy watch did not start', { error: err.message }));
+  return () => {
+    clearInterval(timer);
+    tripwire.stop();
+  };
 };

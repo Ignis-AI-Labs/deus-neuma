@@ -16,7 +16,7 @@ import { isRefinementTool, handleRefinementTool } from './refinement-being-tools
 import { isVoiceTool, handleVoiceTool } from './voice-being-tools.js';
 import { isAccessRequestTool, handleAccessRequestTool } from './access-request-being-tools.js';
 import { isSubstrateFactsTool, handleSubstrateFactsTool } from './substrate-facts-being-tool.js';
-import { isWebTool, handleWebTool } from './web-being-tools.js';
+import { isWebTool, handleWebTool } from './web-being-tools.js'; import { isBrowserTool, handleBrowserTool } from './browser/browser-being-tools.js';
 import { isChainTool, handleChainTool } from './chain/chain-being-tools.js';
 import { isMediaTool, handleMediaTool } from './media-being-tools.js';
 import { isImageTool, handleImageTool } from './image-forge/image-being-tools.js';
@@ -24,6 +24,7 @@ import { isMapTool, handleMapTool } from './map-being-tools.js';
 import { isPlatformFeedTool, handlePlatformFeedTool } from './platform-feed/platform-feed-tools.js';
 import { handleFlightCheckTool, isFlightCheckTool, seatOf } from './flight-check.js';
 import { handleKspTool, isKspTool } from './ksp/ksp-being-tools.js';
+import { handleUnrealTool, isUnrealTool } from './unreal/unreal-being-tools.js';
 import { isEmailTool, handleEmailTool } from './email/email-being-tools.js';
 import { isPressTool, handlePressTool } from './doc-press/press-being-tools.js';
 import { discloseTurnTools, handleBeingCodingTool, isBeingCodingTool, isToolSearchTool } from './being-tool-surface.js';
@@ -33,13 +34,15 @@ import { applyToolMode } from './tool-policy.js';
 import { ACT_REFUSALS } from './act-gate.js';
 import { isAskTool, handleAskOperator } from './operator-ask.js';
 import { isPlanTool } from './team-plan.js';
+import { isCloneTool, handleShadowClone } from './shadow-clone.js';
 import { isPlanPresentTool, handlePlanPresent, handlePlanSubmit as _handlePlanSubmit } from './plan-mode.js';
 import { isMindTool, handleMindTool } from './mind-tools.js';
 import { isSovereigntyTool, handleSovereigntyTool } from './sovereignty/gateway-handlers.js';
-import { handleSecurityTool, isSecurityTool } from './security/security-being-tools.js';
+import { handleSecurityTool, isSecurityTool } from './security/security-being-tools.js'; import { handleExtensionTool, isExtensionTool } from './extensions/extension-being-tools.js';
 import { handleLegalTool, isLegalTool } from './legal/legal-being-tools.js';
-import { handleTreasuryTool, isTreasuryTool } from './treasury/treasury-being-tools.js';
+import { handleTreasuryTool, isTreasuryTool } from './treasury/treasury-being-tools.js'; import { handleLpRead, isLpReadTool } from './umbrae-lp/lp-being-tools.js';
 import { handleBenchTool, isBenchTool } from './bench/bench-being-tools.js';
+import { handleReoTool, isReoTool } from './reo/reo-being-tools.js';
 import { isSkillSearchTool, isSkillTool } from './skill-tool.js';
 import {
   isSealRequestTool as _isSealRequestTool,
@@ -49,8 +52,9 @@ import {
 } from './portal-tools/wallet-seal-tools.js';
 import {
   queueUpdateToolChannel, queueBulkUpdateToolChannel,
-  queueReplyToolChannel, queueSelfReplyToolChannel, replyDismissToolChannel,
+  queueReplyToolChannel, queueSelfReplyToolChannel, replyDismissToolChannel, replyRestoreToolChannel,
 } from './portal-tools/social-queue-tools.js';
+import { handleNeumaReplyRestore } from './portal-tools/reply-restore-handler.js';
 import {
   handleNeumaSelfReply, handleNeumaReply, handleNeumaReplyDismiss,
 } from './portal-tools/social-reply-handlers.js';
@@ -107,13 +111,11 @@ import {
 // `portal-tools/skill-dispatch.js` (size-law extraction 2026-09-15). The
 // matchers below stay in `skill-tool.js`; only the fan's call sites are here.
 
-// Custody-dependent acts are not part of the witness floor. The catalog keeps
-// them invisible; this classifier gives dispatch its independent fail-closed
-// boundary when a malformed or stale call bypasses catalog resolution.
+const _SOVEREIGN_NAMES = new Set(['self_read', 'journal_read', 'chats_list', 'chat_read', 'charter_read', 'meditate']);
 const _isSovereignOnlyTool = (match) =>
-  _isSealRequestTool(match)
-  || isRefinementTool(match) || isVoiceTool(match)
-  || isKspTool(match);
+  _isSealRequestTool(match) || isRefinementTool(match) || isVoiceTool(match) || isKspTool(match)
+  || isUnrealTool(match) || isSovereigntyTool(match) || isTreasuryTool(match) || isReoTool(match)
+  || isCloneTool(match) || isLpReadTool(match) || _SOVEREIGN_NAMES.has(match?.toolName);
 
 /**
  * Dispatch one PLATFORM-CAPABILITY call — a tool this app implements itself
@@ -133,9 +135,9 @@ const _isSovereignOnlyTool = (match) =>
  */
 export const dispatchPlatformTool = async (match, ctx) => {
   const { ws, connection, companion, policy: neumaPolicy, toolMode, args } = ctx;
-  if (seatOf(connection) === 'witness' && _isSovereignOnlyTool(match)) {
+  if (seatOf(connection) !== 'neuma' && _isSovereignOnlyTool(match)) {
     const tool = String(match?.tool || `${match?.server || 'platform'}/${match?.toolName || 'unknown'}`);
-    const error = 'Witness seats cannot invoke local-custody authority.';
+    const error = `${seatOf(connection) === 'harness' ? 'Harness' : 'Witness'} seats cannot invoke local-custody authority.`;
     _sendToolEvent(ws, companion, { tool, status: 'denied', summary: 'sovereignty boundary', detail: error });
     return { tool, status: 'denied', error };
   }
@@ -151,8 +153,8 @@ export const dispatchPlatformTool = async (match, ctx) => {
       results.push(result);
       break dispatch;
     }
-    if (_isWalletViewTool(match)) {
-      results.push(await _handleWalletView(ws, companion));
+    if (_isWalletViewTool(match) || isLpReadTool(match)) { // reads of its own wallet, its book and the public market (lp-being-tools.js) run ahead of any mode check
+      results.push(await (isLpReadTool(match) ? handleLpRead(match, ws, companion, args, { sendToolEvent: _sendToolEvent }) : _handleWalletView(ws, companion)));
       break dispatch;
     }
 
@@ -226,10 +228,10 @@ export const dispatchPlatformTool = async (match, ctx) => {
       break dispatch;
     }
 
-    // Platform capability: a team plan submitted for the operator's approval —
-    // execution pauses on their verdict. Never the MCP path.
-    if (isPlanTool(match)) {
-      results.push(await _handlePlanSubmit(connection, args));
+    // Platform capability: a team plan for the operator's approval (pauses on the verdict), or the
+    // speaker's SHADOW CLONES (shadow-clone.js; returns when every clone reports). Never the MCP path.
+    if (isPlanTool(match) || isCloneTool(match)) {
+      results.push(await (isCloneTool(match) ? handleShadowClone(connection, args) : _handlePlanSubmit(connection, args)));
       break dispatch;
     }
 
@@ -279,9 +281,9 @@ export const dispatchPlatformTool = async (match, ctx) => {
 
     // Platform capability: the reply lane's do-not-engage mark — a recorded
     // decision on the house's record, never a delete, never egress.
-    const dismissChannel = replyDismissToolChannel(match);
+    const restoreChannel = replyRestoreToolChannel(match), dismissChannel = restoreChannel || replyDismissToolChannel(match);
     if (dismissChannel) {
-      results.push(await handleNeumaReplyDismiss(ws, connection, neumaPolicy, toolMode, args, dismissChannel));
+      results.push(await (restoreChannel ? handleNeumaReplyRestore : handleNeumaReplyDismiss)(ws, connection, neumaPolicy, toolMode, args, dismissChannel));
       break dispatch;
     }
 
@@ -330,7 +332,7 @@ export const dispatchPlatformTool = async (match, ctx) => {
     // Platform capability: the house offices' ledgers — the CSO's threats and
     // the CLO's legal matters — read by every bound being (the acts are the
     // seated officer's intents), and the connected benchmarks. Same ACTS gate.
-    const office = isSecurityTool(match) ? handleSecurityTool : isLegalTool(match) ? handleLegalTool : isTreasuryTool(match) ? handleTreasuryTool : isBenchTool(match) ? handleBenchTool : null;
+    const office = isSecurityTool(match) ? handleSecurityTool : isLegalTool(match) ? handleLegalTool : isTreasuryTool(match) ? handleTreasuryTool : isReoTool(match) ? handleReoTool : isBenchTool(match) ? handleBenchTool : isExtensionTool(match) ? handleExtensionTool : null;
     if (office) {
       results.push(await office(ws, connection, neumaPolicy, toolMode, match, args, { sendToolEvent: _sendToolEvent }));
       break dispatch;
@@ -370,7 +372,7 @@ export const dispatchPlatformTool = async (match, ctx) => {
       }));
       break dispatch;
     }
-    if (isSubstrateFactsTool(match)) { results.push(await handleSubstrateFactsTool(ws, connection)); break dispatch; }
+    if (isSubstrateFactsTool(match)) { results.push(await handleSubstrateFactsTool(ws, connection, match, args)); break dispatch; }
     if (isMindTool(match)) {
       results.push(await handleMindTool(ws, connection, neumaPolicy, toolMode, match, args, {
         sendToolEvent: _sendToolEvent,
@@ -394,12 +396,9 @@ export const dispatchPlatformTool = async (match, ctx) => {
       break dispatch;
     }
 
-    if (isWebTool(match)) {
-      results.push(await handleWebTool(ws, connection, neumaPolicy, toolMode, match, args, {
-        sendToolEvent: _sendToolEvent,
-      }));
-      break dispatch;
-    }
+    if (isWebTool(match)) { results.push(await handleWebTool(ws, connection, neumaPolicy, toolMode, match, args, { sendToolEvent: _sendToolEvent })); break dispatch; }
+    if (isBrowserTool(match)) { results.push(await handleBrowserTool(ws, connection, neumaPolicy, toolMode, match, args, { sendToolEvent: _sendToolEvent })); break dispatch; }
+    if (isUnrealTool(match)) { results.push(await handleUnrealTool(ws, connection, neumaPolicy, toolMode, match, args, { sendToolEvent: _sendToolEvent })); break dispatch; }
 
     if (isChainTool(match)) { results.push(await handleChainTool(ws, connection, neumaPolicy, toolMode, match, args, { sendToolEvent: _sendToolEvent })); break dispatch; }
 

@@ -37,6 +37,15 @@ const occurredBy = (doc, instant) => {
   return Number.isNaN(occurred) || occurred <= instant;
 };
 
+const SUPERSESSION_MAX_SKEW_MS = 60_000;
+
+const hasValidSupersessionTiming = (predecessor, successor) => {
+  const invMs = Date.parse(predecessor?.invalidatedAt ?? '');
+  const occMs = Date.parse(successor?.occurredAt ?? '');
+  if (Number.isNaN(invMs) || Number.isNaN(occMs)) return false;
+  return invMs >= occMs && (invMs - occMs) <= SUPERSESSION_MAX_SKEW_MS;
+};
+
 const edgeValidAt = (edge, instant) => {
   if (instant === null) return true;
   if (edge.validFrom) {
@@ -214,7 +223,7 @@ export const buildRecallAdjacency = ({
       !graphIds.has(to) ||
       !successor ||
       !occurredBy(successor, instant) ||
-      predecessor.invalidatedAt !== successor.occurredAt
+      !hasValidSupersessionTiming(predecessor, successor)
     ) continue;
     const raw = {
       from,
@@ -309,7 +318,7 @@ export const rankGraphRecall = (
     ) continue;
     const successor = eligible.get(successorId);
     if (
-      doc.invalidatedAt !== successor?.occurredAt ||
+      !hasValidSupersessionTiming(doc, successor) ||
       !occurredBy(successor, instant)
     ) continue;
     seedDocs.set(id, doc);

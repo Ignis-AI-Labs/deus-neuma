@@ -8,14 +8,17 @@
 // — never a coerced, fabricated $0.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { connectionsOn } from '../helpers/connections-kit.js';
 
 const realFetch = globalThis.fetch.bind(globalThis);
 let server = null;
 let port = 0;
 let token = '';
 let calls = 0;
+let connGuard = null;
 
 const start = async () => {
+  connGuard = connectionsOn(['market-prices']);
   vi.resetModules(); // fresh module-level ethCache/ethInFlight per test
   const [{ default: express }, { default: priceRouter }, { createSessionToken }] = await Promise.all([
     import('express'),
@@ -46,6 +49,8 @@ const ETH_OK = { ethereum: { usd: 1752.21, usd_24h_change: 1.37 } };
 beforeEach(async () => { calls = 0; await start(); });
 afterEach(async () => {
   globalThis.fetch = realFetch;
+  connGuard?.restore();
+  connGuard = null;
   if (server) await new Promise((res) => server.close(res));
   server = null;
 });

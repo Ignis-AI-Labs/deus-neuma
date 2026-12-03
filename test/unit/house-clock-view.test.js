@@ -8,7 +8,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   charterStatus, pauseSwitch, reasonWords, heldWords, outcomeWords, runningRows, queueRows,
-  ledgerRow, draftFromCharter, charterFromDraft, charterLines, ONE_AT_A_TIME, MONEY_OUT, seatWake,
+  ledgerRow, draftFromCharter, charterFromDraft, charterLines, ONE_AT_A_TIME, MONEY_OUT, MONEY_OUT_ACTS, seatWake,
 } from '../../frontend/app/RelinkShell/house-clock/house-clock-view.js';
 import { askRow, openAskCount } from '../../frontend/app/RelinkShell/house-clock/asks-view.js';
 import { HouseClockBody } from '../../frontend/app/RelinkShell/house-clock/HouseClockBody.jsx';
@@ -23,7 +23,7 @@ const NAMES = { 'lane-quae': 'Quae', 'lane-optio': 'Corin' };
 const BASE = {
   v: 1, goal: 'Find a real gap and build for it.', linesOfWork: ['research digests'],
   seats: [{ laneId: 'lane-quae', dailyCap: 2 }], quietHours: { start: '22:00', end: '07:00' }, cadence: { everyHours: 24 },
-  delegation: { teamPlans: true, maxMembers: 3, maxSteps: 5, maxProgrammeRuns: 3 }, allow: ['intents/social.post'], escalate: [MONEY_OUT],
+  delegation: { teamPlans: true, maxMembers: 3, maxSteps: 5, maxProgrammeRuns: 3 }, allow: ['intents/social.post'], escalate: [...MONEY_OUT_ACTS],
   paused: false, pausedAt: null, version: 1, updatedAt: '2026-10-16T10:00:00.000Z',
   approvedAt: null, approvedBy: null, approvedVersion: null,
 };
@@ -159,7 +159,7 @@ describe('house-clock-view — the charter form, both ways', () => {
 
   it('the draft round-trips to exactly what the server stores, and the server accepts it', () => {
     const draft = draftFromCharter(approved, lanes);
-    expect(draft.seats).toEqual({ 'lane-quae': { on: true, cap: '2' }, 'lane-optio': { on: false, cap: '3' } });
+    expect(draft.seats).toEqual({ 'lane-quae': { on: true, limit: true, cap: '2' }, 'lane-optio': { on: false, limit: false, cap: '24' } });
     expect(draft.escalate).toBe(''); // money out is a fixed rule, not a line to delete
     const fields = charterFromDraft(draft);
     const stored = normalizeCharter(fields, { ownedLanes: ['lane-quae', 'lane-optio'] });
@@ -168,15 +168,32 @@ describe('house-clock-view — the charter form, both ways', () => {
     }
   });
 
+  it('the gate counts a member out only when a daily limit is set for it', () => {
+    const at = new Date(2026, 9, 16, 12, 0).getTime();
+    const with_ = { ...approved, quietHours: null, seats: [{ laneId: 'lane-quae', dailyCap: 2 }] };
+    const without = { ...approved, quietHours: null, seats: [{ laneId: 'lane-quae', dailyCap: null }] };
+    expect(runGate({ charter: with_, seat: 'lane-quae', now: at, count: 2 })).toMatchObject({ ok: false, why: expect.stringMatching(/spent its 2 wakes/) });
+    expect(runGate({ charter: without, seat: 'lane-quae', now: at, count: 500 })).toEqual({ ok: true });
+  });
+
+  it('a daily limit is off unless it is turned on: a seated member with none goes to the server without one', () => {
+    const draft = draftFromCharter(null, lanes);
+    expect(draft.seats['lane-quae']).toEqual({ on: false, limit: false, cap: '24' });
+    const fields = charterFromDraft({ ...draft, goal: 'Run the flows.', seats: { 'lane-quae': { on: true, limit: false, cap: '24' }, 'lane-optio': { on: true, limit: true, cap: '6' } } });
+    expect(fields.seats).toEqual([{ laneId: 'lane-quae' }, { laneId: 'lane-optio', dailyCap: 6 }]);
+    expect(normalizeCharter(fields, { ownedLanes: ['lane-quae', 'lane-optio'] }).seats).toEqual([{ laneId: 'lane-quae', dailyCap: null }, { laneId: 'lane-optio', dailyCap: 6 }]);
+    expect(charterLines({ ...approved, seats: [{ laneId: 'lane-quae', dailyCap: null }] }, {})[2].value).toMatch(/no daily limit/);
+  });
+
   it('a blank draft for a house with no charter: every lane listed, off; optional parts off', () => {
-    const fields = charterFromDraft({ ...draftFromCharter(null, lanes), goal: '  Keep the digest going.  ', seats: { 'lane-quae': { on: true, cap: '4' }, 'lane-optio': { on: false, cap: '3' } } });
+    const fields = charterFromDraft({ ...draftFromCharter(null, lanes), goal: '  Keep the digest going.  ', seats: { 'lane-quae': { on: true, limit: true, cap: '4' }, 'lane-optio': { on: false, limit: false, cap: '24' } } });
     expect(fields).toEqual({
       goal: 'Keep the digest going.', linesOfWork: [], seats: [{ laneId: 'lane-quae', dailyCap: 4 }],
       quietHours: null, cadence: null, delegation: { teamPlans: false, maxMembers: 4, maxSteps: 8, maxProgrammeRuns: 3 }, allow: [], escalate: [],
       // A blank charter stands at the dial's default until the operator chooses (company line, 2026-10-29).
       involvement: 'PARTNER',
     });
-    expect(normalizeCharter(fields, { ownedLanes: ['lane-quae'] }).escalate).toEqual([MONEY_OUT]);
+    expect(normalizeCharter(fields, { ownedLanes: ['lane-quae'] }).escalate).toEqual([...MONEY_OUT_ACTS]);
   });
 
   it('the charter reads back in plain sentences', () => {
@@ -184,7 +201,7 @@ describe('house-clock-view — the charter form, both ways', () => {
     expect(lines['MAY WAKE']).toBe('Quae — up to 2 a day');
     expect(lines['QUIET HOURS']).toBe('22:00 to 07:00, nothing wakes');
     expect(lines['THE OPTIO MAY APPROVE']).toBe('team plans of up to 3 members and 5 steps, and a programme\'s runs up to 3');
-    expect(lines['ALWAYS COMES TO YOU']).toBe(MONEY_OUT);
+    expect(lines['ALWAYS COMES TO YOU']).toBe(MONEY_OUT_ACTS.join(' · '));
   });
 });
 

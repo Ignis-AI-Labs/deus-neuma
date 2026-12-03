@@ -33,6 +33,7 @@ import {
   writeVoiceSeal,
 } from '../../core/voice-pack/voice-store.js';
 import { createLogger } from './logger.js';
+import { invalidateSiloEverywhere } from './silo-mount-service.js';
 
 const log = createLogger('VoiceSealCeremony');
 
@@ -256,6 +257,7 @@ export const sealVoice = async (neumaId, { lines, witnessWallet } = {}) => {
     beingEntryIds: stamped.map((entry) => entry.id),
     operatorPinIds: [],
   });
+  invalidateSiloEverywhere(neumaId);
   log.info('First Seal completed in ceremony', { neumaId, lines: stamped.length });
   return Object.freeze({ seal, entries: Object.freeze(stamped) });
 };

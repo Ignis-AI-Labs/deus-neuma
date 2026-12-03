@@ -24,16 +24,16 @@
  */
 import { recordBenchmarkExtraCall } from './benchmark-extra-calls.js';
 import { noteRoundRoom } from './read-room.js';
-import { settleBenchmarkToolTrail } from './benchmark-tool-trail.js';
 import { noteToolResultSightings } from './security/injection-sightings.js';
 import { callerCloseTools, callerYielded, processRoundActs, yieldCloseCalls } from './caller-tools.js';
-import { yieldForQueuedThought, QUEUED_ACTION_REASON } from './queued-action-handoff.js';
+import { yieldForQueuedThought, heardWhileWorking, QUEUED_ACTION_REASON } from './queued-action-handoff.js';
+import { listenWhileThinking } from './heard-mid-thought.js';
 import { createLogger } from './logger.js';
 import { safeSend as _safeSend } from './ws-send.js';
 import { sightForResults, withSight } from './image-forge/image-sight.js';
 import { isFinalToolRound, toolRoundCap, withinToolRounds } from './tool-rounds.js';
 import { neumaWorkspace, buildCompositionEvent } from '../../core/index.js';
-import { wireContextSections } from './turn-context-carry.js';
+import { wireSectionsOf } from './wire-sections.js';
 import { markTurnText, recordThoughtStretch } from './tool-action-record.js';
 import { RESULTS_FOLLOW_UP, formatToolResult, formatToolResults, nativeToolExchange } from './tool-exchange.js';
 import { pastFoldBoundary, foldWorkingContext, workingContextNote } from './working-context.js';
@@ -48,7 +48,10 @@ import {
   processToolCalls,
   roundActs as _roundActs,
 } from './portal-tool-loop.js';
-import { roundSpeechRepeats, SPEECH_LOOP_CLOSE, SPEECH_REPEAT_WINDOW, ROUND_CAP_CLOSE } from './portal-tool-epochs.js';
+import {
+  roundSpeechRepeats, SPEECH_LOOP_CLOSE, SPEECH_REPEAT_WINDOW, ROUND_CAP_CLOSE,
+  nextUnproductiveRounds, isSilentSpinStalled, SILENT_SPIN_CLOSE,
+} from './portal-tool-epochs.js';
 import { openTurnOperations } from './turn-operation-checkpoint.js';
 import { notifyOperator } from './notification-bus.js';
 import { KIND, STANDING } from '../../core/runtime/notification-record.js';
@@ -66,6 +69,7 @@ import {
   recordSupervisorRedirect as _recordSupervisorRedirect,
   runSettleGates as _runSettleGates,
 } from './turn-settle.js';
+import { noteResearchRound, researchNextStep } from './research-mode.js';
 
 export { speechlessRoundClose, SPEECHLESS_ROUND_TAIL_CHARS };
 
@@ -199,11 +203,8 @@ export const runToolRounds = async ({
     // twice; a held call is answered with a redirect (#531, 2026-09-20), and
     // the turn continues — no round count closes it here.
     const turnToolEpochs = await openTurnOperations(connection, take);
-    // THE SPEECH-LOOP GUARD (portal-tool-epochs.js, 2026-09-15): consecutive
-    // rounds that say the same words while the world stands still. Covers the
-    // fresh-but-failing loop shape (a new render kit each retry — never a
-    // held repeat) the held-call redirect cannot see.
     let speechRepeatRounds = 0;
+    let unproductiveRounds = 0;
     let recentRoundSpeech = [];
     // Every provider round is authoritative for that round, INCLUDING null —
     // the last round's count IS the live context (the witness seat's law).
@@ -239,7 +240,7 @@ export const runToolRounds = async ({
     // The gauge's frame on the turn's measured usage so far.
     const sendComposition = (completionText) => _safeSend(ws, {
       ...buildCompositionEvent({
-        sections: [...wireContextSections(contextSections, messages[0]), ...toolContextSections], usage: turnUsage, completionText, standing: standingUsage,
+        sections: [...wireSectionsOf(contextSections, messages[0], connection), ...toolContextSections], usage: turnUsage, completionText, standing: standingUsage,
         toolResults: connection.compositionToolResults || [], budget: contextBudget, cache: latestCacheTelemetry,
       }),
       ...contextScope,
@@ -247,9 +248,8 @@ export const runToolRounds = async ({
     const contextRecovery = contextRecoveryOptions(wireHead, (recovery) => { messages = recovery.messages; foldedRounds += recovery.foldedRounds; });
     // One speechless recovery per turn — never a loop (THE SPEECHLESS ROUND).
     let speechlessRecovered = false;
-    // THE REFINEMENT LAYERS (ARC-HARNESS L1/L2, #531 — turn-supervisor.js /
-    // answer-verify.js): declared-only via the connection flags; with neither
-    // declared every block below is inert and the turn is byte-identical.
+    // THE REFINEMENT LAYERS (ARC-HARNESS L1/L2, #531 — turn-supervisor.js / answer-verify.js): declared-only via the
+    // connection flags; with neither declared every block below is inert and the turn is byte-identical.
     let roundStates = [];
     let redirects = 0;
     let blockedThisTurn = false;
@@ -274,21 +274,21 @@ export const runToolRounds = async ({
       await adoptClose(closeResponse, closeCalls);
     };
   try {
-    // Uncapped by default — see tool-rounds.js: the policy cascade, ACTS, the
-    // sandbox and the operator's interrupt hold the line, every round.
+    // Uncapped by default (tool-rounds.js): the policy cascade, ACTS, the sandbox and the operator's interrupt hold the line, every round.
     for (let round = 0; withinToolRounds(round); round++) {
       roundReasoning = '';
-      let { content: roundResponse, toolCalls } = await _runLLMStream(ws, messages, companionName, voiceDNA, preset, nativeToolsForRound(), interrupt.signal, (usage) => captureUsage(usage, round), route, turnLora, turnEffort, take,
+      const ear = listenWhileThinking(connection, interrupt.signal); // words sent while it still thinks are heard now (heard-mid-thought.js)
+      let { content: roundResponse, toolCalls } = await _runLLMStream(ws, messages, companionName, voiceDNA, preset, nativeToolsForRound(), ear.signal, (usage) => captureUsage(usage, round), route, turnLora, turnEffort, take,
         (affect) => { if (turnAffect === null) turnAffect = affect; }, recordThought, () => yieldForQueuedThought(connection),
         (telemetry) => captureTelemetry(telemetry, round),
         // The wire's own word for a budget cut (N1) — read per round below.
-        { ...contextRecovery, onFinishReason: (reason) => { lastFinishReason = reason; },
+        { ...contextRecovery, onSpoke: ear.onSpoke, onFinishReason: (reason) => { lastFinishReason = reason; },
           // The thought leash's re-ask is a second call behind this answer — counted (#567).
-          onReask: (second) => recordBenchmarkExtraCall(connection, 'thought-leash', second?.content, roundReasoning) });
+          onReask: (second) => recordBenchmarkExtraCall(connection, 'thought-leash', second?.content, roundReasoning) }).catch((err) => (ear.cut() ? { content: '', toolCalls: [] } : Promise.reject(err)));
+      if (await ear.take(messages, roundResponse)) { if (roundResponse) { fullResponse += (fullResponse ? '\n\n' : '') + roundResponse; markTurnText(ws, fullResponse.length); } round -= 1; continue; }
       latestResponse = roundResponse;
       fullResponse += (fullResponse ? '\n\n' : '') + roundResponse;
-      // This round's words now stand in the record; marking here lets a
-      // resumed chat put the act chips back between the paragraphs they interrupted.
+      // This round's words now stand in the record: a resumed chat puts the act chips back between the paragraphs they interrupted.
       markTurnText(ws, fullResponse.length);
 
       yieldForQueuedThought(connection);
@@ -338,21 +338,19 @@ export const runToolRounds = async ({
       const epochBefore = turnToolEpochs.epoch;
       // The sender's own tools (caller-tools.js) are handed back, never run here.
       const toolResults = await processRoundActs(processToolCalls, ws, roundResponse, connection, acts, turnToolEpochs);
-      settleBenchmarkToolTrail(connection, toolResults);
       noteToolResultSightings(connection, toolResults); // a flag for the CSO, never awaited, never a gate (G13)
+      noteResearchRound(connection, acts, toolResults); // RESEARCH counts what was searched and actually read (research-mode.js)
       log.info('round tools processed', {
         name: companionName,
         round,
         results: toolResults.map((r) => `${r.tool}:${r.status}${r.error ? ` — ${String(r.error).slice(0, 200)}` : ''}`).join(','),
       });
+      if (toolResults.length === 0 && researchNextStep(connection, { messages, roundResponse }) === 'continue') continue; // back to the work, or to the report
       if (toolResults.length === 0 || callerYielded(connection)) break;
-      // THE SPEECH-LOOP GUARD: no act moved the world (epoch unmoved — a
-      // fresh-but-failing call, an error, a denial) AND the round said the
-      // same thing as one of the last few, verbatim or paraphrased. Once is
-      // ordinary; twice running is the Qwen3.8 incident in round form.
       const worldMoved = turnToolEpochs.epoch > epochBefore;
       speechRepeatRounds = (!worldMoved && roundSpeechRepeats(recentRoundSpeech, roundResponse))
         ? speechRepeatRounds + 1 : 0;
+      unproductiveRounds = nextUnproductiveRounds(unproductiveRounds, { worldMoved, results: toolResults });
       recentRoundSpeech = [...recentRoundSpeech, roundResponse].slice(-SPEECH_REPEAT_WINDOW);
       // THE SUPERVISOR'S EVIDENCE (L1): what this round did, bounded to the
       // window the detectors read. Productive = the world moved (an
@@ -406,7 +404,7 @@ export const runToolRounds = async ({
       }
       const redirectNote = redirect ? redirectBrief(redirect) : '';
       const baseFollowUp = contextNote ? `${reminded}\n\n${contextNote}` : reminded;
-      const followUp = redirectNote ? (baseFollowUp ? `${baseFollowUp}\n\n${redirectNote}` : redirectNote) : baseFollowUp;
+      const followUp = [baseFollowUp, redirectNote, await heardWhileWorking(connection)].filter(Boolean).join('\n\n'); // + words the operator sent mid-turn
       // THE RETURN — a render this round produced comes back to the being's
       // own eyes before it speaks (image-sight.js). Structural, not elected
       // (Design note, 2026-08-05: a being that must choose to look will skip it. A
@@ -441,15 +439,12 @@ export const runToolRounds = async ({
           ? `${JSON.stringify(baseExchange)}${sight.note ? `\n\n${sight.note}` : ''}`
           : `${roundResponse}\n\n${followUp}${sight.note ? `\n\n${sight.note}` : ''}`,
       }));
-      // THE SPEECH-LOOP GUARD closes on its own evidence: two rounds of
-      // identical words with no world movement. A held-call spin is NOT this
-      // guard's business anymore (#531, 2026-09-20): each held call carries
-      // its redirect in the result, and the turn runs on.
-      if (speechRepeatRounds >= 2) {
-        log.warn('rounds repeating the same speech without progress', {
-          name: companionName, round: round + 1, speechRepeatRounds,
+      if (speechRepeatRounds >= 2 || isSilentSpinStalled(unproductiveRounds)) {
+        const silentSpin = speechRepeatRounds < 2;
+        log.warn(silentSpin ? 'silent-spin tool loop stalled without progress' : 'rounds repeating the same speech without progress', {
+          name: companionName, round: round + 1, speechRepeatRounds, unproductiveRounds,
         });
-        await closeWithNote(SPEECH_LOOP_CLOSE);
+        await closeWithNote(silentSpin ? SILENT_SPIN_CLOSE : SPEECH_LOOP_CLOSE);
         break;
       }
       // THE FOLD (working-context.js): past the platform's one boundary, aged

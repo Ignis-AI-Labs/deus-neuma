@@ -39,7 +39,11 @@ let liveArmed = false;
 let micLevel = 0;
 let micDevice = '';
 let micState = 'off';
+let pushToTalkMode = true; // default PTT for PipeWire safety; headphone users may toggle open mic
+let streamVisible = true;  // cohesive live stream beside visualizer inside VoiceSitting
+let turnHold = false;      // Smart Turn v3 is holding open-mic for a mid-thought pause
 const listeners = new Set();
+const retryListeners = new Set();
 
 const notify = () => {
   for (const fn of listeners) {
@@ -151,6 +155,58 @@ export const feedMicLevel = (rms) => {
 
 /** The operator's latest mic level (0 = silence or no mic feed yet). */
 export const readMicLevel = () => micLevel;
+
+/** Whether the live voice sitting uses hold-to-talk (true) or hands-free open mic (false). */
+export const isPushToTalk = () => pushToTalkMode;
+
+/** impure — toggle between hold-to-talk and hands-free open mic. */
+export const setPushToTalk = (next) => {
+  const value = next === true;
+  if (value !== pushToTalkMode) {
+    pushToTalkMode = value;
+    notify();
+  }
+  return pushToTalkMode;
+};
+
+/** Whether the cohesive live stream feed is shown inside VoiceSitting (vs pure focus mode). */
+export const isVoiceStreamVisible = () => streamVisible;
+
+/** impure — toggle cohesive live stream feed inside VoiceSitting. */
+export const setVoiceStreamVisible = (next) => {
+  const value = next === true;
+  if (value !== streamVisible) {
+    streamVisible = value;
+    notify();
+  }
+  return streamVisible;
+};
+
+/** Whether Smart Turn v3 is actively holding the floor for a mid-thought pause. */
+export const readTurnHold = () => turnHold;
+
+/** impure — set Smart Turn v3 thinking-pause hold state. */
+export const feedTurnHold = (active) => {
+  const value = active === true;
+  if (value !== turnHold) {
+    turnHold = value;
+    notify();
+  }
+  return turnHold;
+};
+
+/** impure — ask the active mic bridge to retry after an error. */
+export const requestMicRetry = () => {
+  for (const fn of retryListeners) {
+    try { fn(); } catch { /* isolate listener failure */ }
+  }
+};
+
+/** impure — subscribe to explicit mic retry gestures from VoiceSitting. */
+export const subscribeMicRetry = (fn) => {
+  retryListeners.add(fn);
+  return () => retryListeners.delete(fn);
+};
 
 /**
  * impure — subscribe to purpose/liveArmed changes (React mirrors this into

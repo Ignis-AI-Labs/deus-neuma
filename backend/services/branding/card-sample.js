@@ -71,12 +71,20 @@ const fit = (value, max) => {
   return text.slice(0, max).trimEnd();
 };
 
+/** Specimen numbers for one chart, inside its own limits. Pure. */
+const chartSample = (chart) => {
+  if (chart.kind === 'line') return { points: [12, 14, 13, 19, 24, 31, 40, 52].slice(0, Math.max(2, chart.max ?? 8)), from: 'START', to: 'NOW' };
+  if (chart.kind === 'ring') return { value: 72, show: '72%' };
+  const names = ['SAMPLE ONE', 'SAMPLE TWO', 'SAMPLE THREE', 'SAMPLE FOUR', 'SAMPLE FIVE', 'SAMPLE SIX'];
+  return [92, 78, 64, 51, 40, 33].slice(0, Math.min(chart.max ?? 6, 6)).map((value, i) => ({ label: fit(names[i], chart.labelMax ?? 20), value, ...(i === 0 ? { mark: true } : {}) }));
+};
+
 /**
  * Sample data for one template, sized to its own declared maxima. Pure.
  *
  * @param {{fields?: Object<string, {max?: number}>}} spec the template sidecar
  * @param {object} [kit] the brand kit being previewed — its real name and handle
- * @returns {Object<string, string>}
+ * @returns {Object<string, string|object>} words, or a chart field's specimen numbers
  */
 export const sampleFor = (spec, kit = {}) => {
   // ⚠️ Only `spec.fields`. A template that mounts a guest logo declares it as a
@@ -86,6 +94,9 @@ export const sampleFor = (spec, kit = {}) => {
   const out = {};
   for (const [field, rule] of Object.entries(fields)) {
     const max = Number(rule?.max);
+    // A chart field holds numbers, not a line of words (card-charts.js): a specimen in the chart's own shape, sized to its
+    // own limits. Without this a chart design could not be previewed, or even kept (2026-11-24).
+    if (rule?.chart) { out[field] = chartSample(rule.chart); continue; }
     // The brand's OWN name is the one piece of a listing card we can say
     // truthfully, so a preview of `listing` reads as this brand listing
     // something rather than as two strangers.

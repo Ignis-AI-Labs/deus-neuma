@@ -162,6 +162,8 @@ export const createSocialService = (options = {}) => {
 
     const contentErr = validateContent(content);
     if (contentErr) throw new Error(contentErr);
+    const metaErr = validateMeta(meta);
+    if (metaErr) throw new Error(metaErr);
 
     const emanation = {
       id: generateId(),

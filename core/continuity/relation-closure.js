@@ -219,6 +219,7 @@ export const buildClosureSuccessor = (prior, proposal, at) => {
     relations,
     source: copyValue(prior.source, 'prior.source'),
     supersedes: prior.id,
+    ...(prior.epistemic !== undefined ? { epistemic: copyValue(prior.epistemic, 'prior.epistemic') } : {}),
     meta: { ...copyValue(prior.meta ?? {}, 'prior.meta'), closure },
   }, { id, now: at });
 };
@@ -272,6 +273,7 @@ export const buildClosureRollbackSuccessor = (prior, closureSuccessor, rollback,
     relations: restoredRelations,
     source: copyValue(prior.source, 'prior.source'),
     supersedes: closureSuccessor.id,
+    ...(prior.epistemic !== undefined ? { epistemic: copyValue(prior.epistemic, 'prior.epistemic') } : {}),
     meta: { ...copyValue(prior.meta ?? {}, 'prior.meta'), closureRollback },
   }, { id, now: at });
 };

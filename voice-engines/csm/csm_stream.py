@@ -373,7 +373,8 @@ class CsmStream:
             return t.to(dtype=dt).contiguous() if self.lean else put(t)
 
         if c.name == "csm-1b":
-            path = _snapshot("unsloth/csm-1b") / "model.safetensors"
+            override = os.environ.get("CSM_MODEL_DIR")
+            path = (Path(override) / "model.safetensors") if override else (_snapshot("unsloth/csm-1b") / "model.safetensors")
             names = {"self_attn.q_proj": "wq", "self_attn.k_proj": "wk", "self_attn.v_proj": "wv",
                      "self_attn.o_proj": "wo", "mlp.gate_proj": "w1", "mlp.up_proj": "w3", "mlp.down_proj": "w2",
                      "input_layernorm": "attn_norm", "post_attention_layernorm": "mlp_norm"}

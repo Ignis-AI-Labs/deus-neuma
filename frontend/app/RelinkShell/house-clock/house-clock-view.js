@@ -11,6 +11,8 @@ import { DEFAULT_STOP, dialSays } from './involvement-words.js';
 
 /** Money out is the operator's alone; the server always keeps it in `escalate`. */
 export const MONEY_OUT = 'intents/wallet.send';
+/** Every act the server holds as money out (house-clock/charter-shape.js MONEY_OUT): the payment and the liquidity wallet's acts. */
+export const MONEY_OUT_ACTS = Object.freeze([MONEY_OUT, 'intents/lp.open', 'intents/lp.add', 'intents/lp.claim', 'intents/lp.withdraw', 'intents/lp.close', 'intents/lp.swap', 'intents/lp.send', 'intents/lp.create-pool']);
 
 /**
  * Where the charter stands, in plain words. Pure.
@@ -24,7 +26,14 @@ export const charterStatus = (charter) => {
     return { key: 'unread', words: 'CHARTER NOT READ YET', detail: 'The charter has not been read yet. Nothing here can change it until it is.' };
   }
   if (!charter) {
-    return { key: 'none', words: 'NO CHARTER', detail: 'Nothing wakes until you write a charter and approve it.' };
+    return { key: 'none', words: 'NO CHARTER', detail: 'Nothing wakes until the house has a charter. Your house members can set it up themselves, or you can write one.' };
+  }
+  // Set by a house member (house/charter): its own filing is the yes; the operator overviews and keeps the pause.
+  if (charter.approvedBy?.kind === 'member' && charter.approvedVersion === charter.version) {
+    const who = charter.approvedBy.name || charter.approvedBy.laneId;
+    return charter.paused
+      ? { key: 'paused', words: `PAUSED — SET BY ${String(who).toUpperCase()} AT VERSION ${charter.version}`, detail: 'Paused: nothing new wakes, and a member\'s edit never resumes it. A wake already running finishes on its own.' }
+      : { key: 'approved', words: `RUNNING — SET BY ${String(who).toUpperCase()} AT VERSION ${charter.version}`, detail: `Your house runs its own clock. ${who} set this version ${formatDateTime(charter.approvedAt)}; every version is kept below, and PAUSE stops every wake.` };
   }
   const approvedThis = Boolean(charter.approvedAt) && charter.approvedVersion === charter.version;
   if (!approvedThis) {
@@ -317,7 +326,8 @@ export const draftFromCharter = (charter, lanes) => ({
     ...(charter?.seats ?? []).map((s) => s.laneId),
   ].map((id) => {
     const seat = charter?.seats?.find((s) => s.laneId === id);
-    return [id, { on: Boolean(seat), cap: String(seat?.dailyCap ?? 3) }];
+    // A daily limit is off unless it is turned on for that member (Design note, 2026-11-23; the number is kept ready for when it is.
+    return [id, { on: Boolean(seat), limit: Number.isFinite(seat?.dailyCap), cap: String(seat?.dailyCap ?? 24) }];
   })),
   quietOn: Boolean(charter?.quietHours),
   quietStart: charter?.quietHours?.start ?? '22:00',
@@ -330,7 +340,7 @@ export const draftFromCharter = (charter, lanes) => ({
   maxProgrammeRuns: String(charter?.delegation?.maxProgrammeRuns ?? 3),
   allow: (charter?.allow ?? []).join('\n'),
   // Money out is fixed in escalate by the server; the form shows it as a rule, not a line to delete.
-  escalate: (charter?.escalate ?? []).filter((id) => id !== MONEY_OUT).join('\n'),
+  escalate: (charter?.escalate ?? []).filter((id) => !MONEY_OUT_ACTS.includes(id)).join('\n'),
   involvement: charter?.involvement ?? DEFAULT_STOP,
 });
 
@@ -342,7 +352,7 @@ export const draftFromCharter = (charter, lanes) => ({
 export const charterFromDraft = (draft) => ({
   goal: draft.goal.trim(),
   linesOfWork: lines(draft.linesOfWork),
-  seats: Object.entries(draft.seats).filter(([, s]) => s.on).map(([laneId, s]) => ({ laneId, dailyCap: Number(s.cap) })),
+  seats: Object.entries(draft.seats).filter(([, s]) => s.on).map(([laneId, s]) => (s.limit ? { laneId, dailyCap: Number(s.cap) } : { laneId })),
   quietHours: draft.quietOn ? { start: draft.quietStart, end: draft.quietEnd } : null,
   cadence: draft.cadenceOn ? { everyHours: Number(draft.cadenceHours) } : null,
   delegation: { teamPlans: draft.teamPlans, maxMembers: Number(draft.maxMembers), maxSteps: Number(draft.maxSteps), maxProgrammeRuns: Number(draft.maxProgrammeRuns ?? 3) },
@@ -362,7 +372,7 @@ export const charterLines = (charter, names) => [
   { label: 'LINES OF WORK', value: charter.linesOfWork?.length ? charter.linesOfWork.join(' · ') : 'none named' },
   {
     label: 'MAY WAKE',
-    value: charter.seats.map((s) => `${nameOf(names, s.laneId)} — up to ${s.dailyCap} a day`).join(' · '),
+    value: charter.seats.map((s) => `${nameOf(names, s.laneId)} — ${Number.isFinite(s.dailyCap) ? `up to ${s.dailyCap} a day` : 'no daily limit'}`).join(' · '),
   },
   { label: 'QUIET HOURS', value: charter.quietHours ? `${charter.quietHours.start} to ${charter.quietHours.end}, nothing wakes` : 'none' },
   { label: 'OPTIO REVIEW', value: charter.cadence ? `every ${charter.cadence.everyHours} hours` : 'no regular review' },

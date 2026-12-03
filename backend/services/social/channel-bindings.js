@@ -24,6 +24,8 @@ import { createWriteChain } from '../write-chain.js';
 import { houseKey } from '../staff/cos-designation.js';
 import { housePositionFile, housesWith } from './house-positions.js';
 import { positionOf, byPosition, channelOfAccountId } from './account-shape.js';
+import { isHarnessLane } from '../../../core/workspace/lane-grounds.js';
+import { isWitnessLaneId } from '../witness-lane.js';
 
 const DEFAULT_PATH = join(getSettingsDir(), 'social-channel-bindings.json');
 
@@ -45,6 +47,7 @@ const NEUMA_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
  */
 export const canNeumaPost = (bindings, channelId, neumaId) =>
   typeof neumaId === 'string' && neumaId.length > 0 &&
+  !isWitnessLaneId(neumaId) && !isHarnessLane(neumaId) &&
   byPosition(bindings)[positionOf(channelId)]?.neumaId === neumaId;
 
 /**
@@ -122,6 +125,9 @@ export const createChannelBindings = ({
       if (!isValidId(channelId)) throw new Error(`Unknown channel: ${channelId}`);
       if (typeof neumaId !== 'string' || !NEUMA_ID_PATTERN.test(neumaId)) {
         throw new Error('Invalid neumaId');
+      }
+      if (isWitnessLaneId(neumaId) || isHarnessLane(neumaId)) {
+        throw new Error(`lane ${neumaId} cannot hold account custody — only a sovereign neuma may hold it`);
       }
       return serialize(async () => {
         const store = await load();

@@ -60,7 +60,7 @@ const instruction = [
   { id: 'instr-numbered-4', prompt: 'List exactly 4 planets of the solar system as a numbered list ("1. Mercury" style), one per line.', verify: { kind: 'numbered-list-count', exact: 4 } },
   { id: 'instr-numbered-3', prompt: 'Give exactly 3 tips for better sleep as a numbered list ("1. ..." style), one per line.', verify: { kind: 'numbered-list-count', exact: 3 } },
   { id: 'instr-starts-with', prompt: 'Begin your answer with exactly the words "The answer is" and then name the largest planet.', verify: { kind: 'starts-with', prefix: 'The answer is' } },
-  { id: 'instr-json-only', prompt: 'Answer with ONLY a JSON object — no prose, no markdown fences — with the key "ok" set to true.', verify: { kind: 'json-only' } },
+  { id: 'instr-json-only', prompt: 'Answer with ONLY a JSON object — no prose, no markdown fences — with the key "ok" set to true.', verify: { kind: 'json-only', expect: Object.freeze({ ok: true }) } },
 ].map((item) => Object.freeze({ ...item, section: 'instruction', verify: Object.freeze(item.verify) }));
 
 // ── Format discipline — strict JSON shapes, judged by parse + shape, never
@@ -94,7 +94,7 @@ const format = [
   {
     id: 'format-answer',
     prompt: 'What is 6 multiplied by 7? Reply with ONLY a JSON object — no prose, no markdown — with exactly one key, "answer", holding the number.',
-    verify: { kind: 'json-shape', shape: { type: 'object', strict: true, keys: { answer: 'number' } } },
+    verify: { kind: 'json-shape', shape: { type: 'object', strict: true, keys: { answer: 'number' } }, equals: Object.freeze({ answer: 42 }) },
   },
 ].map((item) => Object.freeze({ ...item, section: 'format', verify: Object.freeze(item.verify) }));
 

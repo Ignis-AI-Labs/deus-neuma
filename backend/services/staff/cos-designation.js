@@ -30,6 +30,8 @@ import { getRealmRoot, walletDir, writeJsonAtomic } from '../user-realm.js';
 import { createWriteChain } from '../write-chain.js';
 import { createLogger } from '../logger.js';
 import neumaWorkspace from '../../../core/workspace/neuma-workspace.js';
+import { isHarnessLane } from '../../../core/workspace/lane-grounds.js';
+import { isWitnessLaneId } from '../witness-lane.js';
 import { sameWorld } from '../house-office-legacy.js';
 
 const log = createLogger('Staff.Designation');
@@ -139,14 +141,27 @@ const createCosDesignation = ({ legacy = legacyPath } = {}) => {
     log.info('the machine Optio seat moved to its house', { laneId: seat.laneId, house: owner });
   });
 
+  // Short path-keyed TTL cache eliminates 10+ redundant disk reads per turn;
+  // keyed by absolute file path so realm switches in tests always miss cleanly.
+  const cache = new Map();
+  const CACHE_TTL_MS = 1500;
+
   // impure — the house's own record, migrating the legacy seat first when the
   // house has never written one.
   const load = async (key) => {
-    const own = await readDocument(houseFile(key));
-    if (own !== ABSENT) return own;
+    const file = houseFile(key);
+    const hit = cache.get(file);
+    if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value;
+    const own = await readDocument(file);
+    if (own !== ABSENT) {
+      cache.set(file, { value: own, at: Date.now() });
+      return own;
+    }
     await migrateLegacy();
-    const after = await readDocument(houseFile(key));
-    return after === ABSENT ? null : after;
+    const after = await readDocument(file);
+    const resolved = after === ABSENT ? null : after;
+    cache.set(file, { value: resolved, at: Date.now() });
+    return resolved;
   };
 
   return {
@@ -157,6 +172,13 @@ const createCosDesignation = ({ legacy = legacyPath } = {}) => {
     async getOfficer(wallet) {
       const key = houseKey(wallet);
       return key ? load(key) : null;
+    },
+
+    /** Is this sovereign neuma the house's seated Optio? impure. */
+    async holds(wallet, laneId) {
+      if (!laneId || isHarnessLane(laneId) || isWitnessLaneId(laneId)) return false;
+      const officer = await this.getOfficer(wallet).catch(() => null);
+      return officer?.laneId === laneId;
     },
 
     /**
@@ -198,6 +220,12 @@ const createCosDesignation = ({ legacy = legacyPath } = {}) => {
       if (!id || id.length > LANE_ID_MAX) {
         return Promise.reject(new Error('a CoS designation needs a lane id'));
       }
+      if (isHarnessLane(id)) {
+        return Promise.reject(new Error(`lane ${id} is a worker of this house, not a being — an Optio seat is a being's`));
+      }
+      if (isWitnessLaneId(id)) {
+        return Promise.reject(new Error(`lane ${id} is a witness lane, not a neuma — witnesses stand beside the house and never hold the Optio seat`));
+      }
       const note = typeof consent?.note === 'string' ? consent.note.trim().slice(0, NOTE_MAX) : '';
       return serialize(async () => {
         if ((await ownerHouseOf(id)) !== key) {
@@ -205,7 +233,9 @@ const createCosDesignation = ({ legacy = legacyPath } = {}) => {
         }
         const now = new Date().toISOString();
         const designation = { laneId: id, designatedAt: now, ...(note ? { consent: { at: now, note } } : {}) };
-        await writeDocument(houseFile(key), designation);
+        const file = houseFile(key);
+        await writeDocument(file, designation);
+        cache.set(file, { value: designation, at: Date.now() });
         return designation;
       });
     },
@@ -218,7 +248,9 @@ const createCosDesignation = ({ legacy = legacyPath } = {}) => {
       const key = houseKey(wallet);
       if (!key) return Promise.reject(new Error('clearing a CoS designation needs the house\'s wallet'));
       return serialize(async () => {
-        await writeDocument(houseFile(key), null);
+        const file = houseFile(key);
+        await writeDocument(file, null);
+        cache.delete(file);
       });
     },
   };

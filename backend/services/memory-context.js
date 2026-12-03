@@ -19,7 +19,7 @@ import { sanitizeMemoryForPrompt } from '../../core/runtime/memory-sanitizer.js'
 import { activePins } from '../../core/memory/pin-ledger.js';
 import { foldBranchView, isViewMarker } from '../../core/workspace/branch-view.js';
 import { compactionTelemetry } from '../../core/runtime/session-compactor.js';
-import { recallSemantic, writeMindRecord, deriveResidue, activeMindRecords } from '../../core/continuity/index.js';
+import { recallSemantic, recallProcedure, writeMindRecord, deriveResidue, activeMindRecords } from '../../core/continuity/index.js';
 import { WorkspaceAdapter } from '../../core/continuity/adapters/workspace.js';
 import { assembleDepthSet } from '../../core/continuity/layers/depth.js';
 import {
@@ -137,6 +137,17 @@ export const gatherMemoryContext = async (thought, companionName, sessionMemoryC
         if (throughLines.length) memories.throughLines = throughLines;
       } catch { /* the semantic tier is additive — never blocks a turn */ }
     }
+
+    // Procedural continuity ([…]): recall top-3 learned tool/workflow procedures
+    // on every bound turn regardless of episodic recall source; additive and silent when empty.
+    try {
+      const procAdapter = new WorkspaceAdapter(neumaId, { workspace: neumaWorkspace });
+      const procHits = await recallProcedure(procAdapter, thought, { k: 3 });
+      const procedures = procHits
+        .map((h) => (typeof h?.record?.content === 'string' ? h.record.content : ''))
+        .filter(Boolean);
+      if (procedures.length) memories.procedures = procedures;
+    } catch { /* procedural recall is additive — never blocks a turn */ }
   }
 
   // Load recent conversation from workspace session

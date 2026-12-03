@@ -12,11 +12,19 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: 52px var(--space-2) 68px var(--space-2);
+  margin: 52px 0 68px 0;
+  padding: 0 var(--space-2);
+  border-top: 1px solid var(--line);
   border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
   background: var(--color-void);
   overflow: hidden;
   position: relative; /* the grip anchors to this edge */
+}
+
+html[data-taskbar-edge='left'] .xp,
+html[data-taskbar-edge='top'] .xp {
+  margin-bottom: 12px;
 }
 
 /* THE GRIP — the rail's right edge, draggable. Two hairlines wide at rest so
@@ -185,8 +193,7 @@
   color: var(--color-text-disabled);
 }
 
-.xp-open,
-.xp-widen {
+.xp-open {
   background: transparent;
   border: 1px solid var(--line);
   color: var(--color-text-secondary);
@@ -199,16 +206,9 @@
   transition: color var(--snap), border-color var(--snap);
 }
 
-.xp-open:hover,
-.xp-widen:hover {
+.xp-open:hover {
   color: var(--signal);
   border-color: var(--signal-dim);
-}
-
-.xp-widen {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .xp-note {

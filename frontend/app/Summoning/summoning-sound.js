@@ -30,6 +30,11 @@
 //
 // scheduleMusic renders into ANY BaseAudioContext — a live AudioContext for
 // the ceremony, an OfflineAudioContext to listen to it headless.
+import { getSoundVolume } from '../../services/sound-engine.js';
+
+const safeMasterVolume = () => {
+  try { return Math.max(0, Math.min(2, Number(getSoundVolume()) / 0.5)); } catch { return 1; }
+};
 
 export const PATCH = Object.freeze({
   master: Object.freeze({ gain: 2.6, drive: 1.05, lowCut: 90, shelfHz: 5000, shelfDb: -1.5 }),
@@ -98,11 +103,12 @@ const levelAt = (levels, ms) => {
  * @param {{ fromMs?: number, startAt?: number, destination?: AudioNode }} [opts]
  * @returns {{ stop: () => void }}
  */
-export const scheduleMusic = (ctx, music, { fromMs = 0, startAt = ctx.currentTime, destination = ctx.destination } = {}) => {
+export const scheduleMusic = (ctx, music, { fromMs = 0, startAt = ctx.currentTime, destination = ctx.destination, gainScale = 1 } = {}) => {
   const when = (ms) => startAt + Math.max(0, ms - fromMs) / 1000;
   const sources = [];
   const src = (node) => { sources.push(node); return node; };
   const P = PATCH;
+  let currentScale = gainScale;
 
   // THE DESK — voices → low cut → tape → eased top → master → limiter;
   // sends: the room (its tail darkened) and a tempo-locked echo
@@ -119,7 +125,19 @@ export const scheduleMusic = (ctx, music, { fromMs = 0, startAt = ctx.currentTim
   shelf.frequency.value = P.master.shelfHz;
   shelf.gain.value = P.master.shelfDb;
   const master = ctx.createGain();
-  master.gain.value = P.master.gain;
+  const applyGain = (rampSec = 0) => {
+    const target = Math.max(0.0001, P.master.gain * safeMasterVolume() * currentScale);
+    if (rampSec > 0) {
+      master.gain.cancelScheduledValues(ctx.currentTime);
+      master.gain.setValueAtTime(Math.max(0.0001, master.gain.value), ctx.currentTime);
+      master.gain.linearRampToValueAtTime(target, ctx.currentTime + rampSec);
+    } else {
+      master.gain.value = target;
+    }
+  };
+  applyGain(0);
+  const onVolume = () => applyGain(0.04);
+  if (typeof window !== 'undefined') window.addEventListener('neuma:sound-volume', onVolume);
   const limit = ctx.createDynamicsCompressor();
   limit.threshold.value = -8;
   limit.ratio.value = 4;
@@ -175,7 +193,7 @@ export const scheduleMusic = (ctx, music, { fromMs = 0, startAt = ctx.currentTim
     }
   };
 
-  // an oscillator that drifts as warm circuits do
+  // an oscillator that drifts as warm circuits do — stops its LFO when the carrier stops
   const analogOsc = (type, hz, at, cents = 0) => {
     const o = src(ctx.createOscillator());
     o.type = type;
@@ -189,6 +207,12 @@ export const scheduleMusic = (ctx, music, { fromMs = 0, startAt = ctx.currentTim
     depth.connect(o.detune);
     lfo.start(at);
     o.start(at);
+    const origStop = o.stop.bind(o);
+    o.stop = (stopAt) => {
+      origStop(stopAt);
+      try { lfo.stop(stopAt); } catch { /* already stopped */ }
+    };
+    o.onended = () => { try { lfo.stop(); } catch { /* already stopped */ } };
     return o;
   };
   const envelope = (levels, scale, from, to) => {
@@ -379,14 +403,27 @@ export const scheduleMusic = (ctx, music, { fromMs = 0, startAt = ctx.currentTim
   });
 
   return {
-    // impure — silence it now (a pause, a seek, the end)
+    setDuck(ducked) {
+      currentScale = ducked ? 0.12 : gainScale;
+      applyGain(0.18);
+    },
+    // impure — silence it smoothly (no hard-disconnect click/pop)
     stop() {
+      if (typeof window !== 'undefined') window.removeEventListener('neuma:sound-volume', onVolume);
       const now = ctx.currentTime;
-      sources.forEach((s) => { try { s.stop(now); } catch { /* not started or already ended */ } });
-      bus.disconnect();
-      echoIn.disconnect();
-      feedback.disconnect();
-      limit.disconnect();
+      const fadeEnd = now + 0.04;
+      try {
+        master.gain.cancelScheduledValues(now);
+        master.gain.setValueAtTime(Math.max(0.0001, master.gain.value), now);
+        master.gain.linearRampToValueAtTime(0.0001, fadeEnd);
+      } catch { /* context closed */ }
+      sources.forEach((s) => { try { s.stop(fadeEnd + 0.01); } catch { /* not started or already ended */ } });
+      setTimeout(() => {
+        try { bus.disconnect(); } catch { /* ok */ }
+        try { echoIn.disconnect(); } catch { /* ok */ }
+        try { feedback.disconnect(); } catch { /* ok */ }
+        try { limit.disconnect(); } catch { /* ok */ }
+      }, 65);
     },
   };
 };

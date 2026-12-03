@@ -46,16 +46,81 @@ export const changelogVerdict = ({ message, staged }) => {
 };
 
 /**
- * Parse one fragment's text.
+ * Parse one fragment's text into grouped sections (handles both single-section
+ * and multi-section fragments so a secondary "Changed" heading never lands
+ * literally inside "### Fixed"). Pure.
+ * @returns {{groups: Record<string, string[]>} | {error: string}}
+ */
+export const parseFragmentGroups = (text) => {
+  const rows = String(text).replace(/\r/g, '').split('\n');
+  const first = (rows[0] || '').replace(/^#+\s*/, '').trim();
+  if (!SECTIONS.includes(first)) return { error: `the first line must be one of ${SECTIONS.join(', ')} (it is "${first}")` };
+  const groups = Object.fromEntries(SECTIONS.map((s) => [s, []]));
+  let current = first;
+  let buf = [];
+  const flush = () => {
+    const body = buf.join('\n').trim();
+    buf = [];
+    if (!body) return null;
+    if (!body.startsWith('- ')) return 'the lines after the section start with "- "';
+    groups[current].push(...body.split(/\n(?=- )/).map((l) => l.trimEnd()));
+    return null;
+  };
+  for (const row of rows.slice(1)) {
+    const maybe = row.replace(/^#+\s*/, '').trim();
+    if (SECTIONS.includes(maybe) && !row.startsWith('- ') && !row.startsWith('  ')) {
+      const err = flush();
+      if (err) return { error: err };
+      current = maybe;
+      continue;
+    }
+    buf.push(row);
+  }
+  const err = flush();
+  if (err) return { error: err };
+  const total = SECTIONS.reduce((n, s) => n + groups[s].length, 0);
+  if (!total) return { error: 'the lines after the section start with "- "' };
+  return { groups };
+};
+
+/**
+ * Parse one single-section fragment's text. Pure.
  * @returns {{section: string, lines: string[]} | {error: string}}
  */
 export const parseFragment = (text) => {
-  const rows = String(text).replace(/\r/g, '').split('\n');
-  const section = (rows[0] || '').replace(/^#+\s*/, '').trim();
-  if (!SECTIONS.includes(section)) return { error: `the first line must be one of ${SECTIONS.join(', ')} (it is "${section}")` };
-  const body = rows.slice(1).join('\n').trim();
-  if (!body.startsWith('- ')) return { error: 'the lines after the section start with "- "' };
-  return { section, lines: body.split(/\n(?=- )/).map((l) => l.trimEnd()) };
+  const parsed = parseFragmentGroups(text);
+  if (parsed.error) return parsed;
+  const nonEmpty = SECTIONS.filter((s) => parsed.groups[s].length);
+  const first = (String(text).replace(/\r/g, '').split('\n')[0] || '').replace(/^#+\s*/, '').trim();
+  const section = nonEmpty.includes(first) ? first : nonEmpty[0];
+  return { section, lines: parsed.groups[section] };
+};
+
+/**
+ * Validate a release section in CHANGELOG.md for structural cleanliness and
+ * release-notes alignment. Pure.
+ * @param {string} changelog
+ * @param {string} version
+ * @returns {{ok: true, date: string, counts: Record<string, number>} | {ok: false, problems: string[]}}
+ */
+export const validateChangelogRelease = (changelog, version) => {
+  const problems = [];
+  const text = String(changelog).replace(/\r/g, '');
+  const headerRe = new RegExp(`^## \\[${version.replace(/\./g, '\\.')}\\] - (\\d{4}-\\d{2}-\\d{2})$`, 'm');
+  const match = text.match(headerRe);
+  if (!match) return { ok: false, problems: [`missing release heading "## [${version}] - YYYY-MM-DD"`] };
+  const start = match.index + match[0].length;
+  const next = text.indexOf('\n## [', start);
+  const body = text.slice(start, next < 0 ? text.length : next);
+  const notesLine = `Notes: \`docs/operations/release-notes-${version}.md\`.`;
+  if (!body.includes(notesLine)) problems.push(`missing release notes pointer "${notesLine}"`);
+  const strayHeading = body.match(/^\s*(Added|Changed|Fixed|Removed|Security)\s*$/m);
+  if (strayHeading) problems.push(`stray bare section heading "${strayHeading[1]}" inside bullet body (must be "### ${strayHeading[1]}")`);
+  const { groups } = parseSectionBody(body);
+  const counts = Object.fromEntries(SECTIONS.map((s) => [s, groups[s].length]));
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  if (!total) problems.push(`release ${version} contains no changelog bullets`);
+  return problems.length ? { ok: false, problems } : { ok: true, date: match[1], counts };
 };
 
 /** The bullet groups of a changelog section's body ("### Added" … ), in SECTIONS order. */

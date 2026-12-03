@@ -216,6 +216,7 @@ router.put('/accounts/:accountId/binding', async (req, res) => {
     return res.json({ binding });
   } catch (error) {
     if (error.message === 'Invalid neumaId') return res.status(400).json({ error: error.message });
+    if (/cannot hold account custody/.test(error.message)) return res.status(403).json({ error: error.message });
     log.error('account bind failed', { accountId: req.account.id, error: error.message });
     return res.status(500).json({ error: 'Failed to bind the account' });
   }

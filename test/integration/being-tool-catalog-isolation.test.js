@@ -46,7 +46,7 @@ describe('concurrent neuma tool catalog isolation', () => {
       stashBeingTurnCatalog(second, await catalog(second), []),
     ]);
 
-    expect(webIds(first)).toEqual(['web/image_search', 'web/web_fetch', 'web/web_search']);
+    expect(webIds(first)).toEqual(['web/research_search', 'web/image_search', 'web/web_fetch', 'web/web_search']);
     expect(disclosedNativeTools(first).map(({ name }) => name)).toEqual(DOORS);
     expect(disclosedNativeTools(second).map(({ name }) => name)).toEqual(DOORS);
     expect(first._turnCatalog.filter(({ server }) => server === 'web')

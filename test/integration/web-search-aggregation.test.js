@@ -58,7 +58,7 @@ describe('searchAcrossBackends — real provider wires', () => {
         query: 'fast grounded research',
         type: 'instant',
         numResults: 5,
-        moderation: true,
+        moderation: false,
         contents: { highlights: true },
       },
     });

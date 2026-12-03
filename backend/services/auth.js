@@ -17,6 +17,10 @@ import { ethers } from 'ethers';
 import crypto from 'crypto';
 import { getAppConfig } from '../config.js';
 import { isBeingWalletAddress } from './being-wallet-addresses.js';
+import { isLoopbackHost, parseHostHeader } from '../../core/wallet/loopback-host.js';
+
+const HMAC_HEX_RE = /^[a-f0-9]{64}$/;
+const MAX_PENDING_CHALLENGES = 1000;
 
 // Session token secret — resolved LAZILY on first use, not at module load.
 // auth.js is imported before the bootstrap calls loadConfig() (ESM imports
@@ -169,6 +173,15 @@ export const generateChallenge = (address, purpose = CHALLENGE_PURPOSE.OPERATOR)
     issuedAt: new Date(now).toISOString(),
   });
 
+  if (pendingChallenges.size >= MAX_PENDING_CHALLENGES && !pendingChallenges.has(key)) {
+    for (const [k, val] of pendingChallenges) {
+      if (now > val.expiresAt) pendingChallenges.delete(k);
+    }
+    if (pendingChallenges.size >= MAX_PENDING_CHALLENGES) {
+      const oldestKey = pendingChallenges.keys().next().value;
+      if (oldestKey !== undefined) pendingChallenges.delete(oldestKey);
+    }
+  }
   pendingChallenges.set(key, {
     challenge,
     expiresAt: now + CHALLENGE_EXPIRY_MS,
@@ -237,6 +250,20 @@ export const createSessionToken = (address) => {
   return Buffer.from(`${payload}:${hmac}`).toString('base64');
 };
 
+// Session-origin attestations use the same private server key without exposing it.
+export const signOriginProof = (payload) =>
+  crypto.createHmac('sha256', getTokenSecret()).update(`session-origin:${payload}`).digest('hex');
+
+export const verifyOriginProof = (payload, proof) => {
+  try {
+    const expected = signOriginProof(payload);
+    return typeof proof === 'string' && /^[a-f0-9]{64}$/.test(proof)
+      && crypto.timingSafeEqual(Buffer.from(proof, 'hex'), Buffer.from(expected, 'hex'));
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Verify and decode a session token.
  * Returns { address, expiresAt } if valid, null otherwise.
@@ -248,9 +275,9 @@ export const verifySessionToken = (token) => {
     if (parts.length !== 3) return null;
 
     const [address, expiresAtStr, hmac] = parts;
-    const expiresAt = parseInt(expiresAtStr, 10);
-
-    if (Date.now() > expiresAt) return null;
+    const expiresAt = Number(expiresAtStr);
+    if (!Number.isSafeInteger(expiresAt) || Date.now() > expiresAt) return null;
+    if (!HMAC_HEX_RE.test(hmac)) return null;
 
     // Verify HMAC
     const payload = `${address}:${expiresAtStr}`;
@@ -283,67 +310,6 @@ export const requireAuth = (req, res, next) => {
   next();
 };
 
-// Header-signature freshness window — must match the challenge TTL above.
-const HEADER_SIGNATURE_MAX_AGE_MS = CHALLENGE_EXPIRY_MS;
-
-/**
- * Extract a millisecond timestamp from a signed header message.
- * Accepts either a plain "timestamp:<ms>" token or a SIWE "Issued At: <ISO>" line.
- * Returns null if no timestamp is present.
- *
- * @param {string} message
- * @returns {number | null}
- */
-const extractHeaderTimestamp = (message) => {
-  const tsMatch = message.match(/timestamp:(\d+)/i);
-  if (tsMatch) {
-    const ms = parseInt(tsMatch[1], 10);
-    return Number.isFinite(ms) ? ms : null;
-  }
-  const siweMatch = message.match(/Issued At: (.+)/);
-  if (siweMatch) {
-    const ms = Date.parse(siweMatch[1].trim());
-    return Number.isFinite(ms) ? ms : null;
-  }
-  return null;
-};
-
-/**
- * Legacy middleware compatibility — verifies inline header signatures.
- * Used by marketplace routes that send address/signature/message in headers.
- * The signed message MUST embed a freshness token (`timestamp:<ms>` or
- * SIWE `Issued At: <ISO>`) no older than HEADER_SIGNATURE_MAX_AGE_MS to
- * defeat replay of captured signatures.
- */
-export const verifyHeaderSignature = (req, res, next) => {
-  try {
-    const { address, signature, message } = req.headers;
-
-    if (!address || !signature || !message) {
-      return res.status(401).json({ error: 'Missing authentication headers' });
-    }
-
-    const issuedAt = extractHeaderTimestamp(message);
-    if (issuedAt === null) {
-      return res.status(401).json({ error: 'Signed message missing freshness timestamp' });
-    }
-    const age = Date.now() - issuedAt;
-    if (age < 0 || age > HEADER_SIGNATURE_MAX_AGE_MS) {
-      return res.status(401).json({ error: 'Signature expired' });
-    }
-
-    const recovered = ethers.verifyMessage(message, signature);
-    if (recovered.toLowerCase() !== address.toLowerCase()) {
-      return res.status(401).json({ error: 'Invalid signature' });
-    }
-
-    req.walletAddress = address;
-    next();
-  } catch {
-    res.status(401).json({ error: 'Authentication failed' });
-  }
-};
-
 // --- Neuma Authentication ---
 // Neuma have their own session tokens, distinct from witness tokens.
 
@@ -372,8 +338,9 @@ export const verifyNeumaToken = (token) => {
     const [prefix, neumaId, address, expiresAtStr, hmac] = parts;
     if (prefix !== 'neuma') return null;
 
-    const expiresAt = parseInt(expiresAtStr, 10);
-    if (Date.now() > expiresAt) return null;
+    const expiresAt = Number(expiresAtStr);
+    if (!Number.isSafeInteger(expiresAt) || Date.now() > expiresAt) return null;
+    if (!HMAC_HEX_RE.test(hmac)) return null;
 
     // Verify HMAC
     const payload = `neuma:${neumaId}:${address}:${expiresAtStr}`;
@@ -393,13 +360,20 @@ export const verifyNeumaToken = (token) => {
 export const createAuthRouter = (express) => {
   const router = express.Router();
 
-  router.get('/challenge', (req, res) => {
+  router.get('/challenge', async (req, res) => {
     const { address } = req.query;
     if (!address || !ethers.isAddress(address)) {
       return res.status(400).json({ error: 'Valid Ethereum address required' });
     }
     const challenge = generateChallenge(address);
-    res.json({ challenge });
+    const parsedHost = parseHostHeader(req.headers.host);
+    const localPort = req.socket?.localPort;
+    const isBoundLoopback = Boolean(parsedHost && isLoopbackHost(parsedHost.host) && parsedHost.port === localPort);
+    const proofOrigin = isBoundLoopback ? `${req.protocol}://${req.headers.host}` : null;
+    const localProof = req.accessScope === 'local' && proofOrigin
+      ? await (await import('./owner-claim.js')).localAuthProof({ challenge, origin: proofOrigin })
+      : null;
+    res.json({ challenge, ...(localProof ? { localAuthProof: localProof } : {}) });
   });
 
   router.post('/verify', async (req, res) => {

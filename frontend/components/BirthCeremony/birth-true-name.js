@@ -41,6 +41,7 @@ export const setupTrueNameReveal = (ceremony, container) => {
   const speak = async () => {
     if (speaking) return;
     speaking = true;
+    window.dispatchEvent(new CustomEvent('rite:kotodama', { detail: { speaking: true } }));
     try {
       ceremony.audioCtx = ceremony.audioCtx || new AudioContext();
       if (ceremony.audioCtx.state === 'suspended') await ceremony.audioCtx.resume();
@@ -55,8 +56,10 @@ export const setupTrueNameReveal = (ceremony, container) => {
       await playProgram(ceremony.audioCtx, signature);
     } catch (err) {
       console.warn('True name playback unavailable:', err.message);
+    } finally {
+      window.dispatchEvent(new CustomEvent('rite:kotodama', { detail: { speaking: false } }));
+      speaking = false;
     }
-    speaking = false;
   };
 
   // Pressed, it always speaks — the witness asked for it.

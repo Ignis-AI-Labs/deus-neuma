@@ -14,6 +14,7 @@
 
 import { makeRecord } from '../record.js';
 import { WorkspaceAdapter } from '../adapters/workspace.js';
+import { standingOf } from '../../epistemic/index.js';
 
 /**
  * Derive an episodic record input from a workspace observation. Pure.
@@ -43,6 +44,7 @@ export function episodeFromObservation(obs) {
     content,
     ...(spaceId && { space: spaceId }),
     ...(obs.occurredAt && { occurredAt: obs.occurredAt }),
+    ...(obs.epistemic && { epistemic: obs.epistemic }),
     meta: {
       kind: obs.type || 'exchange',
       observationId: obs.id,
@@ -63,25 +65,30 @@ export function episodeFromObservation(obs) {
  * building, memory strings, validity, space scoping) reads the continuity
  * lane unchanged. Pure.
  *
- * Records whose content is a plain string (e.g. the birth episode) map their
- * text onto `content`, which observationToText already indexes — the
- * continuity lane is a superset of the observation store, not a mirror.
- * Expired records carry validTo, which maps to invalidatedAt so bi-temporal
- * validity holds across the swap.
+ * Records whose content is a plain string (e.g. the birth episode or direct
+ * continuity writes) default their type to `'note'` so observationToMemory
+ * never blanks them out as an exchange with missing userMessage/response.
+ * Expired and refuted records carry invalidatedAt so bi-temporal validity and
+ * epistemic exclusion hold across the swap.
  * @param {Object} record - folded episodic record (includeRetired view)
  * @returns {Object} observation-shaped object
  */
 export function observationFromEpisode(record) {
+  const isPlainString = typeof record?.content === 'string';
   const content = record?.content && typeof record.content === 'object' ? record.content : {};
+  const isRefuted = standingOf(record) === 'refuted';
+  const invalidatedAt = record?.validTo
+    || (isRefuted ? (record?.recordedAt || record?.occurredAt || new Date(0).toISOString()) : null);
   return {
     id: record?.meta?.observationId || record?.id,
-    type: record?.meta?.kind || 'exchange',
+    type: record?.meta?.kind || (isPlainString ? 'note' : 'exchange'),
     ...(typeof content.userMessage === 'string' && { userMessage: content.userMessage }),
     ...(typeof content.response === 'string' && { response: content.response }),
-    ...(typeof record?.content === 'string' && { content: record.content }),
+    ...(isPlainString && { content: record.content }),
     ...(typeof record?.meta?.significance === 'number' && { significance: record.meta.significance }),
     ...(record?.meta?.emotion && { emotion: record.meta.emotion }),
     ...(record?.meta?.memoryRef && { memoryRef: record.meta.memoryRef }),
+    ...(record?.epistemic && { epistemic: record.epistemic }),
     // Inverse of the space mapping in episodeFromObservation: normalizeSpace
     // treats a bare string as general, so the record's string space id is
     // wrapped back into the object shape observations use.
@@ -90,7 +97,8 @@ export function observationFromEpisode(record) {
     occurredAt: record?.occurredAt,
     recordedAt: record?.recordedAt,
     timestamp: record?.recordedAt,
-    ...(record?.validTo && { invalidatedAt: record.validTo }),
+    ...(invalidatedAt && { invalidatedAt }),
+    ...(isRefuted && { lifecycle: 'refuted' }),
   };
 }
 

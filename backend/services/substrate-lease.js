@@ -11,25 +11,53 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createSubstrateLine } from './substrate-line.js';
 import { SERVING_PARALLEL_SLOTS } from './serving-launch-config.js';
+import { CAPACITY_MAX } from './capacity-probes.js';
+import { GATE_LINE_TOKEN_HEADER, readGateLineToken } from './serving-gate/gate-token.js';
+import { GATE_SESSION_HEADER } from './serving-gate/slot-router.js';
 
-// THE LINE'S WIDTH IS THE MEASURED ONE (Design note, 2026-10-15: […] — and never a cap on open tabs). The width is
-// resolveTeamCapacity's: the measured ceiling for the model now served, never
-// wider than the server's --parallel slots; unmeasured or stale, one. The boot
-// starts the watch (server-boot.js); until it reads, and wherever no server
-// booted (a test), the line is the server's slot count.
+// THE LINE'S WIDTH IS THE SLOTS THE SERVER RUNS (Design note, 2026-11-19, three shadow clones and his chat on a 4-slot
+// server, one clone held […]: […]).
+// The width used to be the capacity scan's knee for the model served (Design note, 2026-10-15: […]) — and the scan's knee wobbles: three scans of the
+// T4 model within three minutes on 2026-11-10 read 4, 3, 3, so the line ran 3 on a server running 4 and the desk's
+// SLOTS ring showed a free slot while a clone waited. Now every slot the server runs is used, never more (a chat
+// past the slots would only queue inside the server); the measured knee still plans a team's width
+// (team-coordinator.js resolveTeamCapacity) and still shows on the capacity screen. The house's own work keeps
+// leaving the operator one (substrate-line.js): on 4 slots, 3 clones and the operator's chat run together. With no
+// model served at all, or unmeasured, the width is what the server runs. The boot starts the watch.
+//
+// THE MEASURED CEILING HOLDS AGAIN (Design note, 2026-11-28, after a seat's 58 lead runs held five of six slots for three
+// hours and every stream fell to ~43 tok/s): […] On this rig the house's total decode peaks at 3-4 streams and
+// FALLS at six (the serving log of 2026-11-27: ~120 tok/s alone, ~107 each at 3-4, ~43 each at 6), so the width
+// is the capacity benchmark's measured ceiling for the model served, never more than the slots it runs; only an
+// unmeasured (or stale) model runs on its slot count. The operator's place stays inside it (substrate-line.js).
 let width = SERVING_PARALLEL_SLOTS;
 const LINE_WIDTH_EVERY_MS = 60_000;
 
 /** The one line in front of the house's local model server — the measured width. */
 export const substrateLine = createSubstrateLine({ capacity: () => width });
 
-// impure — read the measured width now (a lazy import: the coordinator's graph is heavy)
+/**
+ * The line's width from the team capacity reading: the benchmark's measured ceiling for the model served (already
+ * capped at the slots it runs), or the slots when no current measurement stands — never past the house's maximum
+ * (CAPACITY_MAX, 4), whatever an older scan recorded. Pure.
+ * @param {{ measured: boolean, maxParallel: number, servedSlots: number }} capacity resolveTeamCapacity's reading
+ * @returns {number|null} null when the reading names no usable width
+ */
+export const lineWidthFrom = (capacity) => {
+  const next = capacity?.measured ? capacity.maxParallel : capacity?.servedSlots;
+  return Number.isInteger(next) && next >= 1 ? Math.min(next, CAPACITY_MAX) : null;
+};
+
+// impure — read the width now (a lazy import: the coordinator's graph is heavy)
 const readWidth = async () => {
   const { resolveTeamCapacity } = await import('./team-coordinator.js');
-  const next = (await resolveTeamCapacity()).maxParallel;
-  if (Number.isInteger(next) && next >= 1) width = next;
+  const next = lineWidthFrom(await resolveTeamCapacity());
+  if (next !== null) width = next;
   return width;
 };
+
+/** How many requests the server answers at once, as the line last read it. */
+export const lineWidth = () => width;
 
 /** Start keeping the line at the measured width; returns the stop. impure. */
 export const startLineWidthWatch = () => {
@@ -65,8 +93,8 @@ export const withLease = async (who, fn) => {
   if (liveLease() || context.getStore()?.exempt) return fn();
   const lease = await substrateLine.acquire(who);
   const held = {
-    release: lease.release, released: false, away: false, returning: null,
-    who: { kind: who.kind, label: who.label, neumaId: who.neumaId },
+    id: lease.id, release: lease.release, released: false, away: false, returning: null,
+    who: { kind: who.kind, label: who.label, neumaId: who.neumaId, sessionId: who.sessionId ?? null },
   };
   who.onAdmit?.();
   try {
@@ -103,6 +131,7 @@ export const linePlace = () => {
       held.returning ??= substrateLine.acquire({ ...held.who, signal }).then((lease) => {
         held.returning = null;
         if (held.released) { lease.release(); return; }
+        held.id = lease.id;
         held.release = lease.release;
         held.away = false;
       }, (err) => {
@@ -114,6 +143,8 @@ export const linePlace = () => {
   };
 };
 
+/** The kind of place this route holds ('turn', 'member', 'wake'…), or null outside a lease. */
+export const leaseKind = () => context.getStore()?.lease?.who?.kind ?? null;
 /** Run work that takes its places as `kind` (e.g. 'background') — never riding a caller's lease. */
 export const withLineKind = (kind, fn) => context.run({ kind }, fn);
 
@@ -121,15 +152,56 @@ export const withLineKind = (kind, fn) => context.run({ kind }, fn);
 export const withLineExempt = (fn) => context.run({ exempt: true }, fn);
 
 /**
- * A place for ONE request, when its work holds none: null when the route's lease covers it (or
- * the work is exempt), else a lease the caller must release when the answer is done.
+ * The kind the work in hand rides, as the serving gate reads it (serving-gate/gate-law.js, the `x-neuma-line`
+ * header): the capacity scan is 'scan'; a route's lease names its own kind; work that holds none is what the line
+ * would make of it.
+ * @returns {string}
+ */
+export const gateKind = () => {
+  const store = context.getStore();
+  if (store?.exempt) return 'scan';
+  return leaseKind() ?? store?.kind ?? 'turn';
+};
+
+/** The stable session affinity key for the lease in hand, or null when unkeyed/background. */
+export const leaseSessionKey = () => {
+  const who = context.getStore()?.lease?.who;
+  if (!who || who.kind === 'background' || who.kind === 'bench' || who.kind === 'scan') return null;
+  if (who.neumaId && who.sessionId) return `${who.neumaId}:${who.sessionId}`;
+  if (who.sessionId) return String(who.sessionId);
+  if (who.neumaId) return `${who.kind || 'turn'}:${who.neumaId}`;
+  return null;
+};
+
+/**
+ * Headers carrying the work's place in line and sticky session identity to the serving gate
+ * (serving-gate/gate-server.js): the line kind, optional sticky session key, plus the
+ * machine-local gate token when present. Impure (reads token file).
+ * @returns {Record<string, string>}
+ */
+export const gateHeaders = () => {
+  const headers = { 'x-neuma-line': gateKind() };
+  const sessionKey = leaseSessionKey();
+  if (sessionKey) headers[GATE_SESSION_HEADER] = sessionKey;
+  const token = readGateLineToken();
+  if (token) headers[GATE_LINE_TOKEN_HEADER] = token;
+  return headers;
+};
+
+/**
+ * A place for ONE request: within a route that holds a lease, a PASS on it (substrate-line.js pass — counted as in
+ * flight, and held back while a machine job takes the card, so a render goes in between rounds, never after whole
+ * turns); for work that holds none, a lease of its own. Null only for exempt work. The caller releases it when the
+ * answer is done (releasingWithBody).
  * @param {{ signal?: AbortSignal }} [opts]
  * @returns {Promise<{ release: () => void } | null>}
  */
 export const leaseForRequest = async ({ signal } = {}) => {
   const store = context.getStore();
-  if (liveLease() || store?.exempt) return null;
-  return substrateLine.acquire({ kind: store?.kind || 'turn', label: store?.kind === 'background' ? 'background work' : 'a request', signal });
+  if (store?.exempt) return null;
+  const held = liveLease();
+  if (held) return substrateLine.pass({ id: held.id, signal });
+  return substrateLine.acquire({ kind: store?.kind || 'turn', label: store?.kind === 'background' ? 'background work' : 'a request', signal, request: true });
 };
 
 /**

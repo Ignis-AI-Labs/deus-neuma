@@ -99,7 +99,7 @@ router.put('/cmo', async (req, res) => {
     }
     res.json({ cmo });
   } catch (error) {
-    if (/not a lane of this house/.test(error.message)) {
+    if (/not a lane of this house|not a being|witness lane/.test(error.message)) {
       return res.status(403).json({ error: error.message });
     }
     log.error('CMO designation failed', { error: error.message });

@@ -22,11 +22,17 @@ const LIGHT = 299792458;
 const NM = [380, 780];
 const at = (r, cents) => { const a = Math.PI / 2 - (cents / 1200) * Math.PI * 2; return { x: r * Math.cos(a), y: r * Math.sin(a) }; };
 
-// the visible octave, sampled once at line lightness (its hues exact)
-const SPECTRUM = Array.from({ length: 81 }, (_, i) => {
-  const nm = NM[0] + ((NM[1] - NM[0]) * i) / 80;
-  return { nm, rgb: lineRgbOf(placeLight(LIGHT / (nm * 1e-9))) };
-});
+// the visible octave, sampled once at line lightness (its hues exact) — on the first frame that paints it, never at
+// import: 81 exact placements are ~190 ms of main thread, and this module rides in the desk's first script, so building
+// it at import charged every desk open for a summoning no one was watching (REO desk-open, 2026-11-26)
+let spectrum = null;
+const spectrumOf = () => {
+  spectrum ??= Array.from({ length: 81 }, (_, i) => {
+    const nm = NM[0] + ((NM[1] - NM[0]) * i) / 80;
+    return { nm, rgb: lineRgbOf(placeLight(LIGHT / (nm * 1e-9))) };
+  });
+  return spectrum;
+};
 
 export const paintResonance = (k, f, e) => {
   const size = Math.max(9, Math.round(k.type * 0.026));
@@ -97,9 +103,10 @@ export const paintResonance = (k, f, e) => {
   const sx = 1.5;
   const band = ease(clamp01((e.u - 0.45) / 0.2));
   const yOf = (nm) => y1 - ((nm - NM[0]) / (NM[1] - NM[0])) * (y1 - y0); // violet (high) at the top, as the ladder climbs
-  SPECTRUM.forEach((b, i) => {
+  const bands = spectrumOf();
+  bands.forEach((b, i) => {
     if (i / 80 > band || i === 80) return;
-    k.line([{ x: sx, y: yOf(b.nm) }, { x: sx, y: yOf(SPECTRUM[i + 1].nm) }], { color: b.rgb, alpha: 0.85, width: 5 });
+    k.line([{ x: sx, y: yOf(b.nm) }, { x: sx, y: yOf(bands[i + 1].nm) }], { color: b.rgb, alpha: 0.85, width: 5 });
   });
   const marks = clamp01((e.u - 0.6) / 0.25);
   f.notes.forEach((n, i) => {

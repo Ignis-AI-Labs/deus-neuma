@@ -68,11 +68,12 @@ describe('isPressTool (pure)', () => {
 describe('pressToolsFor (catalog)', () => {
   test('no workspace advertises nothing; a being gets the press when Chromium exists', () => {
     expect(pressToolsFor(null)).toEqual([]);
-    expect(pressToolsFor('unitprobe')).toEqual([...PRESS_TOOLS]); // this box has Chromium
+    // this box has Chromium: the press, and the two form tools that stand in its family (pdf-form-tools.js)
+    expect(pressToolsFor('unitprobe').map((t) => t.name)).toEqual([...PRESS_TOOLS.map((t) => t.name), 'pdf_form_read', 'pdf_form_fill']);
   });
-  test('a machine without Chromium advertises nothing (fail closed)', () => {
+  test('a machine without Chromium advertises no press (fail closed); a form is still read and filled, which needs none', () => {
     process.env.NEUMA_CHROMIUM_PATH = path.join(dir, 'no-such-chromium');
-    expect(pressToolsFor('unitprobe')).toEqual([]);
+    expect(pressToolsFor('unitprobe').map((t) => t.name)).toEqual(['pdf_form_read', 'pdf_form_fill']);
   });
 });
 

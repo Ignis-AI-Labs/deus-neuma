@@ -40,6 +40,8 @@ import { collectOutputs } from '../image-forge/image-store.js';
 import { ensureBeingGround } from '../house-workspace.js';
 import { loadBrand, loadTemplate, listTemplates, listBrandsDetailed, listGuestSlugs, embedFaces, loadMarks, loadGuest, brandsDir } from './brand-tokens.js';
 import { resolveBrandDir } from './kit-locate.js';
+import { listDesigns } from './card-designs.js';
+import { readRetired } from './card-set.js';
 import { renderCardSvg, fontFaceBlock } from './card-svg.js';
 import { recordProvenance } from './card-provenance.js';
 import { fetchPlatformStats, milestoneFrom, FACT_NAMES } from './platform-stats.js';
@@ -72,14 +74,31 @@ export const describeCards = async ({ wallet = null } = {}) => {
     const found = await resolveBrandDir(b.brand, wallet, brandsDir());
     const guests = await listGuestSlugs(b.brand, { dir: found?.dir, wallet });
     lines.push(`  ${b.brand} — ${b.where} kit at ${found?.dir || '(not found)'}; guest logos on hand: ${guests.join(', ') || 'none yet'}`);
+    // A company's own card designs are drawn INSTEAD of the shared ones of the same name, and
+    // may add card types no other company has — with fields of their own (card-designs.js).
+    for (const own of await listDesigns(b.brand, wallet)) {
+      const t = await loadTemplate(own.name, { brand: b.brand, wallet });
+      if (!t.ok) { lines.push(`    its own ${own.name} card cannot be drawn: ${t.error}`); continue; }
+      const fields = Object.entries(t.spec.fields || {}).map(([field, rule]) => `${field}${rule.required ? '*' : ''}${rule.chart ? `[${rule.chart.kind} chart]` : rule.max ? `≤${rule.max}` : ''}`).join(', ');
+      lines.push(`    its OWN ${own.name} card (${t.spec.size?.width}x${t.spec.size?.height}; drawn instead of any shared one of that name): ${t.spec.use || ''}`);
+      lines.push(`      fields: ${fields}`);
+      // A chart field takes NUMBERS, in the shape its own label gives (card-charts.js); the renderer draws it.
+      for (const [field, rule] of Object.entries(t.spec.fields || {})) if (rule.chart) lines.push(`      ${field} is a ${rule.chart.kind} chart. ${rule.label || ''}`);
+    }
+    const retired = (await readRetired(b.brand, wallet)).filter((n) => templates.includes(n));
+    if (retired.length) lines.push(`    does NOT use: ${retired.join(', ')} (retired for ${b.brand}; marketing/card restores one)`);
   }
+  lines.push('');
+  lines.push('A company\'s cards are its own to shape: the holder of the marketing seat lists, redesigns, adds, removes, retires and restores a company\'s card types with marketing/card.');
   lines.push('');
   for (const name of templates) {
     const t = await loadTemplate(name);
     if (!t.ok) continue;
     lines.push(`${name} (${t.spec.size?.width}x${t.spec.size?.height}) — ${t.spec.use || ''}`);
     for (const [field, rule] of Object.entries(t.spec.fields || {})) {
-      lines.push(`   ${field}${rule.required ? ' (required)' : ''} — at most ${rule.max} characters. ${rule.label || ''}`);
+      lines.push(rule.chart
+        ? `   ${field}${rule.required ? ' (required)' : ''} — a ${rule.chart.kind} chart, given as numbers. ${rule.label || ''}`
+        : `   ${field}${rule.required ? ' (required)' : ''} — at most ${rule.max} characters. ${rule.label || ''}`);
     }
     if (t.spec.guest) {
       lines.push(`   guest${t.spec.guest.required ? ' (required)' : ''} — pass guest: <slug> as a top-level arg. ${t.spec.guest.label || ''}`);
@@ -96,7 +115,8 @@ export const describeCards = async ({ wallet = null } = {}) => {
   lines.push('· Field limits are HARD: a field over its max is refused with the exact count, never truncated. Trim before you call.');
   lines.push('· Call with {} FIRST — an unknown field name or template is a refusal, and the surface answers it for free.');
   lines.push('· EVERY card is TWO copies: the lane copy (review_image keys on it) and the working-ground copy (a post attaches THAT one). They are written by the tool in one act — never hand-edit either, and never attach the lane copy.');
-  lines.push('· Rendered PNGs are 4000x2250 (2.5x raster of the 1600x900 vector space): file size varies by artwork, and posting still checks its image-size ceiling.');
+  lines.push('· Rendered PNGs are 2.5x the card\'s own size: a wide 1600x900 card is 4000x2250, a tall 1080x1920 card (named ...-tall, for TikTok and other phone feeds) is 2700x4800. File size varies by artwork, and posting still checks its image-size ceiling.');
+  lines.push('· A CHART field takes numbers, never a drawing: give the rows or the points and the card draws the bars, the line or the dial. A card with a figure names where the figure came from in its source field.');
   lines.push('· stage: {channel, text} on the SAME call files the post intent for you — card path included. No path transcription, ever.');
   lines.push('· SVG cards are for SHARP graphic design (infographics, business cards, marketing cards, changelogs). Artistic/creative imagery is the image-generation family — a completely different system. Never confuse the two.');
   return lines.join('\n');
@@ -184,8 +204,13 @@ export const renderCardForLane = async ({ laneId, args, rasterize, laneDir = nul
   // same name happens to ship in the repo.
   const brand = await loadBrand(brandName, { wallet });
   if (!brand.ok) return { ok: false, errors: [brand.error] };
-  const template = await loadTemplate(templateName);
+  // The company's OWN design of this card wins over the shared one (card-designs.js).
+  const template = await loadTemplate(templateName, { brand: brandName, wallet });
   if (!template.ok) return { ok: false, errors: [template.error] };
+  // A shared card type the company retired is not drawn for it (card-set.js).
+  if (template.source === 'shared' && (await readRetired(brandName, wallet)).includes(templateName)) {
+    return { ok: false, errors: [`${brandName} does not use the ${templateName} card (it was retired for this company) — pick another, or restore it with marketing/card {do: "restore", company: "${brandName}", card: "${templateName}"}`] };
+  }
 
   // A live figure fills the card; anything the being wrote itself still wins,
   // so `stat` is a starting point and never an override of its own words.
@@ -327,15 +352,31 @@ export const renderCardForLane = async ({ laneId, args, rasterize, laneDir = nul
  */
 export const CARD_RASTER_SCALE = 2.5;
 
-/** Rasterise with the Chromium already on this rig. impure — browser. */
+const CARD_CONTENT_POLICY = "default-src 'none'; img-src data:; style-src 'unsafe-inline' data:; font-src data:";
+
+/** Rasterise with scripts off, a sandbox and every non-inline request refused. impure — browser. */
 export const chromiumRasterize = async (svg, out, { width, height, scale = CARD_RASTER_SCALE }) => {
   const { chromium } = await import('playwright');
-  const browser = await chromium.launch({ args: ['--disable-gpu'] });
+  const browser = await chromium.launch({
+    args: [
+      '--disable-gpu',
+      '--disable-background-networking',
+      '--disable-component-update',
+      '--disable-sync',
+      '--disable-default-apps',
+      '--no-pings',
+    ],
+    chromiumSandbox: true,
+  });
   try {
-    const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale });
-    await page.setContent(`<style>html,body{margin:0;padding:0;background:transparent}svg{display:block}</style>${svg}`);
+    const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, javaScriptEnabled: false });
+    const page = await context.newPage();
+    await page.route('**/*', (route) => route.request().url().startsWith('data:') ? route.continue() : route.abort('blockedbyclient'));
+    const style = '<style>html,body{margin:0;padding:0;background:transparent}svg{display:block}</style>';
+    await page.setContent(`<meta http-equiv="Content-Security-Policy" content="${CARD_CONTENT_POLICY}">${style}${svg}`);
     await page.evaluate(() => globalThis.document.fonts.ready);
     await page.locator('svg').screenshot({ path: out });
+    await context.close();
   } finally {
     await browser.close();
   }

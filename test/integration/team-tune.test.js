@@ -86,24 +86,29 @@ describe('team/tune — the lead and the house\'s Optio change a working run', (
     return events.filter((e) => e.status !== 'executing').at(-1);
   };
 
-  test('the lead widens its own run and gives one part its own clock — every desk is told who', async () => {
+  test('the seated Optio widens a run and gives one part its own clock — non-CoS leads are refused', async () => {
     const entry = liveRun('tune-lead-run');
-    const widened = await file(LEAD, { type: 'team/tune', concurrency: 2 });
+    await cos.designate(WALLET, OPTIO);
+    const nonCos = await file(LEAD, { type: 'team/tune', concurrency: 2 });
+    expect(nonCos.status).toBe('denied');
+    expect(entry.concurrency).toBe(1);
+
+    const widened = await file(OPTIO, { type: 'team/tune', run: 'tune-lead-run', concurrency: 2 });
     expect(widened.status).toBe('ok');
     expect(widened.detail).toMatch(/^The run works 2 at a time; the run's clock: no clock — works until done or stopped\./);
     expect(entry.concurrency).toBe(2);
 
-    const clocked = await file(LEAD, { type: 'team/tune', step: 'b', clock: { work: 90, then: 'notify' } });
+    const clocked = await file(OPTIO, { type: 'team/tune', run: 'tune-lead-run', step: 'b', clock: { work: 90, then: 'notify' } });
     expect(clocked.status).toBe('ok');
     expect(clocked.detail).toContain('b\'s clock: 1h 30m of work, then notify');
     expect(entry.clocks.b).toEqual({ work: 90, dueDate: null, dueTime: null, then: 'notify' });
     const told = frames.filter((f) => f.type === 'operator:team_tune' && f.id === 'tune-lead-run');
-    expect(told.map((f) => f.by)).toEqual(['Lead (lead)', 'Lead (lead)']);
+    expect(told.map((f) => f.by)).toEqual(['Optio (the Optio)', 'Optio (the Optio)']);
     expect(told[1].partClocks.b).toMatchObject({ own: { work: 90 }, words: '1h 30m of work, then notify', limitMs: 90 * 60_000 });
     expect(told[1].partClocks.a.words).toBe('no clock — works until done or stopped');
   });
 
-  test('the house\'s Optio tunes any run of its house — named; a lane that is neither lead nor Optio is refused', async () => {
+  test('the house\'s Optio tunes any run of its house — named; a non-CoS lane is refused', async () => {
     const entry = liveRun('tune-optio-run');
     await cos.designate(WALLET, OPTIO);
     const unnamed = await file(OPTIO, { type: 'team/tune', concurrency: 3 });
@@ -117,33 +122,34 @@ describe('team/tune — the lead and the house\'s Optio change a working run', (
     expect(frames.find((f) => f.type === 'operator:team_tune').by).toBe('Optio (the Optio)');
 
     const other = await file(OTHER, { type: 'team/tune', run: 'tune-optio-run', concurrency: 1 });
-    expect(other.status).not.toBe('ok');
-    expect(other.detail).toMatch(/^Only the run's lead or the house's Optio may change its clock and width/);
+    expect(other.status).toBe('denied');
+    expect(other.detail).toMatch(/Only the Chief of Staff/);
     expect(entry.concurrency).toBe(3);
   });
 
   test('a member never re-governs its run; a malformed clock comes back as the fix', async () => {
     const entry = liveRun('tune-member-run');
+    await cos.designate(WALLET, OPTIO);
     const member = await file(LEAD, { type: 'team/tune', concurrency: 3 }, { _teamMember: true });
     expect(member.status).not.toBe('ok');
     expect(member.detail).toMatch(/^A member works its part/);
     expect(entry.concurrency).toBe(1);
 
-    const bad = await file(LEAD, { type: 'team/tune', clock: { then: 'stop' } });
+    const bad = await file(OPTIO, { type: 'team/tune', run: 'tune-member-run', clock: { then: 'stop' } });
     expect(bad.status).toBe('error');
     expect(bad.detail).toMatch(/^the run: a clock needs work \(minutes of working time\) or a dueDate/);
   });
 
-  test('offered only while it can act: the lead of a working run, the Optio while its house has one', async () => {
+  test('offered only to the seated Optio while a house run is working', async () => {
     const at = (laneId, extra = {}) => teamTuneIntent.availableFor({ laneId, connection: { companion: { neumaId: laneId }, walletAddress: WALLET, ...extra } });
-    expect(await at(LEAD)).toBeNull(); // nothing working yet
+    expect(await at(OPTIO)).toBeNull(); // nothing working yet
     liveRun('tune-offer-run');
-    expect(await at(LEAD)).toEqual({});
+    expect(await at(LEAD)).toBeNull(); // non-CoS lead never tunes
     expect(await at(OTHER)).toBeNull();
-    expect(await at(OPTIO)).toBeNull(); // not seated
+    expect(await at(OPTIO)).toBeNull(); // not seated yet
     await cos.designate(WALLET, OPTIO);
     expect(await at(OPTIO)).toEqual({});
-    expect(await at(LEAD, { _teamMember: true })).toBeNull();
+    expect(await at(OPTIO, { _teamMember: true })).toBeNull();
   });
 });
 

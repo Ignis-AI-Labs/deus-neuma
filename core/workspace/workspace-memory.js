@@ -329,6 +329,18 @@ export const createMemoryDomain = ({ locks }) => Object.freeze({
   },
 
   /**
+   * A continuity layer log's change stamp (size, mtime, inode), or null when
+   * absent. Lets recall detect direct appends to `continuity/<layer>.jsonl`.
+   * @param {string} neumaId
+   * @param {'episodic'|'semantic'|'procedural'|'working'} layer
+   * @returns {Promise<string|null>}
+   */
+  async continuityStoreStamp(neumaId, layer) {
+    const st = await fs.stat(this._continuityPath(neumaId, layer)).catch(() => null);
+    return st ? `${st.size}:${st.mtimeMs}:${st.ino}` : null;
+  },
+
+  /**
    * List all observations for a neuma, sorted by timestamp (newest first).
    * @param {string} neumaId - Neuma identifier
    * @returns {Promise<Array<Object>>} Array of observation records

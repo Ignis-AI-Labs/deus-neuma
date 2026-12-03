@@ -13,29 +13,27 @@
  * changed what (team-run-tune.js).
  */
 import { seatOf } from '../flight-check.js';
-import { cosDesignation } from '../staff/cos-designation.js';
+import { requireCosAuthority, isSeatedCos } from '../staff/cos-authority.js';
 import { ownedRun, runLedBy, liveRunsFor } from '../team-run-live.js';
 import { tuneRun } from '../team-run-tune.js';
 import { describeClock, clockFor } from '../team-clock.js';
 
-// impure — the run this filer may tune, and in whose name — or why not.
+// impure — ONLY the house's seated Chief of Staff tunes a working team run.
 const seatFor = async (connection, runId) => {
-  if (connection._teamMember) return { reason: 'A member works its part — its lead or the house\'s Optio sets the run\'s clock and width.' };
+  if (connection._teamMember) return { reason: 'A member works its part — only the house\'s Chief of Staff sets the run\'s clock and width.' };
+  const denied = await requireCosAuthority(connection, 'tune a live team run');
+  if (denied) return { reason: denied.reason, denied: true };
   const laneId = connection.companion?.neumaId;
   const wallet = connection.walletAddress;
-  const officer = await cosDesignation.getOfficer(connection.walletAddress).catch(() => null);
-  const optio = Boolean(officer?.laneId) && officer.laneId === laneId;
   const named = typeof runId === 'string' && runId.trim() ? runId.trim() : null;
   const entry = named ? ownedRun(named, wallet) : runLedBy(laneId, wallet);
   if (!entry) {
-    const live = optio && !named ? liveRunsFor(wallet) : [];
+    const live = !named ? liveRunsFor(wallet) : [];
     if (live.length) return { reason: `Name the run with {run}: ${live.map((r) => `${r.id} (${r.name || 'team run'}, led by ${r.lead})`).join('; ')}.` };
-    return { reason: named ? `There is no working run ${named} in your house.` : 'You lead no team run that is working right now.' };
+    return { reason: named ? `There is no working run ${named} in your house.` : 'There is no team run working right now.' };
   }
   const name = connection.companion?.name || laneId;
-  if (entry.laneId === laneId) return { entry, by: `${name} (lead)` };
-  if (optio) return { entry, by: `${name} (the Optio)` };
-  return { reason: 'Only the run\'s lead or the house\'s Optio may change its clock and width — post your proposal to them (house/post).' };
+  return { entry, by: `${name} (the Optio)` };
 };
 
 export const teamTuneIntent = Object.freeze({
@@ -49,9 +47,7 @@ export const teamTuneIntent = Object.freeze({
   // team/post, never as standing weight).
   availableFor: async ({ laneId, connection }) => {
     if (!laneId || seatOf(connection) !== 'neuma' || connection._teamMember) return null;
-    if (runLedBy(laneId, connection.walletAddress)) return {};
-    const officer = await cosDesignation.getOfficer(connection.walletAddress).catch(() => null);
-    return officer?.laneId === laneId && liveRunsFor(connection.walletAddress).length > 0 ? {} : null;
+    return await isSeatedCos(connection.walletAddress, laneId) && liveRunsFor(connection.walletAddress).length > 0 ? {} : null;
   },
 
   validate: async (payload, { connection }) => {
@@ -59,7 +55,7 @@ export const teamTuneIntent = Object.freeze({
       return { ok: false, status: 'denied', reason: 'team runs are sovereign-lane authority; a witness seat cannot tune one.' };
     }
     const seat = await seatFor(connection, payload?.run);
-    if (seat.reason) return { ok: false, status: 'invalid', reason: seat.reason };
+    if (seat.reason) return { ok: false, status: seat.denied ? 'denied' : 'invalid', reason: seat.reason };
     if (payload?.concurrency === undefined && payload?.clock === undefined && payload?.checkIn === undefined) {
       return { ok: false, status: 'invalid', reason: 'team/tune needs concurrency, clock or checkIn.' };
     }

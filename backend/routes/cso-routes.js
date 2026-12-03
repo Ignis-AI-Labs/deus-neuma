@@ -23,16 +23,21 @@ import { runSecurityScan, readScanState } from '../services/security/security-sc
 import { mapThreatAttackSurface, readArchitectureSurface, selectWatchedRepo } from '../services/security/attack-surface.js';
 import { readSecurityTelemetry } from '../services/security/traffic-monitor.js';
 import { circuitBreaker } from '../services/security/circuit-breaker.js';
-import { requireInstallOwner, deskStanding } from '../services/install-owner.js';
+import { requireInstallOwner, deskStanding, isLocalDesk } from '../services/install-owner.js';
 import { houseGroundsOf } from '../services/explorer-ground.js';
 import { realOf } from '../services/explorer-walls.js';
 import { isWithin } from '../services/ground-roots.js';
 import { createLogger } from '../services/logger.js';
+import { readNetwork } from '../services/network/network-watch.js';
+import { buildBlockRecipes, controlUserProcess, applyFirewallBlock } from '../services/network/egress-control.js';
+import tripwireRoutes from './tripwire-routes.js';
 
 const log = createLogger('Security');
 
 const router = express.Router();
 router.use(requireAuth);
+// The decoy watch and the clipboard swap report (tripwire-routes.js).
+router.use('/tripwire', tripwireRoutes);
 
 const publicSurface = ({ graph, ...surface }) => surface;
 const repoOnWatch = async (wallet, repoId = null) => selectWatchedRepo(await (await watchStoreFor(wallet)).load(), repoId);
@@ -68,7 +73,7 @@ router.put('/seat', async (req, res) => {
     }
     res.json({ cso });
   } catch (error) {
-    if (/not a lane of this house/.test(error.message)) return res.status(403).json({ error: error.message });
+    if (/not a lane of this house|not a being|witness lane/.test(error.message)) return res.status(403).json({ error: error.message });
     log.error('CSO designation failed', { error: error.message });
     res.status(500).json({ error: 'Failed to designate the CSO' });
   }
@@ -225,12 +230,12 @@ router.get('/watch', async (req, res) => {
 });
 
 // impure — what this caller may put under its watch: the install owner (and a
-// co-owner) any checkout on the machine; a guest only one inside its own house
+// co-owner) at the local desk any checkout on the machine; anyone else only one inside their own house
 // (its realm dir, its house ground, its lanes — the explorer's reach), judged
 // as typed and with its links resolved. A watched repo's leak findings land in
 // the watcher's ledger, so another house's checkout is never a guest's to watch.
 const watchReachOf = async (req) => {
-  if (['owner', 'co-owner'].includes(await deskStanding(req))) return null;
+  if (isLocalDesk(req) && ['owner', 'co-owner'].includes(await deskStanding(req))) return null;
   const grounds = await houseGroundsOf(req.walletAddress);
   const forms = [...new Set([...grounds, ...grounds.map(realOf)])];
   return (target) => [target, realOf(target)].every((candidate) => forms.some((ground) => isWithin(candidate, ground)));
@@ -316,6 +321,47 @@ router.get('/posture', async (req, res) => {
   } catch (error) {
     log.error('Security posture read failed', { error: error.message });
     res.status(500).json({ error: 'Failed to read the security posture' });
+  }
+});
+
+// ── Egress & network control (install owner at this desk only) ──────────────
+router.get('/network', requireInstallOwner, async (_req, res) => {
+  try {
+    res.json({ network: await readNetwork() });
+  } catch (error) {
+    log.error('CSO network read failed', { error: error.message });
+    res.status(500).json({ error: 'Failed to read live network map' });
+  }
+});
+
+router.post('/egress/recipes', requireInstallOwner, (req, res) => {
+  const result = buildBlockRecipes(req.body || {});
+  if (!result.ok) return res.status(400).json({ error: result.error });
+  return res.json(result);
+});
+
+router.post('/egress/process', requireInstallOwner, async (req, res) => {
+  try {
+    const { pid, startedAtMs, action } = req.body || {};
+    const result = await controlUserProcess({ pid, startedAtMs, action });
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    log.warn('Operator controlled user process from CSO panel', { pid: result.pid, comm: result.comm, action: result.action, wallet: req.walletAddress });
+    return res.json(result);
+  } catch (error) {
+    log.error('CSO egress process control failed', { error: error.message });
+    return res.status(500).json({ error: 'Failed to control process' });
+  }
+});
+
+router.post('/egress/block', requireInstallOwner, async (req, res) => {
+  try {
+    const result = await applyFirewallBlock(req.body || {});
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    log.warn('Operator applied OS firewall block from CSO panel', { ip: req.body?.ip, port: req.body?.port ?? null, remove: req.body?.remove === true, wallet: req.walletAddress });
+    return res.json(result);
+  } catch (error) {
+    log.error('CSO egress firewall block failed', { error: error.message });
+    return res.status(500).json({ error: 'Failed to apply firewall rule' });
   }
 });
 

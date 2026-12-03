@@ -64,6 +64,9 @@ def parse_args():
     parser.add_argument("--template", required=True, choices=["gemma-channel", "chat"])
     parser.add_argument("--epochs", required=True, type=int)
     parser.add_argument("--lr", required=True, type=float)
+    parser.add_argument("--grad-accum", type=int, default=8)
+    parser.add_argument("--warmup-ratio", type=float, default=0.05)
+    parser.add_argument("--max-grad-norm", type=float, default=1.0)
     parser.add_argument("--rank", required=True, type=int)
     parser.add_argument("--alpha", required=True, type=float)
     parser.add_argument("--dropout", required=True, type=float)
@@ -302,6 +305,57 @@ def configure_determinism(seed):
     return torch, facts
 
 
+def cosine_warmup_scale(step_idx, total_steps, warmup_steps):
+    """Linear warmup followed by cosine decay down to 10% of peak LR. Pure."""
+    if total_steps <= 1:
+        return 1.0
+    if warmup_steps > 0 and step_idx < warmup_steps:
+        return max(0.1, float(step_idx + 1) / float(warmup_steps))
+    progress = min(1.0, max(0.0, (step_idx - warmup_steps) / max(1, total_steps - warmup_steps)))
+    return 0.1 + 0.9 * 0.5 * (1.0 + math.cos(math.pi * progress))
+
+
+def build_epoch_schedule(sample_count, epochs, seed):
+    """Seeded per-epoch reshuffled sample indices (never repeating identical batch order). Pure."""
+    rng = random.Random(seed)
+    order = []
+    for _epoch in range(epochs):
+        indices = list(range(sample_count))
+        rng.shuffle(indices)
+        order.extend(indices)
+    return order
+
+
+def _run_training_loop(model, optimizer, data, args, torch_mod):
+    trainable = [parameter for parameter in model.parameters() if parameter.requires_grad]
+    schedule = build_epoch_schedule(len(data), args.epochs, args.seed)
+    accum = max(1, min(args.grad_accum, len(schedule)))
+    opt_steps = math.ceil(len(schedule) / accum)
+    warmup_steps = min(opt_steps, max(1, int(round(opt_steps * args.warmup_ratio)))) if opt_steps > 1 else 0
+    print(f"training: {len(schedule)} samples, accum={accum}, opt_steps={opt_steps}", flush=True)
+    optimizer.zero_grad()
+    opt_step = 0
+    for start in range(0, len(schedule), accum):
+        chunk = schedule[start:start + accum]
+        scale = cosine_warmup_scale(opt_step, opt_steps, warmup_steps)
+        for group in optimizer.param_groups:
+            group["lr"] = args.lr * scale
+        chunk_tokens = max(1, sum(int((data[idx][1] != -100).sum().item()) for idx in chunk))
+        window_loss = 0.0
+        for idx in chunk:
+            ids, labels = data[idx]
+            n_tok = max(1, int((labels != -100).sum().item()))
+            out = model(input_ids=ids.to("cuda"), labels=labels.to("cuda"))
+            weighted = out.loss * (n_tok / chunk_tokens)
+            weighted.backward()
+            window_loss += weighted.item()
+        torch_mod.nn.utils.clip_grad_norm_(trainable, max_norm=args.max_grad_norm)
+        optimizer.step()
+        optimizer.zero_grad()
+        opt_step += 1
+        print(f"step {opt_step}/{opt_steps} loss {window_loss:.3f} lr {args.lr * scale:.2e}", flush=True)
+
+
 def main():
     args = parse_args()
     steps = validate_contract(args)
@@ -401,14 +455,7 @@ def main():
         (parameter for parameter in model.parameters() if parameter.requires_grad),
         lr=args.lr, betas=(0.9, 0.999), eps=1e-8, weight_decay=0.01, amsgrad=False,
     )
-    print(f"training: {steps} steps", flush=True)
-    for step in range(steps):
-        ids, labels = data[step % len(data)]
-        loss = model(input_ids=ids.to("cuda"), labels=labels.to("cuda")).loss
-        loss.backward()
-        optimizer.step()
-        optimizer.zero_grad()
-        print(f"step {step + 1}/{steps} loss {loss.item():.3f}", flush=True)
+    _run_training_loop(model, optimizer, data, args, torch)
     out = Path(args.out)
     out.mkdir(mode=0o700, parents=False, exist_ok=False)
     model.save_pretrained(out, safe_serialization=True)

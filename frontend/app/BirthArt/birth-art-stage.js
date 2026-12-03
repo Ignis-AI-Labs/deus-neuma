@@ -65,6 +65,13 @@ export const createBirthArtStage = (canvas) => {
   const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'high-performance' });
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(FOV_DEG, 1, 0.01, 100);
+  let contextLost = false;
+  const onContextLost = (e) => { e.preventDefault(); contextLost = true; };
+  const onContextRestored = () => { contextLost = false; };
+  canvas.addEventListener('webglcontextlost', onContextLost);
+  canvas.addEventListener('webglcontextrestored', onContextRestored);
+  const reducedMotion = () => typeof window !== 'undefined'
+    && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
   const SIGNAL = tokenHex('--signal', 0x5fe9ff);
   const INK = tokenHex('--color-white', 0xffffff);
@@ -179,15 +186,17 @@ export const createBirthArtStage = (canvas) => {
     heart.material.opacity = s.heart * m;
     heart.scale.setScalar(0.35 + 0.45 * s.heart);
 
-    if (channels) set(channels.m, { draw: s.channels.draw, opacity: s.channels.opacity, lift: 0, flow: s.channels.flow, burn: 0.35 }, m);
+    if (contextLost) return;
+    const still = reducedMotion();
+    if (channels) set(channels.m, { draw: s.channels.draw, opacity: s.channels.opacity, lift: 0, flow: still ? -1 : s.channels.flow, burn: 0.35 }, m);
     if (nucleus) {
-      nucleusGroup.rotation.y = s.nucleus.spin;
+      nucleusGroup.rotation.y = still ? 0 : s.nucleus.spin;
       set(nucleus.m, { draw: s.nucleus.draw, opacity: s.nucleus.opacity, burn: 0.3 }, m);
     }
 
     const p = shared.uPulses.value;
     p.set(-1, -1, -1, -1);
-    s.fronts.forEach((r, i) => p.setComponent(i, r));
+    if (!still) s.fronts.forEach((r, i) => p.setComponent(i, r));
     renderer.render(scene, camera);
   };
 
@@ -195,6 +204,8 @@ export const createBirthArtStage = (canvas) => {
     render,
     // impure — no WebGL resource outlives the piece
     dispose() {
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
       unfit();
       givenParts.forEach((x) => x.dispose());
       sky?.parts.forEach((x) => x.dispose());

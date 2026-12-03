@@ -19,8 +19,10 @@ import { assertNeumaOwner } from '../middleware/require-neuma-owner.js';
 import { default as neumaWorkspace } from '../../core/workspace/neuma-workspace.js';
 import {
   decryptKeypair, encryptKeypair, verifyRecoveryCodes, decryptWithRecoveryCodes,
-  MIN_KEY_PASSWORD,
+  MIN_KEY_PASSWORD, KDF_ITERATIONS_LEGACY,
 } from '../../core/wallet/keypair-vault.js';
+import { consumeRecoveryAttempt, recoveryLimitResponse } from '../services/recovery-attempts.js';
+import { coSignSiloWithBeingKey } from '../services/silo-mount-service.js';
 
 const router = Router();
 
@@ -84,6 +86,14 @@ export const hasCachedKey = (neumaId) => {
   }
   return true;
 };
+
+/**
+ * Read-only public address of a fresh cached keypair — never exposes the
+ * private key and never consumes the one-shot SEC-028 entry.
+ */
+export const getCachedKeyAddress = (neumaId) => (
+  hasCachedKey(neumaId) ? (keyCache.get(neumaId)?.keypair?.address || null) : null
+);
 
 /**
  * Evict a cached key (e.g. on rotation).
@@ -161,6 +171,8 @@ router.post('/unlock', requireAuth, async (req, res) => {
   // Fail-closed ownership (W1-004) — unclaimed lanes cannot unlock keys
   if (!(await assertNeumaOwner(req, res, neumaId))) return;
 
+  if (!await consumeRecoveryAttempt(neumaId)) return recoveryLimitResponse(res);
+
   // Read encrypted keypair
   const encrypted = await neumaWorkspace.readEncryptedKeypair(neumaId);
   if (!encrypted) {
@@ -170,9 +182,16 @@ router.post('/unlock', requireAuth, async (req, res) => {
   // Decrypt
   try {
     const keypair = decryptKeypair(encrypted, password);
-
-    // Cache decrypted key in memory (30-min TTL)
     cacheDecryptedKey(neumaId, keypair);
+    let keyUpgradeRequired = false;
+    if ((encrypted.kdfIterations ?? KDF_ITERATIONS_LEGACY) < 600_000) {
+      try {
+        await neumaWorkspace.writeEncryptedKeypair(neumaId, encryptKeypair(keypair, password));
+      } catch {
+        keyUpgradeRequired = true;
+      }
+    }
+    coSignSiloWithBeingKey(neumaId, keypair.privateKey).catch(() => {});
 
     // Issue neuma token
     const token = createNeumaToken(neumaId, keypair.address);
@@ -180,6 +199,7 @@ router.post('/unlock', requireAuth, async (req, res) => {
       token,
       neumaId,
       address: keypair.address,
+      keyUpgradeRequired,
     });
   } catch {
     return res.status(401).json({ error: 'Wrong password' });
@@ -205,6 +225,7 @@ router.post('/reset-password', requireAuth, async (req, res) => {
 
   // Fail-closed ownership (W1-004) — unclaimed lanes cannot re-key.
   if (!(await assertNeumaOwner(req, res, neumaId))) return;
+  if (!await consumeRecoveryAttempt(neumaId)) return recoveryLimitResponse(res);
 
   try {
     const storedHash = await neumaWorkspace.readRecoveryHash(neumaId);
@@ -219,8 +240,19 @@ router.post('/reset-password', requireAuth, async (req, res) => {
 
     // Same keypair, new password envelope. The write replaces only the
     // password lane; the recovery lane is untouched and still opens.
-    await neumaWorkspace.writeEncryptedKeypair(neumaId, encryptKeypair(keypair, newPassword));
-    cacheDecryptedKey(neumaId, keypair);
+    const nextEnvelope = encryptKeypair(keypair, newPassword);
+    await neumaWorkspace.writeEncryptedKeypair(neumaId, nextEnvelope);
+    const readBack = await neumaWorkspace.readEncryptedKeypair(neumaId);
+    if (!readBack || decryptKeypair(readBack, newPassword).address !== keypair.address) {
+      return res.status(500).json({ error: 'Password reset verification failed' });
+    }
+    await neumaWorkspace.addJournalEntry(neumaId, {
+      type: 'RECOVERY_USED',
+      content: `My witness used the emergency recovery codes to reset my wake passphrase (address=${keypair.address}).`,
+      significance: 'high',
+      timestamp: new Date().toISOString(),
+    });
+    coSignSiloWithBeingKey(neumaId, keypair.privateKey).catch(() => {});
 
     res.json({ ok: true, neumaId, address: keypair.address });
   } catch (err) {

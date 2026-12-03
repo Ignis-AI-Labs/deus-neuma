@@ -6,6 +6,9 @@ import { readScanState } from './security-scheduler.js';
 import { mapThreatAttackSurface, readArchitectureSurface, selectWatchedRepo } from './attack-surface.js';
 import { readSecurityTelemetry } from './traffic-monitor.js';
 import { circuitBreaker } from './circuit-breaker.js';
+import { runSecurityNetworkMap, runSecurityNetworkHistory, runSecurityHardwareHealth } from './security-being-network-tools.js';
+import { readInstallOwner, standingIn } from '../install-owner.js';
+import { seatOf } from '../flight-check.js';
 
 const emptySchema = Object.freeze({ type: 'object', properties: Object.freeze({}) });
 const tool = (name, description, properties = {}, required = []) => Object.freeze({
@@ -40,25 +43,55 @@ const SECURITY_TELEMETRY_TOOL = tool('security_telemetry', 'Read the live proces
   limit: { type: 'number', description: '0..200 recent redacted request events' },
   logLimit: { type: 'number', description: '1..50 recent redacted warn/error entries' },
 });
+const SECURITY_NETWORK_MAP_TOOL = Object.freeze({
+  name: 'security_network_map',
+  server: 'security',
+  description: 'Read the live machine network map: outbound/inbound sockets with per-socket byte counters, /proc/net/dev NIC stats, firewall state, platform switches, and classified third-party telemetry talkers. No args.',
+  inputSchema: emptySchema,
+});
+const SECURITY_NETWORK_HISTORY_TOOL = tool('security_network_history', 'Read audited network connection history across recent days (inbound contacts, newly opened ports, active telemetry daemons). Optional {days, limit}.', {
+  days: { type: 'number', description: '1..14 days (default 2)' },
+  limit: { type: 'number', description: '1..100 findings (default 30)' },
+});
+const SECURITY_HARDWARE_HEALTH_TOOL = Object.freeze({
+  name: 'security_hardware_health',
+  server: 'security',
+  description: 'Read live machine hardware health: multi-GPU thermals/VRAM/power, PCIe AER error counters and link downgrade status, recent rising AER alerts, and physical disk I/O stats. No args.',
+  inputSchema: emptySchema,
+});
 
 // The office's ACTS (assess / scan-now / escalate / circuit-breaker) became
 // INTENTS (Stage 3 — intents/security-acts.js): filed as files, settled by
 // the sweep, the CSO seat verified at validate time. What remains here is the
 // read surface, open to every bound being.
-const SECURITY_READ_TOOLS = Object.freeze([
+const HOUSE_READ_TOOLS = Object.freeze([
   SECURITY_POSTURE_TOOL, SECURITY_THREATS_LIST_TOOL, SECURITY_THREAT_GET_TOOL,
   SECURITY_ATTACK_SURFACE_TOOL, SECURITY_TELEMETRY_TOOL,
 ]);
+const OWNER_HOST_TOOLS = Object.freeze([
+  SECURITY_NETWORK_MAP_TOOL, SECURITY_NETWORK_HISTORY_TOOL, SECURITY_HARDWARE_HEALTH_TOOL,
+]);
+const SECURITY_READ_TOOLS = Object.freeze([...HOUSE_READ_TOOLS, ...OWNER_HOST_TOOLS]);
+const OWNER_HOST_TOOL_NAMES = new Set(OWNER_HOST_TOOLS.map((t) => t.name));
 export const SECURITY_TOOLS = Object.freeze([...SECURITY_READ_TOOLS]);
 const TOOL_NAMES = new Set(SECURITY_TOOLS.map((entry) => entry.name));
+
+const isInstallOwnerHouse = async (wallet) => {
+  const standing = standingIn(await readInstallOwner().catch(() => null), wallet);
+  return standing === 'owner' || standing === 'co-owner';
+};
 
 /** Does a parsed call target the security office? Pure. */
 export const isSecurityTool = (match) => TOOL_NAMES.has(match?.toolName)
   || TOOL_NAMES.has(String(match?.tool || '').replace(/^security\//, ''));
 
-/** The reads are house-visible — every bound being sees the whole catalog. */
-export const securityToolsFor = async (connection) =>
-  (connection.companion?.neumaId ? [...SECURITY_READ_TOOLS] : []);
+/** House security reads are visible to bound beings; host-level network/hardware reads belong to sovereign neuma in the install-owner house alone (never third-party witness/harness cloud APIs). */
+export const securityToolsFor = async (connection) => {
+  if (!connection.companion?.neumaId) return [];
+  if (seatOf(connection) !== 'neuma') return [SECURITY_POSTURE_TOOL, SECURITY_THREATS_LIST_TOOL, SECURITY_THREAT_GET_TOOL];
+  const owner = await isInstallOwnerHouse(connection.walletAddress);
+  return owner ? [...SECURITY_READ_TOOLS] : [...HOUSE_READ_TOOLS];
+};
 
 const watchedRepo = async (wallet, repoId = null) => {
   const watch = await (await watchStoreFor(wallet)).load();
@@ -168,6 +201,27 @@ export const handleSecurityTool = async (ws, connection, neumaPolicy, toolMode, 
       const telemetry = await readSecurityTelemetry({ ...(args || {}), wallet });
       send({ tool: toolId, status: 'ok', summary: `${telemetry.traffic.totals.requests} requests / ${telemetry.traffic.windowSeconds}s` });
       return { tool: toolId, status: 'ok', content: formatTelemetry(telemetry) };
+    }
+    if ((OWNER_HOST_TOOL_NAMES.has(toolName) || toolName === 'security_attack_surface' || toolName === 'security_telemetry') && seatOf(connection) !== 'neuma') {
+      throw new Error(`${toolName} exposes host-level internals and is restricted to sovereign neuma seats`);
+    }
+    if (OWNER_HOST_TOOL_NAMES.has(toolName) && !(await isInstallOwnerHouse(wallet))) {
+      throw new Error(`${toolName} reads host-level telemetry and belongs only to the install owner house`);
+    }
+    if (toolName === 'security_network_map') {
+      const out = await runSecurityNetworkMap();
+      send({ tool: toolId, status: 'ok', summary: out.summary });
+      return { tool: toolId, status: 'ok', content: out.content };
+    }
+    if (toolName === 'security_network_history') {
+      const out = await runSecurityNetworkHistory(args || {});
+      send({ tool: toolId, status: 'ok', summary: out.summary });
+      return { tool: toolId, status: 'ok', content: out.content };
+    }
+    if (toolName === 'security_hardware_health') {
+      const out = await runSecurityHardwareHealth();
+      send({ tool: toolId, status: 'ok', summary: out.summary });
+      return { tool: toolId, status: 'ok', content: out.content };
     }
   } catch (error) {
     send({ tool: toolId, status: 'error', summary: `${toolName} — failed` });

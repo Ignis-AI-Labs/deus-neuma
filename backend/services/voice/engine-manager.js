@@ -140,7 +140,7 @@ const _inflightLaunches = new Map();
 // later stop() can only mark it, never signal a process we don't own. Only a
 // sidecar that proves the install key is adopted (sidecar-trust.js, M-06).
 const _adoptSidecar = async (engineId, host, port, health) => {
-  if (!(await provenOrRetired(host, port))) return false;
+  if (!(await provenOrRetired(host, port, engineId))) return false;
   const { model = null, profile = null } = health ?? {};
   _engines.set(engineId, {
     state: STATES.READY, host, port, pid: null, proc: null, model, profile,
@@ -156,7 +156,7 @@ const _adoptSidecar = async (engineId, host, port, health) => {
 // a process this manager spawned and that ignored the request.
 const _retire = async (engineId, host, port) => {
   log.info('relaunching sidecar for another model', { engineId, port });
-  const silent = await shutdownSidecar(host, port);
+  const silent = await shutdownSidecar(host, port, 10_000, engineId);
   if (!silent && _engines.get(engineId)?.proc) stop(engineId);
   _engines.set(engineId, { ..._engines.get(engineId), state: STATES.STOPPED, pid: null, proc: null });
 };
@@ -166,22 +166,9 @@ const _retire = async (engineId, host, port) => {
 // deadline leaves room for both.
 const SYNC_ALLOWANCE_MS = 30_000;
 
-/**
- * Resolve when a local engine is READY, launching it lazily if needed.
- * Mirrors the proven whisper dictation pattern (stt-routes), generalized
- * per engine. A launch failure propagates to every waiter.
- *
- * Orphan adoption: a dev-watch backend restart drops this manager's map but
- * not the sidecars it spawned — the port stays held by a perfectly healthy
- * engine the new process doesn't know it owns. Spawning into that port just
- * crashes the launch, so an untracked engine's port is probed first: a
- * healthy sidecar is adopted as READY (proc-less — a later stop() can only
- * mark it, not kill it), one still loading/compiling is waited on, one whose
- * load FAILED surfaces its error, one serving another model is retired and
- * relaunched, and only a silent port gets a fresh launch.
- * @param {string} engineId - local engine id (zonos|kokoro|whisper|csm|…)
- * @param {number|{model?: string, profile?: string, timeoutMs?: number}} [opts] - a bare number is timeoutMs
- */
+// Orphan adoption: a dev-watch restart drops this map while healthy sidecars
+// stay bound. Probing the port adopts a healthy match (proc-less), waits on
+// starting, surfaces failures, retires wrong models, or spawns fresh on silence.
 export const ensureReady = async (engineId, opts = {}) => {
   const meta = getEngine(engineId);
   if (!meta || meta.type !== 'local') throw new Error(`'${engineId}' is not a local engine`);
@@ -193,6 +180,14 @@ export const ensureReady = async (engineId, opts = {}) => {
   while (Date.now() < deadline) {
     const cur = _engines.get(engineId);
     if (cur?.state === STATES.READY) {
+      // Adopted sidecars have no child exit listener — verify liveness before trusting READY.
+      if (!cur.proc) {
+        const live = await probeHealth(cur.host, cur.port);
+        if (live.verdict !== 'ready') {
+          cur.state = STATES.CRASHED;
+          continue;
+        }
+      }
       if (serves(want, cur)) return;
       await _retire(engineId, cur.host, cur.port);
       continue;
@@ -326,9 +321,9 @@ export const launch = async (engineId, options = {}) => {
 
     proc.on('exit', (code, signal) => {
       const cur = _engines.get(engineId);
-      if (!cur) return;
-      const wasReady = cur.state === STATES.READY;
-      cur.state = (wasReady || code === 0) ? STATES.STOPPED : STATES.CRASHED;
+      // Ignore delayed exits from an older retired child so a newly relaunched process is never clobbered.
+      if (!cur || cur.proc !== proc) return;
+      cur.state = (code === 0 && !signal) ? STATES.STOPPED : STATES.CRASHED;
       cur.pid = null;
       cur.proc = null;
       log.warn('sidecar exited', { engineId, code, signal, newState: cur.state });
@@ -338,7 +333,7 @@ export const launch = async (engineId, options = {}) => {
     // compile takes minutes); a dead process or a 'failed' phase ends it early
     const ready = await waitForReady(
       endpoint, options.timeoutMs ?? meta.serve.readyTimeoutMs ?? 120_000, 250,
-      () => proc.exitCode !== null || proc.signalCode !== null,
+      () => proc.exitCode !== null || proc.signalCode !== null, engineId,
     );
     if (!ready.ok) {
       try { proc.kill('SIGKILL'); } catch { /* already gone */ }
@@ -417,6 +412,7 @@ export const healthCheck = async (engineId) => {
     state.lastHealth = data;
     return { ok: true, ...data };
   } catch (err) {
+    if (!state.proc) state.state = STATES.CRASHED;
     return { ok: false, state: STATES.CRASHED, error: err.message };
   }
 };
@@ -426,7 +422,7 @@ export const healthCheck = async (engineId) => {
 // itself, which no local signal could do.
 const _reapEngine = async (engineId, state, idleSeconds) => {
   try {
-    await sidecarFetch(`http://${state.host}:${state.port}/shutdown`, { method: 'POST', signal: AbortSignal.timeout(2000) });
+    await sidecarFetch(`http://${state.host}:${state.port}/shutdown`, { method: 'POST', signal: AbortSignal.timeout(2000) }, engineId);
   } catch { /* it may drop the socket while exiting — that IS the shutdown */ }
   if (state.proc) stop(engineId);
   else _engines.set(engineId, { ...state, state: STATES.STOPPED, pid: null, proc: null });
@@ -449,10 +445,11 @@ export const reapIdleEngines = async (ttlMs) => {
     if (state.state !== STATES.READY) continue;
     // A caller's window wins; else the engine's own (serve.idleTtlMs — dictation stays warm longer).
     const ttl = ttlMs ?? getEngine(engineId)?.serve?.idleTtlMs ?? IDLE_TTL_MS;
-    if (Date.now() - (state.readySince ?? 0) < ttl) continue;
+    // serve.idleTtlMs 0 = resident: never reaped (dictation, on the processor, holds no VRAM to free)
+    if (!(ttl > 0) || Date.now() - (state.readySince ?? 0) < ttl) continue;
     try {
       // only the sidecar's own word counts: an answerer that cannot prove the key is never trusted
-      const data = await provenHealth(`http://${state.host}:${state.port}`);
+      const data = await provenHealth(`http://${state.host}:${state.port}`, engineId);
       const idle = data?.idle_seconds;
       if (typeof idle !== 'number') continue; // pre-contract sidecar — never reap
       if (idle * 1000 >= ttl) {

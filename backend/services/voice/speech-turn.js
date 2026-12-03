@@ -123,9 +123,11 @@ export const createSpeechTurn = ({
   const warmFailed = (err) => {
     if (!signal?.aborted) log.warn('voice warm-up failed — first speech may not play', { companion: companionName, err: err.message });
   };
-  let voiceChain = warmVoice(turnVoice.voice, { signal, timeoutMs: VOICE_PREPARE_MS })
-    .then(({ prepared }) => { prepared.catch(warmFailed); })
-    .catch(warmFailed);
+  let voiceChain = signal?.aborted
+    ? Promise.resolve()
+    : warmVoice(turnVoice.voice, { signal, timeoutMs: VOICE_PREPARE_MS })
+      .then(({ prepared }) => { prepared.catch(warmFailed); })
+      .catch(warmFailed);
   const pendingSpeech = [];
   // How the round's speech went: sentences heard in full, sentences that failed.
   const outcome = { spoken: 0, failed: 0, error: null };
@@ -144,7 +146,12 @@ export const createSpeechTurn = ({
   let stage2Anchor = 0;
   let stage2Recorded = false;
 
-  const speakSentence = (sentence) => {
+  // Internal abort controller so a drain-grace timeout cancels trailing background synthesis instead
+  // of bleeding stale audio into the next tool round or next turn.
+  const turnAbort = new AbortController();
+  const synthSignal = signal ? AbortSignal.any([signal, turnAbort.signal]) : turnAbort.signal;
+
+  const speakSentence = (sentence, rawChunk = null) => {
     if (!stage2Recorded) { // impure — wall-clock read + structured log
       stage2Recorded = true;
       log.info('voice stage-2 first-sentence', {
@@ -152,13 +159,15 @@ export const createSpeechTurn = ({
         stage2Ms: Math.round((performance.now() - stage2Anchor) * 10) / 10,
       });
     }
-    // The detector hands back TRIMMED sentences: the display text carries its own separator.
-    const entry = { text: (pendingSpeech.length ? ' ' : '') + sentence, released: false };
+    // Preserve exact paragraph/markdown whitespace for the eye while stripping markup for the mouth.
+    const displayText = typeof rawChunk === 'string' && rawChunk.length > 0
+      ? rawChunk
+      : (pendingSpeech.length ? ' ' : '') + sentence;
+    const entry = { text: displayText, released: false };
     pendingSpeech.push(entry);
     voiceChain = voiceChain.then(() => {
-      // Barge-in: queued sentences are dropped with their words — words the
-      // being never got to say must not appear as though it said them.
-      if (signal?.aborted) return undefined;
+      // Barge-in or drain-timeout abort: drop queued sentences cleanly.
+      if (synthSignal.aborted) return undefined;
       // MARKDOWN IS FOR THE EYE: the mouth gets plain words; a symbol tail has
       // nothing to say, so its words are released without a round trip.
       const spoken = speakableText(sentence);
@@ -172,15 +181,15 @@ export const createSpeechTurn = ({
       const context = forVoice(turnVoice.connection?.speechContext, turnVoice.voice.ref).segments;
       return synthesizeAndEmit(ws, companionName, spoken, turnVoice.voice, {
         context,
-        signal,
+        signal: synthSignal,
         onFirstChunk: () => releaseSpeech(entry), // the words, at the instant of the first audio
         turnId: take?.turnId,                     // so a barge-in can refuse this turn's audio
       }).then((result) => {
-        if (signal?.aborted) return;
+        if (synthSignal.aborted) return;
         outcome.spoken += 1;
         rememberSpoken(turnVoice, spoken, result);
       }).catch((err) => {
-        if (signal?.aborted) return; // an aborted synthesis is the operator speaking, not a failure
+        if (synthSignal.aborted) return; // an aborted synthesis is the operator speaking or drain cutoff
         outcome.failed += 1;
         outcome.error = err.message;
         releaseSpeech(entry); // no audio is coming — the words must not be lost
@@ -218,7 +227,8 @@ export const createSpeechTurn = ({
         new Promise((resolve) => { setTimeout(() => resolve(false), drainGraceMs).unref?.(); }),
       ]);
       if (!drained) {
-        log.warn('voice chain did not drain within grace — completing the turn, audio may trail', {
+        turnAbort.abort();
+        log.warn('voice chain did not drain within grace — cancelled remaining synthesis so audio never trails into next turn', {
           companion: companionName, graceMs: drainGraceMs,
         });
       }

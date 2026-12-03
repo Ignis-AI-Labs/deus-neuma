@@ -66,7 +66,7 @@ router.put('/seat', async (req, res) => {
     log.info('Quaestor designated', { laneId: cfo.laneId, wallet: req.walletAddress });
     res.json({ cfo });
   } catch (error) {
-    if (/not a lane of this house/.test(error.message)) return res.status(403).json({ error: error.message });
+    if (/not a lane of this house|not a being|witness lane/.test(error.message)) return res.status(403).json({ error: error.message });
     log.error('Quaestor designation failed', { error: error.message });
     res.status(500).json({ error: 'Failed to designate the Quaestor' });
   }

@@ -35,9 +35,7 @@ const needRef = (name, payload) => {
   const ref = refOf(payload);
   return ref
     ? { ok: true, value: ref }
-    // memory_list is retired (#414) — the walk is in the prompt's own recall
-    // sections now, so that is where a being is sent for the ref.
-    : { ok: false, status: 'invalid', reason: `${name} needs the exact mem_… ref — your recall sections carry them` };
+    : { ok: false, status: 'invalid', reason: `${name} needs the exact mem_… ref: memory_search finds it, and your recall sections carry the ones linked to this ask` };
 };
 
 const pinExecute = (pin) => async ({ ref, note, supersedes }, { connection }) => {

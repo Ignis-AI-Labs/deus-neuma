@@ -17,6 +17,7 @@ import { describe, test, expect, beforeAll, afterAll, vi } from 'vitest';
 import { createServer } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createTempDir } from '../helpers/temp-fs.js';
+import { makeInstallOwner } from '../helpers/install-owner-kit.js';
 import { __test } from '../../backend/services/portal-test-surface.js';
 import { platformToolsFor } from '../../backend/services/portal-tool-catalog.js';
 import { FLIGHT_CHECK_TOOLS } from '../../backend/services/flight-check.js';
@@ -34,6 +35,7 @@ describe('flight check · NEUMA seat (real WS + real workspace + real policy, gn
     house = await createTempDir('flight-neuma-house');
     origRoot = getWorkspacesRoot();
     setWorkspacesRoot(house);
+    await makeInstallOwner(WALLET);
     await workspace.create(NEUMA_ID);
     ground = await createTempDir('flight-neuma-ground');
 
@@ -114,6 +116,11 @@ describe('flight check · NEUMA seat (real WS + real workspace + real policy, gn
     // […] The fixture held
     // the pre-rename label; the report was never wrong.
     expect(report).toContain('shell         none at this seat');
+    // Silo, seals, and delegation layers are read live on the neuma seat.
+    expect(report).toContain('SILO & SEALS');
+    expect(report).toContain('7 layers verified (identity, memory, delegation, skills, voice, refinement, proof)');
+    expect(report).toContain('LOCAL PLATFORM SEALED');
+    expect(report).toContain('DELEGATION');
     // And it closes the door on invention: what is not listed does not exist.
     expect(report).toContain('the WHOLE surface for this seat');
   }, 60000);

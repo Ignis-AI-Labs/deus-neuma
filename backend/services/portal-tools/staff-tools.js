@@ -13,11 +13,13 @@
  * portal-stream (direction law).
  */
 import { gateAct } from '../act-gate.js';
+import { seatOf } from '../flight-check.js';
 import { cosDesignation } from '../staff/cos-designation.js';
 import { loadHouseWorkspace } from '../house-workspace.js';
 import { houseSeatFor } from '../house-titles.js';
 import { computeHouseState, formatHouseStateForBeing } from '../staff/house-state.js';
 import { listEntries, BOARD_STALE_MS } from '../staff/board-store.js';
+import { EXTERNAL_ROSTER_TOOL, buildExternalRoster, formatExternalRoster } from '../staff/cos-orchestration-acts.js';
 import { sendToolEvent as _sendToolEvent } from './tool-events.js';
 
 export const HOUSE_STATE_TOOL = Object.freeze({
@@ -42,8 +44,9 @@ const _staffToolsFor = async (connection) => {
   const wallet = connection.walletAddress;
   if (!neumaId) return [];
   const tools = [];
-  const officer = await cosDesignation.getOfficer(connection.walletAddress).catch(() => null);
-  if (officer?.laneId === neumaId) tools.push(HOUSE_STATE_TOOL);
+  if (seatOf(connection) === 'neuma' && await cosDesignation.holds(connection.walletAddress, neumaId)) {
+    tools.push(HOUSE_STATE_TOOL, EXTERNAL_ROSTER_TOOL);
+  }
   const seat = await houseSeatFor(wallet, neumaId).catch(() => null);
   const ground = seat ? await loadHouseWorkspace(wallet).catch(() => null) : null;
   if (seat && ground?.root) tools.push(BOARD_LIST_TOOL);
@@ -52,7 +55,8 @@ const _staffToolsFor = async (connection) => {
 
 const _isStaffTool = (match) =>
   match.toolName === 'house_state' || match.tool === 'staff/house_state'
-  || match.toolName === 'board_list' || match.tool === 'staff/board_list';
+  || match.toolName === 'board_list' || match.tool === 'staff/board_list'
+  || match.toolName === 'external_roster' || match.tool === 'staff/external_roster';
 
 // impure — the same ACTS gate every governed tool passes, then the real
 // answer. house_state's office gate is re-verified HERE, not just at
@@ -60,7 +64,9 @@ const _isStaffTool = (match) =>
 // answered (the security-acts idiom: advertise narrow, re-verify at execute).
 const _handleStaffTool = async (ws, connection, neumaPolicy, toolMode, match, args) => {
   const toolName = match.toolName === 'board_list' || match.tool === 'staff/board_list'
-    ? 'board_list' : 'house_state';
+    ? 'board_list'
+    : match.toolName === 'external_roster' || match.tool === 'staff/external_roster'
+      ? 'external_roster' : 'house_state';
   const tool = `staff/${toolName}`;
   const { companion } = connection;
 
@@ -101,11 +107,21 @@ const _handleStaffTool = async (ws, connection, neumaPolicy, toolMode, match, ar
     }
   }
 
-  const officer = await cosDesignation.getOfficer(connection.walletAddress).catch(() => null);
-  if (officer?.laneId !== companion?.neumaId) {
-    const error = 'house_state is the Optio office\'s instrument — only the seated chief of staff reads the whole house.';
+  if (seatOf(connection) !== 'neuma' || !(await cosDesignation.holds(connection.walletAddress, companion?.neumaId))) {
+    const error = `${toolName} is the Optio office's instrument — only the seated chief of staff holds house-wide and external-agent oversight.`;
     _sendToolEvent(ws, companion, { tool, status: 'denied', summary: `${toolName} — not the office`, detail: error });
     return { tool, status: 'denied', error };
+  }
+
+  if (toolName === 'external_roster') {
+    try {
+      const roster = await buildExternalRoster(connection.walletAddress || null);
+      _sendToolEvent(ws, companion, { tool, status: 'ok', summary: `${roster.witnesses.length} witness(es), ${roster.terminals.length} live terminal(s)` });
+      return { tool, status: 'ok', content: formatExternalRoster(roster) };
+    } catch (err) {
+      _sendToolEvent(ws, companion, { tool, status: 'error', summary: `${toolName} — failed`, detail: err.message });
+      return { tool, status: 'error', error: err.message };
+    }
   }
 
   try {

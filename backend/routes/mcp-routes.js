@@ -33,7 +33,7 @@ const ALLOWED_MCP_COMMANDS = Object.freeze([
 // runs at the version the app ships (package.json, held equal by a test): the client names the
 // package, the server adds the version, so npx never fetches whatever the registry calls latest.
 const PINNED_MCP_PACKAGES = Object.freeze({
-  '@modelcontextprotocol/server-filesystem': '2.0.1',
+  '@modelcontextprotocol/server-filesystem': '2.3.0',
   '@modelcontextprotocol/server-memory': '2.0.0',
 });
 const ALLOWED_MCP_PACKAGES = Object.freeze(Object.keys(PINNED_MCP_PACKAGES));
@@ -173,7 +173,8 @@ const enforceToolPolicy = async (req, res, next) => {
       return res.status(400).json({ error: 'neumaId required for tool execution' });
     }
 
-    const policy = resolvePolicy(GLOBAL_DEFAULTS, null, null);
+    const lanePolicy = await workspace.readToolPolicy(neumaId).catch(() => null);
+    const policy = resolvePolicy(GLOBAL_DEFAULTS, lanePolicy, null);
     // The delete sub-op of fs/edit resolves to the delete row — irreversible
     // acts keep their own tier here as everywhere (fs-primitives.js).
     const target = fsPolicyTarget(server, tool, args || {});

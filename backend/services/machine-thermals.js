@@ -174,10 +174,15 @@ const readDrives = async () => {
   return drives.filter(Boolean);
 };
 
-/** impure — the bench-fans service: running, and whether it is holding the fans at full now. */
+/**
+ * impure — the fan service: which one runs, and whether it is holding the fans at full now. `follows` is 'load' when
+ * the fans follow the load (scripts/system/load-fans), 'bench' when they are only raised for a benchmark (the older
+ * bench-fans), null when neither runs and the fans are left to their own temperature curves.
+ */
 const readFanService = async () => {
-  const active = (await run('systemctl', ['is-active', 'bench-fans.service']))?.trim() ?? null;
-  return Object.freeze({ active: active === 'active', benchRunning: existsSync(BENCH_LOCK) });
+  const is = async (unit) => ((await run('systemctl', ['is-active', unit]))?.trim() ?? null) === 'active';
+  const [load, bench] = await Promise.all([is('load-fans.service'), is('bench-fans.service')]);
+  return Object.freeze({ active: load || bench, follows: load ? 'load' : bench ? 'bench' : null, benchRunning: existsSync(BENCH_LOCK) });
 };
 
 /** impure — the whole machine, read live. Fields a machine cannot answer read null. */
@@ -194,11 +199,19 @@ export const readMachineThermals = async () => {
   let json;
   try { json = sensorsJson ? JSON.parse(sensorsJson) : null; } catch { json = null; }
   const readings = parseSensors(json);
-  const gpu = gpuCsv ? parseGpuRow(gpuCsv.split('\n')[0]) : null;
   const clockReasons = perf ? parseClockReasons(perf) : [];
+  const tempLimits = parseGpuTempLimits(perf);
+  const gpus = gpuCsv
+    ? gpuCsv.split('\n').map((line) => line.trim()).filter(Boolean).map((line, index) => {
+      const parsed = parseGpuRow(line);
+      return parsed ? { index, ...parsed, ...(index === 0 ? { clockReasons, tempLimits } : {}) } : null;
+    }).filter(Boolean)
+    : [];
+  const gpu = gpus[0] ?? null;
   return Object.freeze({
     at: new Date().toISOString(),
-    gpu: gpu ? { ...gpu, clockReasons, tempLimits: parseGpuTempLimits(perf) } : null,
+    gpu,
+    gpus,
     cpu,
     readings,
     drives,

@@ -104,9 +104,15 @@ const requireBindings = (original, callIdx) => {
  */
 export const extractModuleRefs = (original, masked, absFile, root, aliases = null) => {
   const out = [];
+  // One resolution per specifier: `import { a, b, c } from './x'` resolved './x' (13 candidates) once per name.
+  const resolved = new Map();
+  const candidatesOf = (spec) => {
+    if (!resolved.has(spec)) resolved.set(spec, resolveImportCandidates(absFile, spec, root, aliases) || []);
+    return resolved.get(spec).slice();
+  };
   const push = (varName, spec, kind, binding, sourceName = null) => {
     if (!spec) return;
-    out.push({ varName, spec, candidates: resolveImportCandidates(absFile, spec, root, aliases) || [], kind, binding, sourceName });
+    out.push({ varName, spec, candidates: candidatesOf(spec), kind, binding, sourceName });
   };
   // The quote that opens the specifier is the last character every pattern below
   // captures, so its index is always `m.index + m[0].length - 1`.

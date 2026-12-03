@@ -22,7 +22,7 @@ export const handleSkillUse = async (ws, companion, args) => {
 // full descriptions the standing menu abbreviates, so observe mode never holds
 // it (the same standing `system/tool_search` has).
 export const handleSkillSearch = async (ws, companion, args) => {
-  const { result, event } = await searchSkillLibrary(args);
+  const { result, event } = await searchSkillLibrary(args, companion?.neumaId);
   sendToolEvent(ws, companion, event);
   return result;
 };

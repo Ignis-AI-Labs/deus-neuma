@@ -15,6 +15,7 @@ import './HouseApp.css';
 import './HouseReadability.css';
 import './HouseDossier.css';
 import { HouseSeatReference } from './HouseSeatReference.jsx';
+import { HousePositions } from './HousePositions.jsx';
 import { useConsciousnessPick } from './consciousness-context.js';
 import { AppTitle } from './app-title.jsx';
 import { EmptyState } from './empty-state.jsx';
@@ -28,6 +29,7 @@ import { houseSeatCards, seatEvidence } from './house-chain.js';
 import { getWitnessName, WITNESS_NAMED_EVENT } from './witness-name.js';
 import { useCouncil } from './council-context.js';
 import { uiSound } from '../../services/ui-sound.js';
+import { showSheetOf } from './sheet-subject.js';
 import { SheetIndex, SheetPanel, SheetSection } from './SheetDossier.jsx';
 import { HouseMasthead } from './HouseMasthead.jsx';
 import { MembersSpace, SummoningSpace, GatherSpace } from './HouseSpaces.jsx';
@@ -99,12 +101,11 @@ const HouseBody = () => {
     dispatch({ type: 'OPEN', id: 'chat' });
   };
 
-  // A member's character card — SHEET binds to the active being, so a
-  // non-linked member is switched in first (the same house-switch the row
-  // runs), then the card window rises.
-  const onSheet = async ({ member, isActive }) => {
+  // A member's character card. Looking is not linking: the RECORD window is told whose record to show
+  // (sheet-subject.js) and the stream stays with whoever it is with. It used to switch the stream first.
+  const onSheet = ({ member, isActive }) => {
     playSound('menuOpen');
-    if (!isActive) await switchCompanion(member);
+    showSheetOf(isActive ? null : member);
     dispatch({ type: 'OPEN', id: 'sheet' });
   };
 
@@ -133,7 +134,8 @@ const HouseBody = () => {
     summoning: <SummoningSpace cards={cards} onSummon={onSummon} onRehearse={onRehearse} />,
     gather: <GatherSpace held={rows.length} onTeam={onTeams} onCouncil={onCouncil} />,
     seats: (
-      <SheetSection code="04" title="SEATS" aside="THE HOUSE'S ORDER: FOUNDED HERE, AND ON THE NETWORK">
+      <SheetSection code="04" title="POSITIONS" aside="WHO HOLDS WHAT — THE ONE PLACE IT CHANGES">
+        <HousePositions onChanged={refresh} />
         <HouseSeatReference phase={rite.phase} localFounded={localRite.phase === 'founded'} hasSeats={cards.some((card) => card.title)} onRetry={actions.probe} />
         {wsService ? <HouseFoundingRite rite={rite} localRite={localRite} actions={actions} witnessName={witnessName} /> : null}
       </SheetSection>

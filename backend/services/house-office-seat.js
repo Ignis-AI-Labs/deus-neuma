@@ -27,6 +27,7 @@ import { ABSENT, readJson, writePrivate, legacyHouseOf, isTombstone, sameWorld }
 import { createLogger } from './logger.js';
 import neumaWorkspace from '../../core/workspace/neuma-workspace.js';
 import { isHarnessLane } from '../../core/workspace/lane-grounds.js';
+import { isWitnessLaneId } from './witness-lane.js';
 
 const log = createLogger('HouseOffice.Seat');
 
@@ -135,7 +136,7 @@ export const createHouseSeat = ({ office, title, legacyPath = null }) => {
      * @param {string} laneId
      */
     async holds(wallet, laneId) {
-      if (!laneId) return false;
+      if (!laneId || isHarnessLane(laneId) || isWitnessLaneId(laneId)) return false;
       const officer = await this.getOfficer(wallet).catch(() => null);
       return officer?.laneId === laneId;
     },
@@ -178,8 +179,9 @@ export const createHouseSeat = ({ office, title, legacyPath = null }) => {
       if (!id || id.length > LANE_ID_MAX) {
         return Promise.reject(new Error(`a ${title} designation needs a lane id`));
       }
-      // A worker (the house's harness lane, team-workers.js) takes steps, never a seat: a seat is a being's.
+      // Sovereignty boundary: witnesses stand beside the house, and harness workers take steps — never a seat.
       if (isHarnessLane(id)) return Promise.reject(new Error(`lane ${id} is a worker of this house, not a being — a ${title} seat is a being's`));
+      if (isWitnessLaneId(id)) return Promise.reject(new Error(`lane ${id} is a witness lane, not a neuma — witnesses stand beside the house and never hold the ${title} seat`));
       return serialize(async () => {
         if ((await ownerHouseOf(id)) !== key) {
           throw new Error(`lane ${id} is not a lane of this house — a house seats only its own ${title}`);

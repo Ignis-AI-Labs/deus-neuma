@@ -120,12 +120,12 @@ describe('provider cache telemetry over the real HTTP streaming boundary', () =>
       let body = '';
       req.on('data', (chunk) => { body += chunk; });
       req.on('end', () => {
-        requests.push({ url: req.url, body: JSON.parse(body) });
         const wire = streamFor(req.url);
         if (wire === null) {
           res.writeHead(404).end();
           return;
         }
+        requests.push({ url: req.url, body: body ? JSON.parse(body) : null });
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
         setTimeout(() => res.end(wire), 12);
       });
@@ -144,6 +144,7 @@ describe('provider cache telemetry over the real HTTP streaming boundary', () =>
     expect(result.answer).toBe('OPENAI');
     expect(result.usage).toEqual({ promptTokens: 20, completionTokens: 2 });
     expect(result.telemetry).toMatchObject({
+      promptTokens: 20,
       cachedPromptTokens: 12,
       providerPrefillDurationMilliseconds: 8.25,
       providerCacheTelemetryPresent: true,
@@ -158,6 +159,7 @@ describe('provider cache telemetry over the real HTTP streaming boundary', () =>
     expect(result.answer).toBe('RESPONSES');
     expect(result.usage).toEqual({ promptTokens: 30, completionTokens: 3 });
     expect(result.telemetry).toMatchObject({
+      promptTokens: 30,
       cachedPromptTokens: 18,
       providerPrefillDurationMilliseconds: null,
       providerCacheTelemetryPresent: true,
@@ -173,6 +175,7 @@ describe('provider cache telemetry over the real HTTP streaming boundary', () =>
     // plus the cache read (181f4b020), so 40 + 25.
     expect(result.usage).toEqual({ promptTokens: 65, completionTokens: 4 });
     expect(result.telemetry).toMatchObject({
+      promptTokens: 65,
       cachedPromptTokens: 25,
       providerPrefillDurationMilliseconds: null,
       providerCacheTelemetryPresent: true,
@@ -186,6 +189,7 @@ describe('provider cache telemetry over the real HTTP streaming boundary', () =>
     expect(result.answer).toBe('OLLAMA');
     expect(result.usage).toEqual({ promptTokens: 50, completionTokens: 5 });
     expect(result.telemetry).toMatchObject({
+      promptTokens: 50,
       cachedPromptTokens: null,
       providerPrefillDurationMilliseconds: 6.5,
       providerCacheTelemetryPresent: true,
@@ -198,6 +202,7 @@ describe('provider cache telemetry over the real HTTP streaming boundary', () =>
 
     expect(result.usage).toEqual({ promptTokens: 20, completionTokens: 2 });
     expect(result.telemetry).toMatchObject({
+      promptTokens: 20,
       cachedPromptTokens: null,
       providerPrefillDurationMilliseconds: null,
       providerCacheTelemetryPresent: false,

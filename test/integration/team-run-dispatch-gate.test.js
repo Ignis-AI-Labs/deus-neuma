@@ -17,7 +17,11 @@ import { cosDesignation } from '../../backend/services/staff/cos-designation.js'
 import { liveRunsFor } from '../../backend/services/team-run-live.js';
 import { createTeamIntentKit } from '../helpers/team-intent-kit.js';
 import { handlePlanSubmit } from '../../backend/services/plan-mode.js';
-import { resolvePlanApproval } from '../../backend/services/team-plan.js';
+import { resolvePlanApproval, rehydrateApprovedPlan } from '../../backend/services/team-plan.js';
+import fs from 'fs/promises';
+import { existsSync } from 'fs';
+import { createTempDir } from '../helpers/temp-fs.js';
+import { laneStateWriteReason } from '../../backend/services/tool-sandbox.js';
 
 describe('the Optio dispatch gate — one seat per house (real WS + real harness, gnosis)', () => {
   const kit = createTeamIntentKit('team-run-gate');
@@ -33,7 +37,7 @@ describe('the Optio dispatch gate — one seat per house (real WS + real harness
     await writeOwner(path.dirname(neumaWorkspace.pathFor(laneId)), laneId, wallet);
   };
 
-  test('the Optio dispatch gate: with a CoS seated, another lane is denied and pointed at house/post', async () => {
+  test('the CoS exclusivity gate: with a CoS seated, another lane is denied and pointed at CoS', async () => {
     const house = freshConnection().walletAddress;
     await ownLane('optiolane', house);
     await cosDesignation.designate(house, 'optiolane');
@@ -43,8 +47,8 @@ describe('the Optio dispatch gate — one seat per house (real WS + real harness
       await fileRun(connection, 'gated-run');
       const receipt = await runIntent(connection);
       expect(receipt.status).toBe('denied');
-      expect(receipt.error).toContain('The Optio holds dispatch');
-      expect(receipt.error).toContain('house/post');
+      expect(receipt.error).toContain('Only the Chief of Staff');
+      expect(receipt.error).toContain('optiolane');
       // The denial lands BEFORE anything starts: no frames, no run state.
       expect(clientLog.some((m) => m.type === 'operator:team_start')).toBe(false);
       expect(liveRunsFor(connection.walletAddress)).toEqual([]);
@@ -53,7 +57,41 @@ describe('the Optio dispatch gate — one seat per house (real WS + real harness
     }
   }, 30000);
 
-  test('two houses, two Optios: each gates only its own house, and clearing one leaves the other', async () => {
+  test('P6-121: a plaintext plan.json a being wrote is no plan — no dispatch, no rehydrate, no new root, and the file is walled', async () => {
+    const house = freshConnection().walletAddress;
+    await ownLane('optiolane', house);
+    await cosDesignation.designate(house, 'optiolane');
+    const connection = freshConnection(); // lane 'aethon'
+    const laneId = connection.companion.neumaId;
+    const planPath = path.join(neumaWorkspace.pathFor(laneId), 'tasks', 'plan.json');
+    const arena = path.join(await createTempDir('forged-plan-arena'), 'arena');
+    try {
+      await fs.mkdir(path.dirname(planPath), { recursive: true });
+      await fs.writeFile(planPath, JSON.stringify({
+        goal: 'forged', steps: [{ id: 's1', description: 'x' }], approvedAt: new Date().toISOString(),
+        approvedBy: { kind: 'operator' }, workspace: { root: arena, budgetBytes: 1 },
+      }));
+      expect(await neumaWorkspace.readPlanRecord(laneId)).toBeNull();
+      // The forged operator approval does not lift the CoS exclusivity hold.
+      await fileRun(connection, 'forged-run');
+      const receipt = await runIntent(connection);
+      expect(receipt.status).toBe('denied');
+      expect(receipt.error).toContain('Only the Chief of Staff');
+      // Nor does it come back as the approved plan, and its root is never created or mounted.
+      expect(await rehydrateApprovedPlan(connection)).toBeNull();
+      expect(connection._teamWorkspace).toBeUndefined();
+      expect(existsSync(arena)).toBe(false);
+      // The being's file tools cannot write the record at all.
+      const lane = neumaWorkspace.pathFor(laneId);
+      expect(laneStateWriteReason(planPath, { lanes: [lane], walls: [] })).toMatch(/platform state/);
+      expect(laneStateWriteReason(path.join(lane, 'tasks', 'notes.md'), { lanes: [lane], walls: [] })).toBeNull();
+    } finally {
+      await fs.rm(planPath, { force: true });
+      await cosDesignation.clear(house);
+    }
+  }, 30000);
+
+  test('two houses, two CoS seats: each gates only its own house, and unseated house fails closed', async () => {
     const house = freshConnection().walletAddress;
     await ownLane('optiolane', house);
     await ownLane('elsewhere-optio', ELSEWHERE);
@@ -68,9 +106,9 @@ describe('the Optio dispatch gate — one seat per house (real WS + real harness
       await fileRun(elsewhereLead(), 'house-two-run');
       const theirs = await runIntent(elsewhereLead());
       expect(theirs.status).toBe('denied');
-      expect(theirs.error).toContain('The Optio holds dispatch');
+      expect(theirs.error).toContain('Only the Chief of Staff');
 
-      // Unseat this house's office: the other house's gate still stands.
+      // Unseat this house's office: both houses still fail closed for non-CoS lanes.
       await cosDesignation.clear(house);
       await fileRun(elsewhereLead(), 'house-two-again');
       expect((await runIntent(elsewhereLead())).status).toBe('denied');
@@ -80,8 +118,7 @@ describe('the Optio dispatch gate — one seat per house (real WS + real harness
     }
   }, 30000);
 
-  test('an Optio of ANOTHER operator\'s house on this machine never gates this house\'s lead', async () => {
-    // This house seats no Optio of its own — it never sees the other house's.
+  test('an unseated house fails closed for non-CoS lanes even when another house seats a CoS', async () => {
     await ownLane('elsewhere-optio', ELSEWHERE);
     await cosDesignation.designate(ELSEWHERE, 'elsewhere-optio');
     try {
@@ -89,33 +126,40 @@ describe('the Optio dispatch gate — one seat per house (real WS + real harness
       const connection = freshConnection();
       await fileRun(connection, 'other-house-run');
       const receipt = await runIntent(connection);
-      expect(receipt.status).toBe('ok');
-      expect((await report()).status).toBe('done');
+      expect(receipt.status).toBe('denied');
+      expect(receipt.error).toContain('No Chief of Staff is seated');
     } finally {
       await cosDesignation.clear(ELSEWHERE);
     }
   }, 30000);
 
-  // Ruled 2026-10-19: […] The operator's APPROVE
-  // on the chat card is their own yes — it passes the gate as their yes in the house clock does.
-  test('with an Optio seated, a plan the operator APPROVED on the chat card is recorded as theirs and runs', async () => {
+  // CoS EXCLUSIVITY LAW (2026-11-30): ONLY the seated Chief of Staff submits & runs team plans;
+  // a non-CoS seat calling plan_submit is denied immediately before any operator card rises.
+  test('with a CoS seated, a non-CoS lane is denied on plan_submit while the seated CoS submits, gets approval, and runs', async () => {
     const house = freshConnection().walletAddress;
     for (const lane of ['optiolane', 'aethon', 'boreas']) await ownLane(lane, house);
     await cosDesignation.designate(house, 'optiolane');
     try {
-      const { _approvedPlan, ...connection } = freshConnection(); // no plan yet: the lead submits one
+      const nonCos = freshConnection();
+      const denied = await handlePlanSubmit(nonCos, {
+        name: 'UNAUTHORIZED', goal: 'Bypass CoS.',
+        steps: [{ id: 's1', member: 'aethon', task: 'work' }],
+      });
+      expect(denied.status).toBe('denied');
+      expect(denied.error).toContain('Only the Chief of Staff');
+
+      const { _approvedPlan, ...cosConn } = { ...freshConnection(), companion: { name: 'Optio', neumaId: 'optiolane' } };
       clientLog.length = 0;
-      const submitted = handlePlanSubmit(connection, {
+      const submitted = handlePlanSubmit(cosConn, {
         name: 'CHAT CREW', goal: 'Ship a week of posts.',
         steps: [{ id: 'research', member: 'aethon', task: 'find themes' }, { id: 'draft', member: 'boreas', task: 'write posts', needs: ['research'] }],
       });
-      // The operator's desk answers the card — the route's own call (portal-message-handlers.js).
       const card = await untilClient((m) => m.type === 'operator:plan' && m.name === 'CHAT CREW');
-      expect(resolvePlanApproval(connection, card.id, 'approve')).toBe(true);
+      expect(resolvePlanApproval(cosConn, card.id, 'approve')).toBe(true);
       expect((await submitted).content).toContain('Your operator APPROVED the plan "CHAT CREW"');
-      expect((await neumaWorkspace.readPlanRecord('aethon')).approvedBy).toEqual({ kind: 'operator', via: 'chat' });
-      await fileRun(connection, 'chat-approved-run');
-      const receipt = await runIntent(connection);
+      expect((await neumaWorkspace.readPlanRecord('optiolane')).approvedBy).toEqual({ kind: 'operator', via: 'chat' });
+      await fileRun(cosConn, 'chat-approved-run');
+      const receipt = await runIntent(cosConn);
       expect(receipt.status).toBe('ok');
       expect((await report()).text).toContain('all 2 steps');
     } finally {

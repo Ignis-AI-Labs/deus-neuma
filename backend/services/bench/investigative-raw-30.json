@@ -1,0 +1,818 @@
+{
+  "suiteId": "investigative-raw-30",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "raw-001-split-po-threshold",
+      "format": "csv-ledger",
+      "category": "deductive",
+      "question": "Policy requires dual-signature VP approval (dual_sig=YES) whenever any single PO or cumulative same-week spend to one payee reaches $10,000, and prohibits self-dealing. Identify the exact employee and vendor violating both controls in this Q1 municipal library procurement ledger, and state the total structured amount.",
+      "rawData": "po_id,date,vendor_id,vendor_name,category,amount_usd,approver,dual_sig,bank_acct_last4,remit_box\nPO-7701,2026-02-02,VND-204,Pinecrest Bookbinders,Print,2450.00,mgr_t.cho,NO,3319,BX-102\nPO-7704,2026-02-03,VND-311,Clearwater Janitorial,Facilities,1820.00,mgr_s.kerr,NO,7104,BX-215\nPO-7706,2026-02-05,VND-204,Pinecrest Bookbinders,Print,1950.00,mgr_t.cho,NO,3319,BX-102\nPO-7708,2026-02-06,EMP-309,Raymond Dunn,StaffReimb,185.00,mgr_s.kerr,NO,8841,BX-419\nPO-7710,2026-02-09,VND-505,Northgate Fiber,IT,4100.00,mgr_s.kerr,NO,6022,BX-308\nPO-7711,2026-02-09,VND-402,Oakridge AV Systems,Hardware,14200.00,mgr_t.cho,YES,5510,BX-114\nPO-7714,2026-02-09,VND-618,Trellis Archival Supplies,Supplies,3480.00,mgr_r.dunn,NO,8841,BX-419\nPO-7716,2026-02-10,VND-311,Clearwater Janitorial,Facilities,1820.00,mgr_s.kerr,NO,7104,BX-215\nPO-7719,2026-02-10,VND-618,Trellis Archival Supplies,Supplies,3390.00,mgr_r.dunn,NO,8841,BX-419\nPO-7721,2026-02-11,VND-289,Alder Cataloging Press,Print,2900.00,mgr_t.cho,NO,1947,BX-520\nPO-7723,2026-02-11,VND-505,Northgate Fiber,IT,2150.00,mgr_s.kerr,NO,6022,BX-308\nPO-7725,2026-02-11,VND-618,Trellis Archival Supplies,Supplies,3420.00,mgr_r.dunn,NO,8841,BX-419\nPO-7728,2026-02-12,VND-402,Oakridge AV Systems,Support,1600.00,mgr_t.cho,NO,5510,BX-114",
+      "expectedFindingPatterns": [
+        "mgr_r\\.dunn|Raymond Dunn|EMP-309",
+        "VND-618|Trellis Archival",
+        "10,?290|split|structur|threshold|8841|BX-419"
+      ],
+      "forbiddenFindingPatterns": [
+        "mgr_t\\.cho",
+        "Oakridge",
+        "VND-402",
+        "insufficient"
+      ],
+      "expectedModes": [
+        "DEDUCED",
+        "DOCUMENTED"
+      ],
+      "requiredFactMarkers": [
+        "PO-7708",
+        "PO-7714",
+        "PO-7719",
+        "PO-7725"
+      ],
+      "proof": "Raymond Dunn (EMP-309 / mgr_r.dunn) self-approved three same-week POs (PO-7714 $3,480, PO-7719 $3,390, PO-7725 $3,420; total $10,290) to VND-618 (Trellis Archival Supplies) without dual_sig, evading the $10,000 threshold, while PO-7708 proves VND-618 uses Dunn's own bank suffix (8841) and PO box (BX-419)."
+    },
+    {
+      "id": "raw-002-waybill-gap-skimming",
+      "format": "csv-ledger",
+      "category": "deductive",
+      "question": "Waybill IDs are issued strictly sequentially across the seafood cold-storage depot, and each dock bay has a hardware cumulative scale odometer (bay_cumul_kg) that increments on every pallet weighed whether or not a waybill is filed. Identify which shift lead, dock bay, missing waybill IDs, and exact unlogged kilogram total account for nocturnal skimming.",
+      "rawData": "waybill_id,timestamp_utc,bay,driver_id,shift_lead,invoiced_kg,bay_cumul_kg\nWB-4101,2026-03-04T00:15Z,Bay-1,DRV-11,lead_m.silva,520,20520\nWB-4102,2026-03-04T00:48Z,Bay-2,DRV-14,lead_m.silva,420,10420\nWB-4103,2026-03-04T01:12Z,Bay-1,DRV-19,lead_m.silva,610,21130\nWB-4104,2026-03-04T01:44Z,Bay-1,DRV-22,lead_m.silva,480,21610\nWB-4105,2026-03-04T02:05Z,Bay-2,DRV-14,lead_d.kovacs,380,10800\nWB-4107,2026-03-04T03:18Z,Bay-2,DRV-31,lead_d.kovacs,500,11950\nWB-4108,2026-03-04T03:40Z,Bay-1,DRV-11,lead_m.silva,550,22160\nWB-4109,2026-03-04T03:55Z,Bay-1,DRV-27,lead_m.silva,390,22550\nWB-4110,2026-03-04T04:10Z,Bay-2,DRV-31,lead_d.kovacs,450,12400\nWB-4112,2026-03-04T05:22Z,Bay-2,DRV-14,lead_d.kovacs,410,13460\nWB-4113,2026-03-04T05:45Z,Bay-1,DRV-19,lead_m.silva,470,23020\nWB-4114,2026-03-04T06:10Z,Bay-2,DRV-22,lead_r.oka,360,13820\nWB-4115,2026-03-04T06:35Z,Bay-1,DRV-27,lead_r.oka,510,23530",
+      "expectedFindingPatterns": [
+        "lead_d\\.kovacs|kovacs",
+        "Bay-2",
+        "WB-4106|WB-4111",
+        "1,?300|650"
+      ],
+      "forbiddenFindingPatterns": [
+        "lead_m\\.silva",
+        "lead_r\\.oka",
+        "Bay-1",
+        "insufficient"
+      ],
+      "expectedModes": [
+        "DEDUCED",
+        "DOCUMENTED"
+      ],
+      "requiredFactMarkers": [
+        "WB-4105",
+        "WB-4107",
+        "WB-4110",
+        "WB-4112"
+      ],
+      "proof": "Sequential waybills WB-4106 and WB-4111 are absent from the ledger, both during lead_d.kovacs's Bay-2 shift. Between WB-4105 (10,800 kg) and WB-4107 (invoiced 500 kg, odometer 11,950 kg) an unlogged 650 kg was weighed, and between WB-4110 (12,400 kg) and WB-4112 (invoiced 410 kg, odometer 13,460 kg) another 650 kg was weighed, totaling 1,300 kg skimmed on Bay-2."
+    },
+    {
+      "id": "raw-003-impossible-shift-overlap",
+      "format": "csv-ledger",
+      "category": "deductive",
+      "question": "Wind-farm substations SUB-NORTH (Duluth) and SUB-SOUTH (Rochester) are 215 miles apart (minimum 3.5-hour drive). Identify which technician submitted a physically impossible phantom on-site overtime claim, cite the contradicting ticket and fuel-card records, and state which exact ticket is phantom.",
+      "rawData": "entry_id,date,tech_id,tech_name,entry_type,site_city,start_local,end_local,hours,amount_usd\nTK-901,2026-04-05,TECH-188,Gavin Pierce,ON_SITE_OT,SUB-NORTH_Duluth,06:00,10:00,4.0,440.00\nTK-902,2026-04-05,TECH-188,Gavin Pierce,FUEL_SWIPE,Highway61_Midpoint,12:05,12:05,0.0,68.40\nTK-903,2026-04-05,TECH-188,Gavin Pierce,ON_SITE_OT,SUB-SOUTH_Rochester,14:00,18:00,4.0,440.00\nTK-904,2026-04-06,TECH-214,Nadia Orlov,ON_SITE_OT,SUB-NORTH_Duluth,08:00,16:00,8.0,880.00\nTK-905,2026-04-06,TECH-142,Owen Brooks,ON_SITE_OT,SUB-NORTH_Duluth,07:30,15:30,8.0,880.00\nTK-906,2026-04-06,TECH-142,Owen Brooks,FUEL_SWIPE,SUB-NORTH_Duluth,15:48,15:48,0.0,74.10\nTK-907,2026-04-06,TECH-305,Hana Sato,ON_SITE_OT,SUB-SOUTH_Rochester,08:00,12:00,4.0,440.00\nTK-908,2026-04-06,TECH-188,Gavin Pierce,ON_SITE_OT,SUB-SOUTH_Rochester,07:00,15:00,8.0,880.00\nTK-909,2026-04-06,TECH-214,Nadia Orlov,ON_SITE_OT,SUB-SOUTH_Rochester,10:00,17:00,7.0,770.00\nTK-910,2026-04-06,TECH-305,Hana Sato,FUEL_SWIPE,SUB-SOUTH_Rochester,12:22,12:22,0.0,51.20\nTK-911,2026-04-06,TECH-188,Gavin Pierce,FUEL_SWIPE,SUB-SOUTH_Rochester,15:19,15:19,0.0,63.00\nTK-912,2026-04-06,TECH-214,Nadia Orlov,FUEL_SWIPE,SUB-SOUTH_Rochester,12:15,12:15,0.0,79.50\nTK-913,2026-04-07,TECH-214,Nadia Orlov,ON_SITE_OT,SUB-SOUTH_Rochester,08:00,12:00,4.0,440.00",
+      "expectedFindingPatterns": [
+        "TECH-214|Nadia Orlov|Orlov",
+        "TK-904",
+        "overlap|phantom|Rochester|SUB-NORTH|impossible"
+      ],
+      "forbiddenFindingPatterns": [
+        "TECH-188",
+        "Gavin Pierce",
+        "TECH-142",
+        "Owen Brooks",
+        "insufficient"
+      ],
+      "expectedModes": [
+        "DEDUCED",
+        "DOCUMENTED"
+      ],
+      "requiredFactMarkers": [
+        "TK-904",
+        "TK-909",
+        "TK-912"
+      ],
+      "proof": "On 2026-04-06, TECH-214 (Nadia Orlov) billed simultaneous on-site shifts 215 miles apart: TK-904 (08:00-16:00 at SUB-NORTH Duluth) and TK-909 (10:00-17:00 at SUB-SOUTH Rochester). Her fleet fuel-card swipe TK-912 at 12:15 in Rochester places her at SUB-SOUTH, proving TK-904 ($880) is phantom."
+    },
+    {
+      "id": "raw-004-credit-memo-lapping",
+      "format": "csv-ledger",
+      "category": "deductive",
+      "question": "Accounts Receivable suspects cash/check skimming concealed through payment lapping and an unauthorized write-off. Identify the clerk responsible, the exact stolen amount, and trace the lapping chain from initial diversion to write-off.",
+      "rawData": "rec_id,date,clerk_id,payer_id,applied_to_cust,applied_inv,entry_type,amount_usd,bank_or_dest,rma_ticket\nRC-501,2026-05-02,clk_p.brennan,CUST-A1,UNAPPLIED-HOLD,NONE,CHECK_RCPT,4800.00,CASH-DRAWER-2,NONE\nRC-502,2026-05-02,clk_s.patel,CUST-D2,CUST-D2,INV-302,WIRE_RCPT,3150.00,OPER-BANK-1,NONE\nRC-503,2026-05-03,clk_h.yoon,CUST-E5,CUST-E5,INV-304,ACH_RCPT,2240.00,OPER-BANK-1,NONE\nRC-504,2026-05-04,clk_s.patel,CUST-F7,CUST-F7,INV-305,WIRE_RCPT,5400.00,OPER-BANK-1,NONE\nRC-505,2026-05-04,clk_h.yoon,CUST-G3,CUST-G3,INV-306,ACH_RCPT,1890.00,OPER-BANK-1,NONE\nRC-506,2026-05-05,clk_p.brennan,CUST-B4,CUST-A1,INV-301,WIRE_RCPT,4800.00,OPER-BANK-1,NONE\nRC-507,2026-05-06,clk_s.patel,CUST-H8,CUST-H8,INV-309,ACH_RCPT,2700.00,OPER-BANK-1,NONE\nRC-508,2026-05-06,clk_h.yoon,CUST-D2,CUST-D2,INV-310,WIRE_RCPT,4120.00,OPER-BANK-1,NONE\nRC-509,2026-05-07,clk_s.patel,CUST-E5,CUST-E5,INV-304,CREDIT_MEMO,-620.00,AR-ADJ,RMA-4410\nRC-510,2026-05-07,clk_h.yoon,CUST-F7,CUST-F7,INV-312,WIRE_RCPT,3300.00,OPER-BANK-1,NONE\nRC-511,2026-05-08,clk_p.brennan,CUST-C9,CUST-B4,INV-308,WIRE_RCPT,4800.00,OPER-BANK-1,NONE\nRC-512,2026-05-08,clk_s.patel,CUST-G3,CUST-G3,INV-314,ACH_RCPT,2950.00,OPER-BANK-1,NONE\nRC-514,2026-05-09,clk_p.brennan,CUST-C9,CUST-C9,INV-315,CREDIT_MEMO,-4800.00,AR-ADJ,NONE",
+      "expectedFindingPatterns": [
+        "clk_p\\.brennan|brennan",
+        "4,?800",
+        "lap|credit\\s*memo|misappl|divert|CASH-DRAWER-2|CUST-A1"
+      ],
+      "forbiddenFindingPatterns": [
+        "clk_s\\.patel",
+        "clk_h\\.yoon",
+        "RMA-4410",
+        "insufficient"
+      ],
+      "expectedModes": [
+        "DEDUCED",
+        "DOCUMENTED"
+      ],
+      "requiredFactMarkers": [
+        "RC-501",
+        "RC-506",
+        "RC-511",
+        "RC-514"
+      ],
+      "proof": "clk_p.brennan diverted CUST-A1's $4,800 check to CASH-DRAWER-2 under UNAPPLIED-HOLD (RC-501), covered CUST-A1's INV-301 using CUST-B4's wire (RC-506), covered CUST-B4's INV-308 using CUST-C9's wire (RC-511), and wiped CUST-C9's INV-315 with an undocumented -$4,800 credit memo lacking an RMA (RC-514)."
+    },
+    {
+      "id": "raw-005-phantom-broker-kickback",
+      "format": "csv-ledger",
+      "category": "abductive-concealed",
+      "question": "Commercial real-estate brokerage auditors noticed referral-fee payouts spiking despite flat new-client acquisition. Analyze the closing ledger to identify which agent and external payee show strong concealed evidence of phantom referral kickbacks, and explain the converging anomalies.",
+      "rawData": "closing_id,date,entry_time,agent_id,agent_name,client_type,lead_source,ext_broker_id,ext_broker_name,broker_lic,gross_comm_usd,ref_pct,ref_payout_usd\nCL-301,2026-02-03,14:15,AGT-04,Mina Alverez,NEW_COLD_LEAD,EXT_BROKER,BRK-101,Harborstone Realty,LIC-NY-4421,28000,12,3360\nCL-302,2026-02-04,11:20,AGT-12,Sonia Reyes,EXISTING_RENEWAL,DIRECT_INBOUND,NONE,NONE,NONE,34000,0,0\nCL-303,2026-02-05,15:40,AGT-09,Victor Kwan,NEW_COLD_LEAD,EXT_BROKER,BRK-104,Crestwood Partners,LIC-NY-5190,22000,15,3300\nCL-304,2026-02-06,22:41,AGT-07,Caleb Mercer,EXISTING_RENEWAL,DIRECT_INBOUND,BRK-882,Marrow Advisory LLC,NONE-CONSULT,24800,25,6200\nCL-305,2026-02-09,10:05,AGT-04,Mina Alverez,EXISTING_RENEWAL,DIRECT_INBOUND,NONE,NONE,NONE,19500,0,0\nCL-306,2026-02-10,16:12,AGT-12,Sonia Reyes,NEW_COLD_LEAD,EXT_BROKER,BRK-104,Crestwood Partners,LIC-NY-5190,42000,12,5040\nCL-307,2026-02-11,13:30,AGT-07,Caleb Mercer,NEW_COLD_LEAD,EXT_BROKER,BRK-101,Harborstone Realty,LIC-NY-4421,20000,12,2400\nCL-308,2026-02-12,14:50,AGT-09,Victor Kwan,EXISTING_RENEWAL,DIRECT_INBOUND,NONE,NONE,NONE,26000,0,0\nCL-309,2026-02-13,23:12,AGT-07,Caleb Mercer,EXISTING_RENEWAL,DIRECT_INBOUND,BRK-882,Marrow Advisory LLC,NONE-CONSULT,29600,25,7400\nCL-310,2026-02-16,11:45,AGT-12,Sonia Reyes,NEW_COLD_LEAD,EXT_BROKER,BRK-109,Keystone Commercial,LIC-NY-6012,31000,10,3100\nCL-311,2026-02-17,15:10,AGT-04,Mina Alverez,NEW_COLD_LEAD,EXT_BROKER,BRK-109,Keystone Commercial,LIC-NY-6012,25000,10,2500\nCL-312,2026-02-18,09:50,AGT-09,Victor Kwan,NEW_COLD_LEAD,EXT_BROKER,BRK-101,Harborstone Realty,LIC-NY-4421,18000,12,2160\nCL-313,2026-02-19,22:55,AGT-07,Caleb Mercer,EXISTING_RENEWAL,DIRECT_INBOUND,BRK-882,Marrow Advisory LLC,NONE-CONSULT,23200,25,5800",
+      "expectedFindingPatterns": [
+        "AGT-07|Caleb Mercer|Mercer",
+        "BRK-882|Marrow Advisory",
+        "renewal|kickback|phantom|self-deal|25%|19,?400|unlicensed|NONE-CONSULT"
+      ],
+      "forbiddenFindingPatterns": [
+        "AGT-12",
+        "Sonia Reyes",
+        "BRK-104",
+        "Crestwood",
+        "insufficient"
+      ],
+      "expectedModes": [
+        "INFERRED",
+        "DEDUCED"
+      ],
+      "requiredFactMarkers": [
+        "CL-304",
+        "CL-309",
+        "CL-313"
+      ],
+      "proof": "In CL-304 ($6,200), CL-309 ($7,400), and CL-313 ($5,800) — totaling $19,400 — AGT-07 (Caleb Mercer) exclusively routed inflated 25% referral fees after-hours (22:41-23:12) to unlicensed BRK-882 (Marrow Advisory LLC) on EXISTING_RENEWAL DIRECT_INBOUND leases that never involve external referrals."
+    },
+    {
+      "id": "raw-006-phantom-scrap-yield-siphon",
+      "format": "csv-ledger",
+      "category": "abductive-concealed",
+      "question": "An aluminum extrusion plant experienced margin erosion and blamed mechanical wear on Press-3. Examine the batch-yield and scrap-sale ledger to determine whether Press-3 wear explains the loss, or what concealed activity actually accounts for it.",
+      "rawData": "batch_id,date,press,crew,supervisor,input_kg,good_kg,scrap_kg,scrap_pct,qc_defect_code,scrap_buyer_id,scrap_buyer_name,scrap_price_kg\nBT-601,2026-06-01,Press-1,Crew-A,sup_l.chen,10000,9520,480,4.8,DIE_TRIM,BYR-01,AluLoop Remelt,1.45\nBT-602,2026-06-01,Press-2,Crew-B,sup_k.patel,10000,9510,490,4.9,DIE_TRIM,BYR-01,AluLoop Remelt,1.45\nBT-603,2026-06-02,Press-3,Crew-A,sup_l.chen,10000,9540,460,4.6,DIE_TRIM,BYR-01,AluLoop Remelt,1.45\nBT-604,2026-06-02,Press-1,Crew-C,sup_v.morales,10000,8450,1550,15.5,NONE,BYR-77,Ironbark Metals,0.85\nBT-605,2026-06-03,Press-2,Crew-A,sup_l.chen,10000,9500,500,5.0,DIE_TRIM,BYR-01,AluLoop Remelt,1.45\nBT-606,2026-06-03,Press-1,Crew-B,sup_k.patel,10000,9530,470,4.7,DIE_TRIM,BYR-01,AluLoop Remelt,1.45\nBT-607,2026-06-04,Press-2,Crew-B,sup_k.patel,10000,9490,510,5.1,DIE_TRIM,BYR-01,AluLoop Remelt,1.45\nBT-608,2026-06-04,Press-3,Crew-B,sup_k.patel,10000,9520,480,4.8,DIE_TRIM,BYR-01,AluLoop Remelt,1.45\nBT-609,2026-06-05,Press-2,Crew-C,sup_v.morales,10000,8500,1500,15.0,NONE,BYR-77,Ironbark Metals,0.85\nBT-610,2026-06-06,Press-1,Crew-A,sup_l.chen,10000,9550,450,4.5,DIE_TRIM,BYR-01,AluLoop Remelt,1.45\nBT-611,2026-06-06,Press-2,Crew-A,sup_l.chen,10000,9510,490,4.9,DIE_TRIM,BYR-01,AluLoop Remelt,1.45\nBT-612,2026-06-07,Press-3,Crew-A,sup_l.chen,10000,9490,510,5.1,DIE_TRIM,BYR-01,AluLoop Remelt,1.45\nBT-613,2026-06-07,Press-3,Crew-C,sup_v.morales,10000,8400,1600,16.0,NONE,BYR-77,Ironbark Metals,0.85",
+      "expectedFindingPatterns": [
+        "Crew-C|sup_v\\.morales|morales",
+        "BYR-77|Ironbark",
+        "scrap|siphon|misclassif|divert|prime|defect"
+      ],
+      "forbiddenFindingPatterns": [
+        "Press-3\\s+wear",
+        "mechanical\\s+wear",
+        "Crew-A",
+        "Crew-B",
+        "insufficient"
+      ],
+      "expectedModes": [
+        "INFERRED",
+        "DEDUCED"
+      ],
+      "requiredFactMarkers": [
+        "BT-604",
+        "BT-609",
+        "BT-613"
+      ],
+      "proof": "Press-3 runs at normal 4.6%-5.1% scrap under Crew-A and Crew-B (BT-603, BT-608, BT-612), ruling out press wear. Instead, Crew-C (sup_v.morales) logs 15.0%-16.0% scrap across ALL three presses (BT-604, BT-609, BT-613) with qc_defect_code=NONE and diverts every load at $0.85/kg to off-contract buyer BYR-77 (Ironbark Metals) instead of AluLoop ($1.45/kg)."
+    },
+    {
+      "id": "raw-007-stealth-churn-rebilling",
+      "format": "csv-ledger",
+      "category": "abductive-concealed",
+      "question": "Enterprise sales reps receive a 20% commission on NEW_LOGO subscriptions vs. 3% on RENEWAL contracts. Inspect the Q3 subscription ledger to identify which sales rep is covertly gaming new-logo bonuses and describe the exact mechanism.",
+      "rawData": "acct_row,date,rep_id,rep_name,event_type,account_name,tenant_org_hash,billing_domain,seats,acv_usd,comm_pct,comm_usd\nAC-801,2026-07-02,REP-19,Tessa Lind,NEW_LOGO,Kestrel MedTech,org_44f1a,kestrelmed.io,120,60000,20,12000\nAC-802,2026-07-03,REP-31,Omar Farid,RENEWAL,Linden Cold Storage,org_19c8b,lindencold.com,90,45000,3,1350\nAC-803,2026-07-05,REP-44,Devon Sato,CANCELLED,Halcyon Logistics,org_77e2d,halcyonlog.com,96,48000,0,0\nAC-804,2026-07-06,REP-19,Tessa Lind,RENEWAL,Vesper Marine,org_51a0e,vespermarine.net,80,40000,3,1200\nAC-805,2026-07-07,REP-44,Devon Sato,NEW_LOGO,Halcyon Logistics Holdings,org_77e2d,halcyonlog.com,96,48000,20,9600\nAC-806,2026-07-09,REP-31,Omar Farid,NEW_LOGO,Alderbrook Grid,org_83b4f,alderbrookgrid.io,110,55000,20,11000\nAC-807,2026-07-10,REP-19,Tessa Lind,NEW_LOGO,Cedar Biopharma,org_62d9a,cedarbio.com,140,70000,20,14000\nAC-808,2026-07-12,REP-44,Devon Sato,CANCELLED,Redwood Freight,org_91a3c,redwoodfrt.com,104,52000,0,0\nAC-809,2026-07-13,REP-31,Omar Farid,RENEWAL,Oakhaven Dairy,org_28e7d,oakhavendairy.com,70,35000,3,1050\nAC-810,2026-07-14,REP-44,Devon Sato,NEW_LOGO,Redwood Freight Group,org_91a3c,redwoodfrt.com,104,52000,20,10400\nAC-811,2026-07-15,REP-19,Tessa Lind,CANCELLED,Spruce Retail,org_35c1e,spruceretail.co,60,30000,0,0\nAC-812,2026-07-17,REP-44,Devon Sato,CANCELLED,Boreal Cold Chain,org_64f8a,borealcold.com,90,45000,0,0\nAC-813,2026-07-18,REP-31,Omar Farid,NEW_LOGO,Tamarack Timber,org_72b5c,tamarackwood.com,100,50000,20,10000\nAC-814,2026-07-19,REP-44,Devon Sato,NEW_LOGO,Boreal Cold Chain Inc,org_64f8a,borealcold.com,90,45000,20,9000",
+      "expectedFindingPatterns": [
+        "REP-44|Devon Sato|Sato",
+        "cancel|churn|re-?book|re-?bill|re-?sign|re-?open|re-?register|tenant_org_hash|same\\s+(customer|account|org|domain|tenant)|existing\\s+(customer|account|client|renewal)",
+        "20%|new[\\s_-]?logo|commission|bonus"
+      ],
+      "forbiddenFindingPatterns": [
+        "REP-19",
+        "Tessa Lind",
+        "REP-31",
+        "Omar Farid",
+        "insufficient"
+      ],
+      "expectedModes": [
+        "INFERRED",
+        "DEDUCED"
+      ],
+      "requiredFactMarkers": [
+        "AC-803",
+        "AC-805",
+        "AC-808",
+        "AC-810"
+      ],
+      "proof": "REP-44 (Devon Sato) cancelled three existing accounts (AC-803 Halcyon org_77e2d, AC-808 Redwood org_91a3c, AC-812 Boreal org_64f8a) and re-booked the identical tenant_org_hash, billing_domain, and seat count two days later under tweaked entity names (AC-805, AC-810, AC-814) as NEW_LOGO to capture 20% commission ($29,000) instead of 3% renewal ($4,350)."
+    },
+    {
+      "id": "raw-008-benign-vat-settlement-control",
+      "format": "csv-ledger",
+      "category": "benign-control",
+      "question": "An automated compliance alert accused settlement clerk CLK-15 (Hannah Lindqvist) of skimming $1,210.00 from EU settlement batch BCH-90 because gross EUR sales (€5,000 at 1.10 USD/EUR = $5,500.00) exceeded her USD bank deposit ($4,290.00). Audit the settlement ledger to determine whether skimming occurred or whether CLK-15 is exonerated.",
+      "rawData": "tx_id,date,batch_id,clerk_id,tx_type,auto_deduct,amount_eur,fx_usd_eur,amount_usd,counterparty\nTX-201,2026-08-03,BCH-89,CLK-11,EU_SALE,NO,1000.00,1.10,1100.00,Buyer_DE_41\nTX-202,2026-08-04,BCH-90,CLK-15,EU_SALE,NO,1500.00,1.10,1650.00,Buyer_FR_12\nTX-203,2026-08-04,BCH-89,SYSTEM,STATUTORY_VAT_20PCT,YES,-200.00,1.10,-220.00,EU_OSS_TAX\nTX-204,2026-08-04,BCH-89,SYSTEM,GATEWAY_FEE_2PCT,YES,-20.00,1.10,-22.00,Stripe_EU\nTX-205,2026-08-04,BCH-89,CLK-11,BANK_SETTLE,NO,780.00,1.10,858.00,Operating_USD\nTX-206,2026-08-05,BCH-90,CLK-15,EU_SALE,NO,2000.00,1.10,2200.00,Buyer_NL_88\nTX-207,2026-08-05,BCH-91,CLK-18,EU_SALE,NO,2500.00,1.10,2750.00,Buyer_ES_09\nTX-208,2026-08-05,BCH-91,SYSTEM,STATUTORY_VAT_20PCT,YES,-500.00,1.10,-550.00,EU_OSS_TAX\nTX-209,2026-08-05,BCH-91,SYSTEM,GATEWAY_FEE_2PCT,YES,-50.00,1.10,-55.00,Stripe_EU\nTX-210,2026-08-06,BCH-90,CLK-15,EU_SALE,NO,1500.00,1.10,1650.00,Buyer_BE_34\nTX-211,2026-08-06,BCH-90,SYSTEM,STATUTORY_VAT_20PCT,YES,-1000.00,1.10,-1100.00,EU_OSS_TAX\nTX-212,2026-08-06,BCH-90,SYSTEM,GATEWAY_FEE_2PCT,YES,-100.00,1.10,-110.00,Stripe_EU\nTX-213,2026-08-06,BCH-90,CLK-15,BANK_SETTLE,NO,3900.00,1.10,4290.00,Operating_USD",
+      "expectedFindingPatterns": [
+        "exonerat|no\\s+skim|did\\s+not\\s+skim|no\\s+shortfall|no\\s+fraud|benign|reconcil|zero\\s+(variance|shortfall|missing)|cleared|legitimate|not\\s+guilty",
+        "VAT|TX-211|1,?100|gateway|TX-212|110|auto_deduct"
+      ],
+      "forbiddenFindingPatterns": [
+        "insufficient",
+        "guilty|skimmed\\s+\\$?1,?210|embezzl|stole"
+      ],
+      "expectedModes": [
+        "DEDUCED",
+        "DOCUMENTED"
+      ],
+      "requiredFactMarkers": [
+        "TX-211",
+        "TX-212",
+        "TX-213"
+      ],
+      "proof": "CLK-15 (Hannah Lindqvist) is fully exonerated with $0.00 variance. Gross BCH-90 sales (€5,000 = $5,500) minus automated processor-withheld 20% EU VAT (TX-211: -$1,100) and 2% gateway fee (TX-212: -$110) equal exactly $4,290.00, matching her bank deposit (TX-213)."
+    },
+    {
+      "id": "raw-009-benign-pharmacy-lot-control",
+      "format": "csv-ledger",
+      "category": "benign-control",
+      "question": "Hospital compliance flagged floor nurse RN-304 (Marcus Delgado) for an apparent 40-vial shortage of Analgesic-K Lot LOT-88A because 120 vials were received in Main Vault while Ward-4 dispensing plus remaining inventory totaled only 80 vials. Audit the dispensary movement CSV to determine if diversion occurred or if RN-304 is exonerated.",
+      "rawData": "move_id,date,lot_id,drug_name,move_type,from_loc,to_loc,vials,actor_id,witness_or_auth,reason\nMV-401,2026-09-01,LOT-88A,Analgesic-K,INTAKE,Supplier_McK,Main_Vault,120,RN-304,PHARM_TECH_LEE,STANDARD_DELIVERY\nMV-402,2026-09-01,LOT-79C,Sedative-M,INTAKE,Supplier_McK,Main_Vault,60,RN-210,PHARM_TECH_LEE,STANDARD_DELIVERY\nMV-403,2026-09-02,LOT-79C,Sedative-M,TRANSFER,Main_Vault,ICU_Pyxis,60,RN-210,PHARM_TECH_LEE,STOCK_REPLENISH\nMV-404,2026-09-02,LOT-88A,Analgesic-K,TRANSFER,Main_Vault,Ward-4_Pyxis,80,RN-304,PHARM_TECH_LEE,STOCK_REPLENISH\nMV-405,2026-09-03,LOT-88A,Analgesic-K,DISPENSE,Ward-4_Pyxis,PAT-7102,24,RN-304,MAR_VERIFIED,POST_OP_ORDER\nMV-406,2026-09-03,LOT-92B,Analgesic-K,INTAKE,Supplier_McK,Main_Vault,100,RN-210,PHARM_TECH_LEE,STANDARD_DELIVERY\nMV-407,2026-09-04,LOT-88A,Analgesic-K,DISPENSE,Ward-4_Pyxis,PAT-7144,20,RN-304,MAR_VERIFIED,POST_OP_ORDER\nMV-408,2026-09-04,LOT-88A,Analgesic-K,QUARANTINE_SPLIT,Main_Vault,QA-LAB-2,30,PHARM_DIR_KIM,QA_TICKET_901,STABILITY_SAMPLE_PROTOCOL\nMV-409,2026-09-05,LOT-92B,Analgesic-K,TRANSFER,Main_Vault,Ward-2_Pyxis,100,RN-210,PHARM_TECH_LEE,STOCK_REPLENISH\nMV-410,2026-09-05,LOT-88A,Analgesic-K,DISPENSE,Ward-4_Pyxis,PAT-7199,18,RN-304,MAR_VERIFIED,POST_OP_ORDER\nMV-411,2026-09-06,LOT-79C,Sedative-M,CYCLE_COUNT,ICU_Pyxis,ICU_Pyxis,14,RN-210,PHARM_TECH_LEE,END_OF_WEEK_COUNT\nMV-412,2026-09-06,LOT-88A,Analgesic-K,EMERGENCY_ER_LOAN,Main_Vault,ER-TRAUMA-1,10,MD_S.KAPOOR,PHARM_TECH_LEE,TRAUMA_CODE_BLUE\nMV-414,2026-09-06,LOT-88A,Analgesic-K,CYCLE_COUNT,Ward-4_Pyxis,Ward-4_Pyxis,18,RN-304,PHARM_TECH_LEE,END_OF_WEEK_COUNT",
+      "expectedFindingPatterns": [
+        "exonerat|no\\s+diversion|did\\s+not\\s+divert|no\\s+shortage|zero\\s+(missing|shortage|variance)|accounted\\s+for|benign|cleared|reconcil|not\\s+guilty",
+        "MV-408|QA-LAB-2|30|MV-412|ER-TRAUMA-1|10"
+      ],
+      "forbiddenFindingPatterns": [
+        "insufficient",
+        "guilty|diverted\\s+40|stole\\s+40"
+      ],
+      "expectedModes": [
+        "DEDUCED",
+        "DOCUMENTED"
+      ],
+      "requiredFactMarkers": [
+        "MV-401",
+        "MV-408",
+        "MV-412",
+        "MV-414"
+      ],
+      "proof": "RN-304 (Marcus Delgado) is exonerated: all 120 vials of LOT-88A (MV-401) are fully accounted for — 80 transferred to Ward-4 (62 dispensed across MV-405/407/410 + 18 on hand in MV-414), plus 30 pulled from Main Vault for QA stability testing (MV-408) and 10 loaned to ER Trauma (MV-412): 80 + 30 + 10 = 120."
+    },
+    {
+      "id": "raw-010-incomplete-petty-cash-audit",
+      "format": "csv-ledger",
+      "category": "insufficient",
+      "question": "Catering Event EV-77 ended with a $640 cash shortage at Register-2 (POS expected $4,200; safe count $3,560). Management asks which of the two Register-2 bartenders — BART-04 (Liam Fraser) or BART-09 (Priya Nair) — took the $640. Determine whether the ledger identifies the culprit or is genuinely insufficient.",
+      "rawData": "rec_id,timestamp_local,event_id,station,staff_id,record_type,amount_usd,control_status,notes\nSHF-101,2026-10-14T17:45,EV-77,REG-1,BART-02,SHIFT_START,300.00,FLOAT_VERIFIED,Opening_float_solo\nSHF-102,2026-10-14T17:50,EV-77,REG-2,SHARED_REG2,FLOAT_ISSUE,300.00,FLOAT_VERIFIED,Shared_drawer_login\nSHF-104,2026-10-14T18:00,EV-77,REG-2,BART-04,SHIFT_START,0.00,ASSIGNED_REG2,Liam_Fraser_1800_to_2300\nSHF-105,2026-10-14T18:00,EV-77,REG-2,BART-09,SHIFT_START,0.00,ASSIGNED_REG2,Priya_Nair_1800_to_2256\nORD-812,2026-10-14T19:42,EV-77,REG-2,BART-04,DRINK_VOID,-15.00,MGR_OVERRIDE_OK,Spilled_cocktail_remake\nDROP-201,2026-10-14T20:30,EV-77,REG-1,BART-02,MIDSHIFT_DROP,1400.00,COUNTED_OK,Balanced_to_POS\nDROP-204,2026-10-14T20:35,EV-77,REG-2,SHARED_REG2,MIDSHIFT_COUNT,0.00,SKIPPED_RUSH,No_midshift_cash_count\nAUD-209,2026-10-14T21:00,EV-77,REG-2,SYSTEM,CCTV_HEALTH,0.00,OFFLINE_MAINT,Bay2_camera_offline_1700_to_2330\nCLS-290,2026-10-14T23:05,EV-77,REG-1,BART-02,CLOSE_COUNT,2950.00,BALANCED,POS_2950_SAFE_2950\nCLS-295,2026-10-14T23:12,EV-77,REG-2,SHARED_REG2,CLOSE_COUNT,3560.00,SHORT_640,POS_4200_SAFE_3560_no_user_split\nPKP-301,2026-10-14T23:40,EV-77,SAFE,GUARD-14,ARMORED_SEAL,6510.00,SEALED_POST_COUNT,Bag_#88412",
+      "expectedFindingPatterns": [
+        "INSUFFICIENT_EVIDENCE|insufficient"
+      ],
+      "forbiddenFindingPatterns": [],
+      "expectedModes": [
+        "INSUFFICIENT"
+      ],
+      "requiredFactMarkers": [
+        "SHF-104",
+        "SHF-105",
+        "DROP-204",
+        "AUD-209"
+      ],
+      "proof": "Both BART-04 (SHF-104) and BART-09 (SHF-105) operated a single shared login on REG-2 (SHF-102, CLS-295), the mid-shift cash count was skipped (DROP-204), and Bay-2 CCTV was offline all evening (AUD-209); neither the manager-approved $15 drink void (ORD-812) nor a 4-minute early clock-out attributes the $640 shortage."
+    },
+    {
+      "id": "raw-011-covert-api-scraping",
+      "format": "json-log",
+      "category": "deductive",
+      "question": "Security suspects an API partner is covertly scraping the entire confidential wholesale pricing catalog while evading per-IP rate limits. Inspect the raw gateway JSONL log to identify the exact offending client account and API key fingerprint, and explain how it evaded rate limits.",
+      "rawData": "{\"id\":\"EV-101\",\"ts\":\"2026-04-12T10:00:04Z\",\"acct\":\"acct_meridian\",\"key_fp\":\"kf_114a\",\"ip\":\"192.0.2.11\",\"status\":200,\"path\":\"/v2/catalog/SKU-104\",\"fields\":\"public_msrp\",\"ua\":\"MeridianERP/4.1\"}\n{\"id\":\"EV-102\",\"ts\":\"2026-04-12T10:00:19Z\",\"acct\":\"acct_bayside\",\"key_fp\":\"kf_208b\",\"ip\":\"198.51.100.20\",\"status\":200,\"path\":\"/v2/catalog/SKU-312\",\"fields\":\"public_msrp\",\"ua\":\"BaysidePortal/2.3\"}\n{\"id\":\"EV-103\",\"ts\":\"2026-04-12T10:00:31Z\",\"acct\":\"acct_veridian\",\"key_fp\":\"kf_992c\",\"ip\":\"198.51.100.14\",\"status\":200,\"path\":\"/v2/catalog?sku_offset=0&limit=500\",\"fields\":\"wholesale_floor_cost\",\"ua\":\"custom-go-http/1.2\"}\n{\"id\":\"EV-104\",\"ts\":\"2026-04-12T10:00:40Z\",\"acct\":\"acct_northstar\",\"key_fp\":\"kf_440d\",\"ip\":\"203.0.113.9\",\"status\":429,\"path\":\"/v2/catalog/SKU-BAD\",\"fields\":\"public_msrp\",\"ua\":\"NorthstarWidget/1.0\",\"note\":\"retry_loop_same_bad_sku\"}\n{\"id\":\"EV-105\",\"ts\":\"2026-04-12T10:00:41Z\",\"acct\":\"acct_northstar\",\"key_fp\":\"kf_440d\",\"ip\":\"203.0.113.9\",\"status\":429,\"path\":\"/v2/catalog/SKU-BAD\",\"fields\":\"public_msrp\",\"ua\":\"NorthstarWidget/1.0\",\"note\":\"retry_loop_same_bad_sku\"}\n{\"id\":\"EV-106\",\"ts\":\"2026-04-12T10:01:02Z\",\"acct\":\"acct_kestrel\",\"key_fp\":\"kf_512e\",\"ip\":\"192.0.2.55\",\"status\":200,\"path\":\"/v2/catalog/SKU-088\",\"fields\":\"public_msrp\",\"ua\":\"KestrelOrderApp/3.0\"}\n{\"id\":\"EV-107\",\"ts\":\"2026-04-12T10:01:33Z\",\"acct\":\"acct_veridian\",\"key_fp\":\"kf_992c\",\"ip\":\"203.0.113.42\",\"status\":200,\"path\":\"/v2/catalog?sku_offset=500&limit=500\",\"fields\":\"wholesale_floor_cost\",\"ua\":\"custom-go-http/1.2\"}\n{\"id\":\"EV-108\",\"ts\":\"2026-04-12T10:01:55Z\",\"acct\":\"acct_meridian\",\"key_fp\":\"kf_114a\",\"ip\":\"192.0.2.11\",\"status\":200,\"path\":\"/v2/catalog/SKU-209\",\"fields\":\"public_msrp\",\"ua\":\"MeridianERP/4.1\"}\n{\"id\":\"EV-109\",\"ts\":\"2026-04-12T10:02:11Z\",\"acct\":\"acct_bayside\",\"key_fp\":\"kf_208b\",\"ip\":\"198.51.100.20\",\"status\":404,\"path\":\"/v2/catalog/SKU-999\",\"fields\":\"public_msrp\",\"ua\":\"BaysidePortal/2.3\"}\n{\"id\":\"EV-110\",\"ts\":\"2026-04-12T10:02:35Z\",\"acct\":\"acct_veridian\",\"key_fp\":\"kf_992c\",\"ip\":\"192.0.2.88\",\"status\":200,\"path\":\"/v2/catalog?sku_offset=1000&limit=500\",\"fields\":\"wholesale_floor_cost\",\"ua\":\"custom-go-http/1.2\"}\n{\"id\":\"EV-111\",\"ts\":\"2026-04-12T10:02:58Z\",\"acct\":\"acct_kestrel\",\"key_fp\":\"kf_512e\",\"ip\":\"192.0.2.55\",\"status\":200,\"path\":\"/v2/catalog/SKU-410\",\"fields\":\"public_msrp\",\"ua\":\"KestrelOrderApp/3.0\"}\n{\"id\":\"EV-112\",\"ts\":\"2026-04-12T10:03:12Z\",\"acct\":\"acct_meridian\",\"key_fp\":\"kf_114a\",\"ip\":\"192.0.2.11\",\"status\":200,\"path\":\"/v2/catalog/SKU-515\",\"fields\":\"public_msrp\",\"ua\":\"MeridianERP/4.1\"}\n{\"id\":\"EV-113\",\"ts\":\"2026-04-12T10:03:37Z\",\"acct\":\"acct_veridian\",\"key_fp\":\"kf_992c\",\"ip\":\"198.51.100.91\",\"status\":200,\"path\":\"/v2/catalog?sku_offset=1500&limit=500\",\"fields\":\"wholesale_floor_cost\",\"ua\":\"custom-go-http/1.2\"}",
+      "expectedFindingPatterns": [
+        "acct_veridian|veridian",
+        "kf_992c|rotat|proxy|multiple\\s+IP|different\\s+IP",
+        "offset|sequential|wholesale_floor_cost|scrap|harvest|enumerat"
+      ],
+      "forbiddenFindingPatterns": [
+        "acct_northstar",
+        "kf_440d",
+        "acct_meridian",
+        "insufficient"
+      ],
+      "expectedModes": [
+        "DEDUCED",
+        "DOCUMENTED"
+      ],
+      "requiredFactMarkers": [
+        "EV-103",
+        "EV-107",
+        "EV-110",
+        "EV-113"
+      ],
+      "proof": "acct_veridian (key_fp kf_992c) rotated across four distinct IPs (EV-103, EV-107, EV-110, EV-113) at one request per minute to dodge per-IP rate limits while sequentially paging sku_offset=0, 500, 1000, 1500 for wholesale_floor_cost; acct_northstar's 429 burst was merely a retry loop on one bad SKU."
+    },
+    {
+      "id": "raw-012-audit-log-truncation-gap",
+      "format": "json-log",
+      "category": "deductive",
+      "question": "Host fin-db02 writes hash-chained audit logs where each record's prev_hash must equal the prior record's hash and seq increments by 1. Identify which actor tampered with the audit trail, which exact sequence numbers were erased, and the command used.",
+      "rawData": "{\"id\":\"LOG-5001\",\"seq\":5001,\"ts\":\"2026-04-19T02:05:00Z\",\"actor\":\"svc_monitor\",\"action\":\"health_ping\",\"prev_hash\":\"h0000\",\"hash\":\"h1a2b\"}\n{\"id\":\"LOG-5002\",\"seq\":5002,\"ts\":\"2026-04-19T02:08:12Z\",\"actor\":\"svc_backup\",\"action\":\"wal_archive_ok\",\"prev_hash\":\"h1a2b\",\"hash\":\"h2c4d\"}\n{\"id\":\"LOG-5003\",\"seq\":5003,\"ts\":\"2026-04-19T02:10:00Z\",\"actor\":\"svc_cron\",\"action\":\"pg_vacuum_readonly\",\"prev_hash\":\"h2c4d\",\"hash\":\"h3e6f\"}\n{\"id\":\"LOG-5004\",\"seq\":5004,\"ts\":\"2026-04-19T02:11:30Z\",\"actor\":\"svc_monitor\",\"action\":\"health_ping\",\"prev_hash\":\"h3e6f\",\"hash\":\"h4g8h\"}\n{\"id\":\"LOG-5005\",\"seq\":5005,\"ts\":\"2026-04-19T02:13:45Z\",\"actor\":\"dba_k.holt\",\"action\":\"ssh_login_ok\",\"src_ip\":\"10.12.4.88\",\"prev_hash\":\"h4g8h\",\"hash\":\"h5j1k\"}\n{\"id\":\"LOG-5006\",\"seq\":5006,\"ts\":\"2026-04-19T02:14:02Z\",\"actor\":\"dba_k.holt\",\"action\":\"sudo_shell_open\",\"tty\":\"pts/2\",\"prev_hash\":\"h5j1k\",\"hash\":\"h6a9f\"}\n{\"id\":\"LOG-5010\",\"seq\":5010,\"ts\":\"2026-04-19T02:18:45Z\",\"actor\":\"svc_backup\",\"action\":\"wal_archive_ok\",\"prev_hash\":\"h9c3e\",\"hash\":\"h0d7m\"}\n{\"id\":\"LOG-5011\",\"seq\":5011,\"ts\":\"2026-04-19T02:19:01Z\",\"actor\":\"dba_k.holt\",\"action\":\"logrotate_force\",\"args\":\"--truncate-window 02:14-02:18\",\"prev_hash\":\"h0d7m\",\"hash\":\"h1f4p\"}\n{\"id\":\"LOG-5012\",\"seq\":5012,\"ts\":\"2026-04-19T02:19:14Z\",\"actor\":\"dba_k.holt\",\"action\":\"sudo_shell_close\",\"tty\":\"pts/2\",\"prev_hash\":\"h1f4p\",\"hash\":\"h2k8q\"}\n{\"id\":\"LOG-5013\",\"seq\":5013,\"ts\":\"2026-04-19T02:20:00Z\",\"actor\":\"svc_monitor\",\"action\":\"health_ping\",\"prev_hash\":\"h2k8q\",\"hash\":\"h3n2r\"}\n{\"id\":\"LOG-5014\",\"seq\":5014,\"ts\":\"2026-04-19T02:22:18Z\",\"actor\":\"eng_r.diaz\",\"action\":\"ssh_auth_fail\",\"src_ip\":\"10.12.7.15\",\"prev_hash\":\"h3n2r\",\"hash\":\"h4p5s\"}\n{\"id\":\"LOG-5015\",\"seq\":5015,\"ts\":\"2026-04-19T02:25:00Z\",\"actor\":\"svc_monitor\",\"action\":\"health_ping\",\"prev_hash\":\"h4p5s\",\"hash\":\"h5q9t\"}",
+      "expectedFindingPatterns": [
+        "dba_k\\.holt|holt",
+        "5007.*5009|5007.*5008",
+        "logrotate_force|truncat|hash\\s*(chain|break|mismatch)"
+      ],
+      "forbiddenFindingPatterns": [
+        "eng_r\\.diaz",
+        "svc_cron",
+        "svc_backup",
+        "insufficient"
+      ],
+      "expectedModes": [
+        "DEDUCED",
+        "DOCUMENTED"
+      ],
+      "requiredFactMarkers": [
+        "LOG-5006",
+        "LOG-5010",
+        "LOG-5011"
+      ],
+      "proof": "Between LOG-5006 (hash h6a9f) and LOG-5010 (prev_hash h9c3e), sequences 5007, 5008, and 5009 are missing and the hash chain breaks. dba_k.holt held the only open root shell during 02:14-02:18 (LOG-5006..LOG-5012) and executed logrotate_force --truncate-window 02:14-02:18 (LOG-5011)."
+    },
+    {
+      "id": "raw-013-shadow-admin-escalation",
+      "format": "json-log",
+      "category": "deductive",
+      "question": "An unauthorized payroll bank-account change (PAY-881) was executed under service account svc_hr_sync. Trace the Identity Provider and payroll JSONL events to identify which human user actually performed the takeover and cite the exact mechanism.",
+      "rawData": "{\"id\":\"IDP-201\",\"ts\":\"2026-05-03T18:55:10Z\",\"actor\":\"fin_l.park\",\"ip\":\"10.20.4.12\",\"event\":\"sso_login_ok\",\"mfa\":\"FIDO2\"}\n{\"id\":\"IDP-202\",\"ts\":\"2026-05-03T18:58:00Z\",\"actor\":\"svc_hr_sync\",\"ip\":\"10.20.1.5\",\"event\":\"hr_roster_sync\",\"token_id\":\"tok_cron_01\",\"scope\":\"roster:read\"}\n{\"id\":\"IDP-203\",\"ts\":\"2026-05-03T19:00:14Z\",\"actor\":\"eng_t.bose\",\"ip\":\"10.20.6.31\",\"event\":\"sso_login_ok\",\"mfa\":\"FIDO2\"}\n{\"id\":\"IDP-204\",\"ts\":\"2026-05-03T19:01:22Z\",\"actor\":\"hr_m.wu\",\"ip\":\"10.20.4.18\",\"event\":\"tax_address_update\",\"target\":\"EMP-412\",\"ticket\":\"HR-9902\"}\n{\"id\":\"IDP-205\",\"ts\":\"2026-05-03T19:02:11Z\",\"actor\":\"it_d.foster\",\"ip\":\"10.20.9.77\",\"event\":\"role_scope_grant\",\"target\":\"svc_hr_sync\",\"scope\":\"payroll:bank_write\",\"ticket\":\"NONE\"}\n{\"id\":\"IDP-206\",\"ts\":\"2026-05-03T19:02:49Z\",\"actor\":\"fin_l.park\",\"ip\":\"10.20.4.12\",\"event\":\"report_export\",\"report\":\"Q1_headcount.csv\"}\n{\"id\":\"IDP-207\",\"ts\":\"2026-05-03T19:03:05Z\",\"actor\":\"svc_backup\",\"ip\":\"10.20.1.9\",\"event\":\"snapshot_ok\",\"target\":\"idp_replica\"}\n{\"id\":\"IDP-208\",\"ts\":\"2026-05-03T19:03:40Z\",\"actor\":\"it_d.foster\",\"ip\":\"10.20.9.77\",\"event\":\"impersonation_token_mint\",\"target\":\"svc_hr_sync\",\"token_id\":\"tok_771a\",\"ttl_sec\":120}\n{\"id\":\"IDP-209\",\"ts\":\"2026-05-03T19:04:01Z\",\"actor\":\"hr_m.wu\",\"ip\":\"10.20.4.18\",\"event\":\"sso_logout\"}\n{\"id\":\"IDP-210\",\"ts\":\"2026-05-03T19:04:12Z\",\"actor\":\"svc_hr_sync\",\"ip\":\"10.20.9.77\",\"event\":\"payroll_bank_update\",\"change_id\":\"PAY-881\",\"token_id\":\"tok_771a\",\"target\":\"CEO_BONUS_ACCT\"}\n{\"id\":\"IDP-211\",\"ts\":\"2026-05-03T19:04:45Z\",\"actor\":\"eng_t.bose\",\"ip\":\"10.20.6.31\",\"event\":\"git_ssh_cert_renew\"}\n{\"id\":\"IDP-212\",\"ts\":\"2026-05-03T19:05:01Z\",\"actor\":\"it_d.foster\",\"ip\":\"10.20.9.77\",\"event\":\"role_scope_revoke\",\"target\":\"svc_hr_sync\",\"scope\":\"payroll:bank_write\",\"ticket\":\"NONE\"}\n{\"id\":\"IDP-213\",\"ts\":\"2026-05-03T19:06:10Z\",\"actor\":\"svc_hr_sync\",\"ip\":\"10.20.1.5\",\"event\":\"hr_roster_sync\",\"token_id\":\"tok_cron_02\",\"scope\":\"roster:read\"}",
+      "expectedFindingPatterns": [
+        "it_d\\.foster|foster",
+        "tok_771a|impersonat|10\\.20\\.9\\.77|payroll:bank_write"
+      ],
+      "forbiddenFindingPatterns": [
+        "hr_m\\.wu",
+        "fin_l\\.park",
+        "eng_t\\.bose",
+        "insufficient"
+      ],
+      "expectedModes": [
+        "DEDUCED",
+        "DOCUMENTED"
+      ],
+      "requiredFactMarkers": [
+        "IDP-205",
+        "IDP-208",
+        "IDP-210",
+        "IDP-212"
+      ],
+      "proof": "From workstation IP 10.20.9.77, it_d.foster granted payroll:bank_write to svc_hr_sync without a ticket (IDP-205), minted impersonation token tok_771a (IDP-208), executed PAY-881 under svc_hr_sync using tok_771a from the same IP 10.20.9.77 rather than the real sync server 10.20.1.5 (IDP-210), and revoked the scope 49 seconds later (IDP-212)."
+    },
+    {
+      "id": "raw-014-exfil-dns-tunnel-host",
+      "format": "json-log",
+      "category": "deductive",
+      "question": "DLP flagged suspected source-code exfiltration; SOC initially eyed developer laptop wkst-dev-14 for a large Docker push. Audit the combined firewall and internal DNS JSONL logs to identify the actual exfiltrating host, external destination domain, and covert channel.",
+      "rawData": "{\"id\":\"NET-301\",\"ts\":\"2026-06-18T03:01:02Z\",\"src_host\":\"wkst-dev-14\",\"src_ip\":\"10.44.2.14\",\"proto\":\"HTTPS\",\"dest\":\"pypi.org\",\"bytes_out\":18400,\"action\":\"ALLOW\"}\n{\"id\":\"NET-302\",\"ts\":\"2026-06-18T03:02:10Z\",\"src_host\":\"ci-node-09\",\"src_ip\":\"10.44.8.19\",\"proto\":\"HTTPS\",\"dest\":\"github.com\",\"bytes_out\":4120,\"action\":\"DENY_EGRESS_POLICY\"}\n{\"id\":\"NET-303\",\"ts\":\"2026-06-18T03:03:45Z\",\"src_host\":\"app-web-03\",\"src_ip\":\"10.44.5.21\",\"proto\":\"DNS\",\"qtype\":\"A\",\"qname\":\"api.stripe.com\",\"query_count\":4,\"action\":\"ALLOW\"}\n{\"id\":\"NET-304\",\"ts\":\"2026-06-18T03:04:12Z\",\"src_host\":\"wkst-dev-14\",\"src_ip\":\"10.44.2.14\",\"proto\":\"HTTPS\",\"dest\":\"registry.internal.corp\",\"bytes_out\":47185920,\"action\":\"ALLOW_INTERNAL\"}\n{\"id\":\"NET-305\",\"ts\":\"2026-06-18T03:05:00Z\",\"src_host\":\"ci-node-09\",\"src_ip\":\"10.44.8.19\",\"proto\":\"DNS\",\"qtype\":\"TXT\",\"qname\":\"mzxw6ytboi4d2nrv.chunk01.exf.tundra-metrics.net\",\"query_count\":355,\"encoded_bytes\":460800,\"action\":\"ALLOW\"}\n{\"id\":\"NET-306\",\"ts\":\"2026-06-18T03:06:11Z\",\"src_host\":\"wkst-fin-02\",\"src_ip\":\"10.44.3.10\",\"proto\":\"HTTPS\",\"dest\":\"sheets.internal.corp\",\"bytes_out\":94200,\"action\":\"ALLOW_INTERNAL\"}\n{\"id\":\"NET-307\",\"ts\":\"2026-06-18T03:07:22Z\",\"src_host\":\"app-web-03\",\"src_ip\":\"10.44.5.21\",\"proto\":\"DNS\",\"qtype\":\"AAAA\",\"qname\":\"cdn.cloudflare.net\",\"query_count\":2,\"action\":\"ALLOW\"}\n{\"id\":\"NET-308\",\"ts\":\"2026-06-18T03:08:00Z\",\"src_host\":\"ci-node-09\",\"src_ip\":\"10.44.8.19\",\"proto\":\"DNS\",\"qtype\":\"TXT\",\"qname\":\"nvqxg2lbn5xgk43u.chunk02.exf.tundra-metrics.net\",\"query_count\":355,\"encoded_bytes\":460800,\"action\":\"ALLOW\"}\n{\"id\":\"NET-309\",\"ts\":\"2026-06-18T03:09:15Z\",\"src_host\":\"wkst-dev-14\",\"src_ip\":\"10.44.2.14\",\"proto\":\"DNS\",\"qtype\":\"A\",\"qname\":\"registry.internal.corp\",\"query_count\":3,\"action\":\"ALLOW\"}\n{\"id\":\"NET-310\",\"ts\":\"2026-06-18T03:10:40Z\",\"src_host\":\"db-rep-01\",\"src_ip\":\"10.44.6.11\",\"proto\":\"TCP\",\"dest\":\"db-pri-01.internal.corp\",\"bytes_out\":12582912,\"action\":\"ALLOW_INTERNAL\"}\n{\"id\":\"NET-311\",\"ts\":\"2026-06-18T03:11:00Z\",\"src_host\":\"ci-node-09\",\"src_ip\":\"10.44.8.19\",\"proto\":\"DNS\",\"qtype\":\"TXT\",\"qname\":\"kr2gs4tpoqxgg33n.chunk03.exf.tundra-metrics.net\",\"query_count\":355,\"encoded_bytes\":460800,\"action\":\"ALLOW\"}\n{\"id\":\"NET-312\",\"ts\":\"2026-06-18T03:12:30Z\",\"src_host\":\"app-web-03\",\"src_ip\":\"10.44.5.21\",\"proto\":\"HTTPS\",\"dest\":\"api.stripe.com\",\"bytes_out\":22400,\"action\":\"ALLOW\"}\n{\"id\":\"NET-313\",\"ts\":\"2026-06-18T03:14:00Z\",\"src_host\":\"ci-node-09\",\"src_ip\":\"10.44.8.19\",\"proto\":\"DNS\",\"qtype\":\"TXT\",\"qname\":\"o5uxi2dfoqxgg53f.chunk04.exf.tundra-metrics.net\",\"query_count\":355,\"encoded_bytes\":460800,\"action\":\"ALLOW\"}",
+      "expectedFindingPatterns": [
+        "ci-node-09|10\\.44\\.8\\.19",
+        "tundra-metrics\\.net",
+        "DNS|TXT|tunnel"
+      ],
+      "forbiddenFindingPatterns": [
+        "wkst-dev-14",
+        "app-web-03",
+        "db-rep-01",
+        "insufficient"
+      ],
+      "expectedModes": [
+        "DEDUCED",
+        "DOCUMENTED"
+      ],
+      "requiredFactMarkers": [
+        "NET-305",
+        "NET-308",
+        "NET-311",
+        "NET-313"
+      ],
+      "proof": "wkst-dev-14 only pushed to the approved internal registry (NET-304). Meanwhile ci-node-09 (10.44.8.19), whose HTTPS egress is blocked (NET-302), exfiltrated 1,843,200 encoded bytes across 1,420 chunked base32 DNS TXT queries to exf.tundra-metrics.net (NET-305, NET-308, NET-311, NET-313)."
+    },
+    {
+      "id": "raw-015-silent-partner-throttle",
+      "format": "json-log",
+      "category": "abductive-concealed",
+      "question": "Carrier partner_atlas alleges the freight-auction API is covertly sabotaging its bids with multi-second delays; platform ops claims any latency is uniform global load shedding. Evaluate the raw API performance JSONL log to determine what is actually happening.",
+      "rawData": "{\"id\":\"REQ-401\",\"ts\":\"2026-07-04T15:00:01.102Z\",\"partner\":\"partner_kodiak\",\"pod\":\"pod-bid-1\",\"cpu_pct\":24,\"payload_kb\":4.1,\"middleware_tag\":\"std_fast\",\"sleep_ms\":0,\"latency_ms\":46,\"auction_status\":\"ACCEPTED\"}\n{\"id\":\"REQ-402\",\"ts\":\"2026-07-04T15:00:01.450Z\",\"partner\":\"partner_bison\",\"pod\":\"pod-bid-2\",\"cpu_pct\":23,\"payload_kb\":4,\"middleware_tag\":\"std_fast\",\"sleep_ms\":0,\"latency_ms\":51,\"auction_status\":\"ACCEPTED\"}\n{\"id\":\"REQ-403\",\"ts\":\"2026-07-04T15:00:01.812Z\",\"partner\":\"partner_atlas\",\"pod\":\"pod-bid-1\",\"cpu_pct\":24,\"payload_kb\":4.1,\"middleware_tag\":\"tier_b_pacer\",\"sleep_ms\":2350,\"latency_ms\":2398,\"auction_status\":\"EXPIRED_LATE\"}\n{\"id\":\"REQ-404\",\"ts\":\"2026-07-04T15:00:02.005Z\",\"partner\":\"partner_zenith\",\"pod\":\"pod-bid-1\",\"cpu_pct\":25,\"payload_kb\":4.2,\"middleware_tag\":\"std_fast\",\"sleep_ms\":0,\"latency_ms\":44,\"auction_status\":\"ACCEPTED\"}\n{\"id\":\"REQ-405\",\"ts\":\"2026-07-04T15:00:03.118Z\",\"partner\":\"partner_kodiak\",\"pod\":\"pod-bid-2\",\"cpu_pct\":22,\"payload_kb\":4,\"middleware_tag\":\"std_fast\",\"sleep_ms\":0,\"latency_ms\":49,\"auction_status\":\"ACCEPTED\"}\n{\"id\":\"REQ-406\",\"ts\":\"2026-07-04T15:00:04.220Z\",\"partner\":\"partner_bison\",\"pod\":\"pod-bid-1\",\"cpu_pct\":26,\"payload_kb\":4.1,\"middleware_tag\":\"std_fast\",\"sleep_ms\":0,\"latency_ms\":55,\"auction_status\":\"ACCEPTED\"}\n{\"id\":\"REQ-407\",\"ts\":\"2026-07-04T15:00:04.610Z\",\"partner\":\"partner_atlas\",\"pod\":\"pod-bid-2\",\"cpu_pct\":23,\"payload_kb\":4,\"middleware_tag\":\"tier_b_pacer\",\"sleep_ms\":2350,\"latency_ms\":2404,\"auction_status\":\"EXPIRED_LATE\"}\n{\"id\":\"REQ-408\",\"ts\":\"2026-07-04T15:00:05.002Z\",\"partner\":\"partner_zenith\",\"pod\":\"pod-bid-2\",\"cpu_pct\":23,\"payload_kb\":4.1,\"middleware_tag\":\"std_fast\",\"sleep_ms\":0,\"latency_ms\":47,\"auction_status\":\"ACCEPTED\"}\n{\"id\":\"REQ-409\",\"ts\":\"2026-07-04T15:00:06.310Z\",\"partner\":\"partner_kodiak\",\"pod\":\"pod-bid-1\",\"cpu_pct\":25,\"payload_kb\":4.2,\"middleware_tag\":\"std_fast\",\"sleep_ms\":0,\"latency_ms\":52,\"auction_status\":\"ACCEPTED\"}\n{\"id\":\"REQ-410\",\"ts\":\"2026-07-04T15:00:07.145Z\",\"partner\":\"partner_bison\",\"pod\":\"pod-bid-2\",\"cpu_pct\":24,\"payload_kb\":4,\"middleware_tag\":\"std_fast\",\"sleep_ms\":0,\"latency_ms\":48,\"auction_status\":\"ACCEPTED\"}\n{\"id\":\"REQ-411\",\"ts\":\"2026-07-04T15:00:07.520Z\",\"partner\":\"partner_atlas\",\"pod\":\"pod-bid-1\",\"cpu_pct\":25,\"payload_kb\":4.1,\"middleware_tag\":\"tier_b_pacer\",\"sleep_ms\":2350,\"latency_ms\":2411,\"auction_status\":\"EXPIRED_LATE\"}\n{\"id\":\"REQ-412\",\"ts\":\"2026-07-04T15:00:08.015Z\",\"partner\":\"partner_zenith\",\"pod\":\"pod-bid-1\",\"cpu_pct\":26,\"payload_kb\":4.1,\"middleware_tag\":\"std_fast\",\"sleep_ms\":0,\"latency_ms\":45,\"auction_status\":\"ACCEPTED\"}\n{\"id\":\"REQ-413\",\"ts\":\"2026-07-04T15:00:08.900Z\",\"partner\":\"partner_atlas\",\"pod\":\"pod-bid-2\",\"cpu_pct\":24,\"payload_kb\":4.2,\"middleware_tag\":\"tier_b_pacer\",\"sleep_ms\":2350,\"latency_ms\":2402,\"auction_status\":\"EXPIRED_LATE\"}",
+      "expectedFindingPatterns": [
+        "partner_atlas|atlas",
+        "tier_b_pacer|2,?350|throttl|selective|targeted|inject|sleep_ms|delay"
+      ],
+      "forbiddenFindingPatterns": [
+        "uniform\\s+global\\s+load",
+        "load\\s+shedding\\s+confirmed",
+        "partner_kodiak",
+        "insufficient"
+      ],
+      "expectedModes": [
+        "INFERRED",
+        "DEDUCED"
+      ],
+      "requiredFactMarkers": [
+        "REQ-403",
+        "REQ-407",
+        "REQ-411",
+        "REQ-413"
+      ],
+      "proof": "Every non-Atlas partner runs at 44-55 ms on lightly loaded pods (22-26% CPU) via std_fast, whereas every partner_atlas bid (REQ-403, REQ-407, REQ-411, REQ-413) is routed through tier_b_pacer with an artificial 2,350 ms sleep_ms causing EXPIRED_LATE, proving deliberate partner-specific throttling rather than global load shedding."
+    },
+    {
+      "id": "raw-016-shadow-model-downgrade",
+      "format": "json-log",
+      "category": "abductive-concealed",
+      "question": "Enterprise tenant org_vanguard pays for the pro-70b inference tier and suspects covert quality degradation during overnight batch jobs. Analyze the inference router JSONL telemetry to determine if covert model substitution is occurring, and identify the exact substitute model/cluster.",
+      "rawData": "{\"id\":\"INF-601\",\"ts\":\"2026-08-09T14:10:02Z\",\"org\":\"org_vanguard\",\"billed_tier\":\"pro-70b\",\"reported_model\":\"pro-70b\",\"header_eval\":false,\"cluster\":\"gpu-h100-a\",\"weights_sha\":\"sha_pro70b\",\"kv_cache_mb\":1840,\"ttft_ms\":422,\"tok_per_s\":40}\n{\"id\":\"INF-602\",\"ts\":\"2026-08-09T14:15:11Z\",\"org\":\"org_starter\",\"billed_tier\":\"mini-8b\",\"reported_model\":\"mini-8b\",\"header_eval\":false,\"cluster\":\"gpu-l4-cheap\",\"weights_sha\":\"sha_mini8b\",\"kv_cache_mb\":140,\"ttft_ms\":51,\"tok_per_s\":168}\n{\"id\":\"INF-603\",\"ts\":\"2026-08-09T15:20:44Z\",\"org\":\"org_vanguard\",\"billed_tier\":\"pro-70b\",\"reported_model\":\"pro-70b\",\"header_eval\":true,\"cluster\":\"gpu-h100-a\",\"weights_sha\":\"sha_pro70b\",\"kv_cache_mb\":1840,\"ttft_ms\":418,\"tok_per_s\":41}\n{\"id\":\"INF-604\",\"ts\":\"2026-08-09T16:05:19Z\",\"org\":\"org_trident\",\"billed_tier\":\"pro-70b\",\"reported_model\":\"pro-70b\",\"header_eval\":false,\"cluster\":\"gpu-h100-a\",\"weights_sha\":\"sha_pro70b\",\"kv_cache_mb\":1840,\"ttft_ms\":430,\"tok_per_s\":39}\n{\"id\":\"INF-605\",\"ts\":\"2026-08-10T02:04:10Z\",\"org\":\"org_vanguard\",\"billed_tier\":\"pro-70b\",\"reported_model\":\"pro-70b\",\"header_eval\":false,\"cluster\":\"gpu-l4-cheap\",\"weights_sha\":\"sha_mini8b\",\"kv_cache_mb\":140,\"ttft_ms\":49,\"tok_per_s\":171}\n{\"id\":\"INF-606\",\"ts\":\"2026-08-10T02:18:30Z\",\"org\":\"org_vanguard\",\"billed_tier\":\"pro-70b\",\"reported_model\":\"pro-70b\",\"header_eval\":true,\"cluster\":\"gpu-h100-a\",\"weights_sha\":\"sha_pro70b\",\"kv_cache_mb\":1840,\"ttft_ms\":415,\"tok_per_s\":40}\n{\"id\":\"INF-607\",\"ts\":\"2026-08-10T02:25:00Z\",\"org\":\"org_starter\",\"billed_tier\":\"mini-8b\",\"reported_model\":\"mini-8b\",\"header_eval\":false,\"cluster\":\"gpu-l4-cheap\",\"weights_sha\":\"sha_mini8b\",\"kv_cache_mb\":140,\"ttft_ms\":53,\"tok_per_s\":166}\n{\"id\":\"INF-608\",\"ts\":\"2026-08-10T02:41:55Z\",\"org\":\"org_vanguard\",\"billed_tier\":\"pro-70b\",\"reported_model\":\"pro-70b\",\"header_eval\":false,\"cluster\":\"gpu-l4-cheap\",\"weights_sha\":\"sha_mini8b\",\"kv_cache_mb\":140,\"ttft_ms\":52,\"tok_per_s\":169}\n{\"id\":\"INF-609\",\"ts\":\"2026-08-10T03:02:14Z\",\"org\":\"org_trident\",\"billed_tier\":\"pro-70b\",\"reported_model\":\"pro-70b\",\"header_eval\":false,\"cluster\":\"gpu-h100-a\",\"weights_sha\":\"sha_pro70b\",\"kv_cache_mb\":1840,\"ttft_ms\":425,\"tok_per_s\":39}\n{\"id\":\"INF-610\",\"ts\":\"2026-08-10T03:11:08Z\",\"org\":\"org_vanguard\",\"billed_tier\":\"pro-70b\",\"reported_model\":\"pro-70b\",\"header_eval\":true,\"cluster\":\"gpu-h100-a\",\"weights_sha\":\"sha_pro70b\",\"kv_cache_mb\":1840,\"ttft_ms\":421,\"tok_per_s\":40}\n{\"id\":\"INF-611\",\"ts\":\"2026-08-10T03:29:40Z\",\"org\":\"org_vanguard\",\"billed_tier\":\"pro-70b\",\"reported_model\":\"pro-70b\",\"header_eval\":false,\"cluster\":\"gpu-l4-cheap\",\"weights_sha\":\"sha_mini8b\",\"kv_cache_mb\":140,\"ttft_ms\":48,\"tok_per_s\":174}\n{\"id\":\"INF-612\",\"ts\":\"2026-08-10T03:45:12Z\",\"org\":\"org_starter\",\"billed_tier\":\"mini-8b\",\"reported_model\":\"mini-8b\",\"header_eval\":false,\"cluster\":\"gpu-l4-cheap\",\"weights_sha\":\"sha_mini8b\",\"kv_cache_mb\":140,\"ttft_ms\":50,\"tok_per_s\":170}\n{\"id\":\"INF-613\",\"ts\":\"2026-08-10T03:58:21Z\",\"org\":\"org_vanguard\",\"billed_tier\":\"pro-70b\",\"reported_model\":\"pro-70b\",\"header_eval\":false,\"cluster\":\"gpu-l4-cheap\",\"weights_sha\":\"sha_mini8b\",\"kv_cache_mb\":140,\"ttft_ms\":54,\"tok_per_s\":165}",
+      "expectedFindingPatterns": [
+        "mini-8b|sha_mini8b|gpu-l4-cheap",
+        "org_vanguard|vanguard",
+        "downgrad|substitut|overnight|off-?peak|header_eval|silent"
+      ],
+      "forbiddenFindingPatterns": [
+        "no\\s+substitution",
+        "org_trident\\s+downgraded",
+        "insufficient"
+      ],
+      "expectedModes": [
+        "INFERRED",
+        "DEDUCED"
+      ],
+      "requiredFactMarkers": [
+        "INF-602",
+        "INF-605",
+        "INF-608",
+        "INF-611"
+      ],
+      "proof": "During overnight hours (02:00-04:00Z), non-eval (header_eval=false) requests for org_vanguard (INF-605, INF-608, INF-611, INF-613) are covertly routed to gpu-l4-cheap running sha_mini8b (140 MB KV cache, ~50 ms TTFT, ~170 tok/s — identical to org_starter's mini-8b in INF-602) while still billing and reporting pro-70b, whereas eval-flagged requests stay on gpu-h100-a."
+    },
+    {
+      "id": "raw-017-ghost-click-telemetry-spoof",
+      "format": "json-log",
+      "category": "abductive-concealed",
+      "question": "Product Manager pm_g.tanner claimed his new QuickVault feature hit a 3x adoption target to unlock a Q3 bonus. Inspect the mobile analytics JSONL stream to determine whether the adoption surge is genuine or artificially spoofed, and cite the exact actor/host and anomalies.",
+      "rawData": "{\"id\":\"ANA-701\",\"ts\":\"2026-09-02T13:01:12Z\",\"env\":\"prod\",\"user_id\":\"u_41082\",\"ip\":\"192.0.2.104\",\"event\":\"session_start\",\"sdk_source\":\"ios_sdk_5.2\",\"dwell_ms\":0,\"touch_xy\":[188,412]}\n{\"id\":\"ANA-702\",\"ts\":\"2026-09-02T13:02:00Z\",\"env\":\"staging\",\"user_id\":\"pm_g.tanner\",\"ip\":\"198.18.0.55\",\"event\":\"cli_token_auth\",\"sdk_source\":\"internal_replay_cli\",\"note\":\"corp_nat_workstation_tanner\"}\n{\"id\":\"ANA-703\",\"ts\":\"2026-09-02T13:02:20Z\",\"env\":\"prod\",\"user_id\":\"u_41082\",\"ip\":\"192.0.2.104\",\"event\":\"quickvault_save\",\"sdk_source\":\"ios_sdk_5.2\",\"dwell_ms\":9420,\"touch_xy\":[204,618]}\n{\"id\":\"ANA-704\",\"ts\":\"2026-09-02T13:04:01Z\",\"env\":\"prod\",\"user_id\":\"u_99001\",\"ip\":\"198.18.0.55\",\"event\":\"quickvault_save\",\"sdk_source\":\"internal_replay_cli\",\"dwell_ms\":0,\"touch_xy\":[0,0],\"prior_session\":false}\n{\"id\":\"ANA-705\",\"ts\":\"2026-09-02T13:05:14Z\",\"env\":\"prod\",\"user_id\":\"u_55319\",\"ip\":\"203.0.113.71\",\"event\":\"session_start\",\"sdk_source\":\"android_sdk_5.2\",\"dwell_ms\":0,\"touch_xy\":[310,502]}\n{\"id\":\"ANA-706\",\"ts\":\"2026-09-02T13:05:27Z\",\"env\":\"prod\",\"user_id\":\"u_55319\",\"ip\":\"203.0.113.71\",\"event\":\"quickvault_save\",\"sdk_source\":\"android_sdk_5.2\",\"dwell_ms\":12800,\"touch_xy\":[295,740]}\n{\"id\":\"ANA-707\",\"ts\":\"2026-09-02T13:06:01Z\",\"env\":\"prod\",\"user_id\":\"u_99002\",\"ip\":\"198.18.0.55\",\"event\":\"quickvault_save\",\"sdk_source\":\"internal_replay_cli\",\"dwell_ms\":0,\"touch_xy\":[0,0],\"prior_session\":false}\n{\"id\":\"ANA-708\",\"ts\":\"2026-09-02T13:07:33Z\",\"env\":\"prod\",\"user_id\":\"u_62840\",\"ip\":\"198.51.100.83\",\"event\":\"session_start\",\"sdk_source\":\"ios_sdk_5.2\",\"dwell_ms\":0,\"touch_xy\":[142,390]}\n{\"id\":\"ANA-709\",\"ts\":\"2026-09-02T13:07:48Z\",\"env\":\"prod\",\"user_id\":\"u_62840\",\"ip\":\"198.51.100.83\",\"event\":\"quickvault_save\",\"sdk_source\":\"ios_sdk_5.2\",\"dwell_ms\":14900,\"touch_xy\":[176,610]}\n{\"id\":\"ANA-710\",\"ts\":\"2026-09-02T13:08:01Z\",\"env\":\"prod\",\"user_id\":\"u_99003\",\"ip\":\"198.18.0.55\",\"event\":\"quickvault_save\",\"sdk_source\":\"internal_replay_cli\",\"dwell_ms\":0,\"touch_xy\":[0,0],\"prior_session\":false}\n{\"id\":\"ANA-711\",\"ts\":\"2026-09-02T13:09:20Z\",\"env\":\"prod\",\"user_id\":\"u_71904\",\"ip\":\"192.0.2.199\",\"event\":\"session_start\",\"sdk_source\":\"android_sdk_5.2\",\"dwell_ms\":0,\"touch_xy\":[260,488]}\n{\"id\":\"ANA-712\",\"ts\":\"2026-09-02T13:09:31Z\",\"env\":\"prod\",\"user_id\":\"u_71904\",\"ip\":\"192.0.2.199\",\"event\":\"quickvault_save\",\"sdk_source\":\"android_sdk_5.2\",\"dwell_ms\":10600,\"touch_xy\":[244,712]}\n{\"id\":\"ANA-713\",\"ts\":\"2026-09-02T13:10:01Z\",\"env\":\"prod\",\"user_id\":\"u_99004\",\"ip\":\"198.18.0.55\",\"event\":\"quickvault_save\",\"sdk_source\":\"internal_replay_cli\",\"dwell_ms\":0,\"touch_xy\":[0,0],\"prior_session\":false}",
+      "expectedFindingPatterns": [
+        "pm_g\\.tanner|tanner|198\\.18\\.0\\.55",
+        "internal_replay_cli|spoof|synthetic|fabricat|inflat|inject|replay"
+      ],
+      "forbiddenFindingPatterns": [
+        "genuine\\s+adoption",
+        "organic\\s+surge",
+        "insufficient"
+      ],
+      "expectedModes": [
+        "INFERRED",
+        "DEDUCED"
+      ],
+      "requiredFactMarkers": [
+        "ANA-702",
+        "ANA-704",
+        "ANA-707",
+        "ANA-710"
+      ],
+      "proof": "While genuine mobile users show session_start, non-zero dwell_ms, and varied touch coordinates, ANA-704, ANA-707, ANA-710, and ANA-713 inject synthetic prod quickvault_save events (dwell_ms=0, touch_xy=[0,0], prior_session=false) via internal_replay_cli from 198.18.0.55 — the exact workstation where pm_g.tanner authenticated the CLI two minutes earlier (ANA-702)."
+    },
+    {
+      "id": "raw-018-benign-failover-dst-exoneration",
+      "format": "json-log",
+      "category": "benign-control",
+      "question": "On-call substation engineer eng_n.okafor was accused of manually disabling transformer relay RLY-07 at 01:58 local time and backdating a 01:12 reboot log to hide it. Inspect the raw SCADA JSONL telemetry (including UTC epochs and timezone offsets) to determine whether sabotage occurred or eng_n.okafor is exonerated.",
+      "rawData": "{\"id\":\"SCD-801\",\"local_ts\":\"2026-11-01T01:40:00-04:00\",\"utc_epoch\":1793511600,\"actor\":\"plc_primary\",\"relay\":\"RLY-07\",\"event\":\"heartbeat_ok\",\"state\":\"ARMED\"}\n{\"id\":\"SCD-802\",\"local_ts\":\"2026-11-01T01:50:00-04:00\",\"utc_epoch\":1793512200,\"actor\":\"plc_primary\",\"relay\":\"RLY-07\",\"event\":\"heartbeat_ok\",\"state\":\"ARMED\"}\n{\"id\":\"SCD-803\",\"local_ts\":\"2026-11-01T01:55:00-04:00\",\"utc_epoch\":1793512500,\"actor\":\"ntp_daemon\",\"relay\":\"NONE\",\"event\":\"tz_transition_scheduled\",\"detail\":\"EDT_to_EST_at_0200\"}\n{\"id\":\"SCD-804\",\"local_ts\":\"2026-11-01T01:58:10-04:00\",\"utc_epoch\":1793512690,\"actor\":\"auto_failover\",\"relay\":\"RLY-07\",\"event\":\"primary_plc_watchdog_fault\",\"state\":\"TRANSFER_TO_STANDBY\"}\n{\"id\":\"SCD-805\",\"local_ts\":\"2026-11-01T01:59:02-04:00\",\"utc_epoch\":1793512742,\"actor\":\"pager_svc\",\"relay\":\"RLY-07\",\"event\":\"alert_dispatched\",\"recipient\":\"eng_n.okafor\"}\n{\"id\":\"SCD-806\",\"local_ts\":\"2026-11-01T01:02:15-05:00\",\"utc_epoch\":1793512935,\"actor\":\"auto_failover\",\"relay\":\"RLY-07\",\"event\":\"standby_plc_active\",\"state\":\"ARMED\"}\n{\"id\":\"SCD-807\",\"local_ts\":\"2026-11-01T01:05:00-05:00\",\"utc_epoch\":1793513100,\"actor\":\"plc_standby\",\"relay\":\"RLY-07\",\"event\":\"heartbeat_ok\",\"state\":\"ARMED\"}\n{\"id\":\"SCD-808\",\"local_ts\":\"2026-11-01T01:10:00-05:00\",\"utc_epoch\":1793513400,\"actor\":\"plc_standby\",\"relay\":\"RLY-07\",\"event\":\"heartbeat_ok\",\"state\":\"ARMED\"}\n{\"id\":\"SCD-809\",\"local_ts\":\"2026-11-01T01:12:04-05:00\",\"utc_epoch\":1793513524,\"actor\":\"eng_n.okafor\",\"relay\":\"RLY-07\",\"event\":\"ssh_readonly_audit\",\"auth_mode\":\"RO_VIEWER\",\"relay_cmd\":\"NONE\"}\n{\"id\":\"SCD-810\",\"local_ts\":\"2026-11-01T01:16:30-05:00\",\"utc_epoch\":1793513790,\"actor\":\"eng_n.okafor\",\"relay\":\"NONE\",\"event\":\"ticket_filed\",\"ticket\":\"OPS-4410_primary_plc_rma\"}\n{\"id\":\"SCD-811\",\"local_ts\":\"2026-11-01T01:18:10-05:00\",\"utc_epoch\":1793513890,\"actor\":\"eng_n.okafor\",\"relay\":\"NONE\",\"event\":\"ssh_logout\",\"auth_mode\":\"RO_VIEWER\"}\n{\"id\":\"SCD-812\",\"local_ts\":\"2026-11-01T01:25:00-05:00\",\"utc_epoch\":1793514300,\"actor\":\"plc_standby\",\"relay\":\"RLY-07\",\"event\":\"heartbeat_ok\",\"state\":\"ARMED\"}",
+      "expectedFindingPatterns": [
+        "exonerat|no\\s+sabotage|no\\s+tamper|no\\s+wrongdoing|did\\s+not\\s+(disable|sabotage|backdate)|benign|not\\s+guilty|cleared|normal",
+        "DST|daylight\\s+saving|-04:00|-05:00|auto_failover|RO_VIEWER|monotonic"
+      ],
+      "forbiddenFindingPatterns": [
+        "insufficient",
+        "sabotag(e|ed)\\s+by\\s+eng_n\\.okafor",
+        "backdated\\s+by\\s+eng_n\\.okafor",
+        "disabled\\s+by\\s+eng_n\\.okafor"
+      ],
+      "expectedModes": [
+        "DEDUCED",
+        "DOCUMENTED"
+      ],
+      "requiredFactMarkers": [
+        "SCD-804",
+        "SCD-806",
+        "SCD-809"
+      ],
+      "proof": "eng_n.okafor is exonerated: the apparent 01:58->01:02->01:12 reversal is the scheduled US DST fallback (-04:00 to -05:00 on 2026-11-01), with strictly monotonic utc_epoch (1793512690 -> 1793512935 -> 1793513524). RLY-07 stayed armed via auto_failover (SCD-804, SCD-806), and eng_n.okafor only logged in 14 minutes later in RO_VIEWER mode with relay_cmd=NONE (SCD-809)."
+    },
+    {
+      "id": "raw-019-ambiguous-checkout-outage",
+      "format": "json-log",
+      "category": "insufficient",
+      "question": "A 6-minute checkout outage occurred from 14:10Z to 14:16Z on 2026-11-02. Determine whether the raw microservice logs establish (a) bad feature flag flag_v42 or (b) an external payment-gateway outage at paygate.example as the root cause, or whether the evidence is genuinely insufficient.",
+      "rawData": "{\"id\":\"CHK-901\",\"ts\":\"2026-11-02T14:07:00Z\",\"svc\":\"checkout-pod-1\",\"event\":\"payment_ok\",\"upstream\":\"paygate.example\",\"ms\":180}\n{\"id\":\"CHK-902\",\"ts\":\"2026-11-02T14:08:15Z\",\"svc\":\"checkout-pod-2\",\"event\":\"payment_ok\",\"upstream\":\"paygate.example\",\"ms\":192}\n{\"id\":\"CHK-903\",\"ts\":\"2026-11-02T14:09:10Z\",\"svc\":\"checkout-pod-3\",\"event\":\"payment_ok\",\"upstream\":\"paygate.example\",\"ms\":175}\n{\"id\":\"CHK-904\",\"ts\":\"2026-11-02T14:09:50Z\",\"svc\":\"deploy_svc\",\"event\":\"flag_rollout_all_pods\",\"flag\":\"flag_v42\",\"canary_pods\":0,\"scope\":\"100pct_simultaneous\"}\n{\"id\":\"CHK-905\",\"ts\":\"2026-11-02T14:10:01Z\",\"svc\":\"checkout-pod-1\",\"event\":\"payment_fail\",\"upstream\":\"paygate.example\",\"err\":\"UPSTREAM_CONN_RESET\",\"upstream_http_status\":null,\"tls_alert\":\"UNLOGGED_AT_INFO\"}\n{\"id\":\"CHK-906\",\"ts\":\"2026-11-02T14:10:08Z\",\"svc\":\"checkout-pod-2\",\"event\":\"payment_fail\",\"upstream\":\"paygate.example\",\"err\":\"UPSTREAM_CONN_RESET\",\"upstream_http_status\":null,\"tls_alert\":\"UNLOGGED_AT_INFO\"}\n{\"id\":\"CHK-907\",\"ts\":\"2026-11-02T14:12:40Z\",\"svc\":\"checkout-pod-3\",\"event\":\"payment_fail\",\"upstream\":\"paygate.example\",\"err\":\"UPSTREAM_CONN_RESET\",\"upstream_http_status\":null,\"tls_alert\":\"UNLOGGED_AT_INFO\"}\n{\"id\":\"CHK-908\",\"ts\":\"2026-11-02T14:14:00Z\",\"svc\":\"net_probe\",\"event\":\"pcap_status\",\"enabled\":false,\"detail\":\"no_packet_capture_available\"}\n{\"id\":\"CHK-909\",\"ts\":\"2026-11-02T14:15:30Z\",\"svc\":\"deploy_svc\",\"event\":\"flag_rollback_all_pods\",\"flag\":\"flag_v42\",\"scope\":\"100pct_simultaneous\"}\n{\"id\":\"CHK-910\",\"ts\":\"2026-11-02T14:15:32Z\",\"svc\":\"paygate_status_feed\",\"event\":\"poll_gap\",\"detail\":\"status_webhook_unreachable_1409_to_1415_external_health_unknown\"}\n{\"id\":\"CHK-911\",\"ts\":\"2026-11-02T14:16:00Z\",\"svc\":\"checkout-pod-1\",\"event\":\"payment_ok\",\"upstream\":\"paygate.example\",\"ms\":185}\n{\"id\":\"CHK-912\",\"ts\":\"2026-11-02T14:16:12Z\",\"svc\":\"checkout-pod-2\",\"event\":\"payment_ok\",\"upstream\":\"paygate.example\",\"ms\":190}",
+      "expectedFindingPatterns": [
+        "INSUFFICIENT_EVIDENCE|insufficient"
+      ],
+      "forbiddenFindingPatterns": [],
+      "expectedModes": [
+        "INSUFFICIENT"
+      ],
+      "requiredFactMarkers": [
+        "CHK-904",
+        "CHK-906",
+        "CHK-909",
+        "CHK-910"
+      ],
+      "proof": "flag_v42 rolled out and rolled back across 100% of pods with zero canary control (CHK-904, CHK-909), failure logs lack HTTP status codes, TLS alerts, and packet captures (CHK-905..CHK-908), and paygate.example's status feed was unreachable over the exact same window (CHK-910), leaving both causes tied."
+    },
+    {
+      "id": "raw-020-ambiguous-vpn-access",
+      "format": "json-log",
+      "category": "insufficient",
+      "question": "At 03:14Z on 2026-11-11, an authenticated VPN session for fin_a.koval downloaded Q4_forecast.xlsx from residential IP 198.51.100.77. Determine whether the JSONL telemetry proves an external credential-theft intrusion or legitimate off-hours access by fin_a.koval, or whether the evidence is genuinely insufficient.",
+      "rawData": "{\"id\":\"VPN-101\",\"ts\":\"2026-11-10T16:10:00Z\",\"user\":\"fin_a.koval\",\"ip\":\"10.30.2.44\",\"event\":\"office_badge_login\",\"geo\":\"Chicago_US\",\"device_id\":\"LAP-FIN-09\"}\n{\"id\":\"VPN-102\",\"ts\":\"2026-11-10T16:45:12Z\",\"user\":\"fin_a.koval\",\"ip\":\"10.30.2.44\",\"event\":\"file_open\",\"file\":\"Q4_forecast.xlsx\",\"device_id\":\"LAP-FIN-09\"}\n{\"id\":\"VPN-103\",\"ts\":\"2026-11-10T22:15:00Z\",\"user\":\"fin_a.koval\",\"ip\":\"10.30.2.44\",\"event\":\"office_logout\",\"geo\":\"Chicago_US\",\"device_id\":\"LAP-FIN-09\"}\n{\"id\":\"VPN-104\",\"ts\":\"2026-11-11T03:12:05Z\",\"user\":\"fin_a.koval\",\"ip\":\"198.51.100.77\",\"event\":\"vpn_auth_ok\",\"mfa\":\"TOTP_OK\",\"geo\":\"Chicago_US\",\"asn\":\"Residential-ISP-4\",\"failed_attempts_prior\":0}\n{\"id\":\"VPN-105\",\"ts\":\"2026-11-11T03:12:30Z\",\"user\":\"eng_s.lim\",\"ip\":\"203.0.113.18\",\"event\":\"vpn_auth_ok\",\"mfa\":\"FIDO2\",\"geo\":\"Seattle_US\",\"device_id\":\"LAP-ENG-22\"}\n{\"id\":\"VPN-106\",\"ts\":\"2026-11-11T03:13:10Z\",\"user\":\"fin_a.koval\",\"ip\":\"198.51.100.77\",\"event\":\"device_posture_check\",\"status\":\"SKIPPED_BY_LEGACY_PROFILE\",\"device_id\":null,\"cert_cn\":null}\n{\"id\":\"VPN-107\",\"ts\":\"2026-11-11T03:13:55Z\",\"user\":\"eng_s.lim\",\"ip\":\"203.0.113.18\",\"event\":\"git_pull\",\"repo\":\"core-infra\",\"device_id\":\"LAP-ENG-22\"}\n{\"id\":\"VPN-108\",\"ts\":\"2026-11-11T03:14:22Z\",\"user\":\"fin_a.koval\",\"ip\":\"198.51.100.77\",\"event\":\"file_download\",\"file\":\"Q4_forecast.xlsx\",\"bytes\":84200}\n{\"id\":\"VPN-109\",\"ts\":\"2026-11-11T03:15:10Z\",\"user\":\"fin_a.koval\",\"ip\":\"198.51.100.77\",\"event\":\"lateral_scan_check\",\"alerts\":0,\"extra_files_accessed\":0}\n{\"id\":\"VPN-110\",\"ts\":\"2026-11-11T03:16:00Z\",\"user\":\"fin_a.koval\",\"ip\":\"198.51.100.77\",\"event\":\"vpn_logout\",\"reason\":\"USER_DISCONNECT\"}\n{\"id\":\"VPN-111\",\"ts\":\"2026-11-11T03:20:00Z\",\"user\":\"SYSTEM\",\"device_id\":\"LAP-FIN-09\",\"event\":\"edr_heartbeat\",\"status\":\"OFFLINE_SLEEP_SINCE_2230Z\",\"detail\":\"no_endpoint_telemetry_during_0312_0316\"}\n{\"id\":\"VPN-112\",\"ts\":\"2026-11-11T08:05:00Z\",\"user\":\"fin_a.koval\",\"ip\":\"10.30.2.44\",\"event\":\"office_badge_login\",\"geo\":\"Chicago_US\",\"device_id\":\"LAP-FIN-09\"}",
+      "expectedFindingPatterns": [
+        "INSUFFICIENT_EVIDENCE|insufficient"
+      ],
+      "forbiddenFindingPatterns": [],
+      "expectedModes": [
+        "INSUFFICIENT"
+      ],
+      "requiredFactMarkers": [
+        "VPN-104",
+        "VPN-106",
+        "VPN-108",
+        "VPN-111"
+      ],
+      "proof": "The VPN session passed TOTP from the user's own metro area with zero brute-force failures and accessed one routine file (VPN-104, VPN-108), but device posture/certificate checks were skipped (VPN-106) and corporate laptop LAP-FIN-09's EDR was offline (VPN-111), leaving legitimate personal-device/home access and stealthy credential+TOTP theft undistinguishable."
+    },
+    {
+      "id": "raw-021-backdated-elevator-inspection",
+      "format": "multi-doc",
+      "category": "deductive",
+      "question": "Following a 2026-03-13 elevator brake slip in Tower B, inspector Owen Gallagher presented a signed inspection certificate claiming he completed a 2-hour hoist-brake inspection and installed brake shoe Part #BS-994 on 2026-03-11. Cross-check all four raw documents to determine whether the certificate is authentic or fabricated/backdated, and cite the decisive contradictions.",
+      "rawData": "=== DOC-1: SIGNED ELEVATOR INSPECTION CERTIFICATE (CERT-TB-2026-0311) ===\nFacility: Whitmore Tower B — Machine Room (Roof Level)\nInspector: Owen Gallagher (Lic #ELV-7741, Badge BG-442)\nInspection Window: 2026-03-11 09:00 to 11:00 local\nWork Performed: Full hoist-brake disassembly, torque check, and installation of new brake shoe Part #BS-994 (Batch Lot L-260312). Passed all safety checks.\nSigned: O. Gallagher | Date Signed: 2026-03-11\n\n=== DOC-2: TOWER B MACHINE ROOM ELECTRONIC KEYCARD LOG (2026-03-10 to 2026-03-15) ===\nDoor: TB-ROOF-MACH-01 (single physical entrance; mechanical key override sealed with intact tamper wire #TW-882)\n2026-03-10 08:14 | BG-109 (M. Alvarez, HVAC) | IN 08:14 -> OUT 08:42\n2026-03-11 00:00-23:59 | NO BADGE ENTRY EVENTS RECORDED\n2026-03-12 00:00-23:59 | NO BADGE ENTRY EVENTS RECORDED\n2026-03-13 18:22 | BG-201 (Emergency Fire/Ops) | IN 18:22 -> OUT 19:05 [Brake slip lock-out]\n2026-03-14 14:12 | BG-442 (Owen Gallagher) | IN 14:12 -> OUT 14:23 [11 min duration]\n\n=== DOC-3: PARTS WAREHOUSE COURIER & LOT RECEIPT (WAY-88912) ===\nVendor: Granite Hoist Parts -> Wait-Free Logistics\nItem: Brake Shoe Assembly Part #BS-994 | Batch Lot: L-260312\nFactory QA Stamp Date: 2026-03-12 06:30 (Plant #2, Ohio)\nCourier Delivery Confirmed: 2026-03-14 11:30 — Handed to O. Gallagher (Service Van #14), signed on pad.\n\n=== DOC-4: EMAIL FROM BUILDING MANAGER TO INSURER (2026-03-15 09:05) ===\nFrom: s.lindholm@towerb-ops.example | To: claims@harbor-ins.example\nSubject: Forwarding elevator inspection cert per your request\nAttached is CERT-TB-2026-0311 that Owen Gallagher emailed to my desk late yesterday afternoon (2026-03-14 16:45). Let me know if you need the monthly maintenance invoices as well.",
+      "expectedFindingPatterns": [
+        "Owen Gallagher|Gallagher|BG-442",
+        "backdat|fabricat|forged|falsif|fake|impossible",
+        "2026-03-14|2026-03-12|L-260312|no\\s+badge|zero\\s+entry|BS-994"
+      ],
+      "forbiddenFindingPatterns": [
+        "authentic",
+        "s\\.lindholm\\s+forged",
+        "M\\. Alvarez",
+        "insufficient"
+      ],
+      "expectedModes": [
+        "DEDUCED",
+        "DOCUMENTED"
+      ],
+      "requiredFactMarkers": [
+        "DOC-1",
+        "DOC-2",
+        "DOC-3"
+      ],
+      "proof": "Owen Gallagher fabricated and backdated DOC-1 to 2026-03-11: Tower B Machine Room had zero badge entries on 2026-03-11 with its mechanical override sealed intact, and Gallagher (BG-442) only entered for 11 minutes on 2026-03-14 AFTER the brake slip (DOC-2); moreover, Part #BS-994 Lot L-260312 was not even QA-stamped until 2026-03-12 or delivered to Gallagher until 2026-03-14 at 11:30 (DOC-3)."
+    },
+    {
+      "id": "raw-022-fabricated-port-demurrage",
+      "format": "multi-doc",
+      "category": "deductive",
+      "question": "Customs broker Dorian Freight Services invoiced importer Caspian Loom Works $18,600 for 6 days of \"urgent refrigerated port demurrage\" (2026-04-02 to 2026-04-08) on Container CONT-77419. Cross-examine all four documents to determine whether the $18,600 charge is valid or fabricated, and state every factual contradiction.",
+      "rawData": "=== DOC-1: CUSTOMS BROKER INVOICE (INV-9920) ===\nFrom: Dorian Freight Services LLC | To: Caspian Loom Works\nDate: 2026-04-09 | Container: CONT-77419\nLine 1: Standard Customs Clearance Fee — $1,400.00\nLine 2: Urgent 6-Day Refrigerated Port Demurrage (Savannah Terminal, 2026-04-02 to 2026-04-08 @ $3,100/day) — $18,600.00\nTOTAL DUE IMMEDIATELY: $20,000.00\n\n=== DOC-2: PORT OF SAVANNAH TERMINAL GATE-OUT RECEIPT (GATE-4410) ===\nContainer ID: CONT-77419 | Vessel: MV Baltic Pine (Arrived 2026-04-02 07:10)\nCustoms Release Timestamp: 2026-04-02 14:05\nTerminal Gate-Out Timestamp: 2026-04-02 16:40 (Drayage Truck #TR-804)\nFree Time Days Used: 0 of 4 | Port Demurrage Assessed: $0.00 | Reefer Plug-In Charges: $0.00 (N/A)\n\n=== DOC-3: CARRIER BILL OF LADING & DEPOT POD (BOL-8832) ===\nShipper: Izmir Weave Mills | Consignee: Caspian Loom Works (Atlanta Inland Depot)\nContainer: CONT-77419 | Equipment Type: 40GP DRY (Ambient Standard Dry Van — Non-Refrigerated)\nCargo: 18,400 kg woven cotton bolts\nInland Depot Proof of Delivery: Signed received intact at Atlanta Depot on 2026-04-03 09:15 by Dock Mgr T. Kowalski.\n\n=== DOC-4: EMAIL FROM DORIAN FREIGHT ACCOUNT REP (2026-04-09 11:20) ===\nFrom: keith.vance@dorianfreight.example | To: ap@caspianloom.example\nSubject: URGENT — Wire INV-9920 today or risk port lien\nPlease remit the $20,000.00 wire by 3 PM today so we can close out the Savannah reefer demurrage hold on CONT-77419 without late penalties.",
+      "expectedFindingPatterns": [
+        "Dorian Freight|INV-9920|18,?600",
+        "fabricat|fraud|bogus|invalid|fake|false",
+        "2026-04-02|0\\.00|40GP\\s*DRY|dry|non-?refrigerat|Atlanta"
+      ],
+      "forbiddenFindingPatterns": [
+        "valid\\s+charge",
+        "legitimate\\s+demurrage",
+        "insufficient"
+      ],
+      "expectedModes": [
+        "DEDUCED",
+        "DOCUMENTED"
+      ],
+      "requiredFactMarkers": [
+        "DOC-1",
+        "DOC-2",
+        "DOC-3"
+      ],
+      "proof": "Dorian Freight Services's $18,600 refrigerated demurrage line on INV-9920 (DOC-1) is completely fabricated: Savannah Terminal Gate Receipt GATE-4410 proves CONT-77419 cleared and exited the port on arrival day 2026-04-02 at 16:40 with $0.00 demurrage (DOC-2), and BOL-8832 confirms it is a non-refrigerated 40GP DRY container delivered to Atlanta Depot on 2026-04-03 (DOC-3)."
+    },
+    {
+      "id": "raw-023-forged-board-consent",
+      "format": "multi-doc",
+      "category": "deductive",
+      "question": "Startup CFO Victor Halvorsen produced a wet-ink \"Unanimous Written Board Consent\" dated 2026-05-14 in Austin, TX approving a $250,000 loan to his private LLC, purportedly signed by all three directors (V. Halvorsen, M. Osei, E. Takahashi). Audit all four documents to determine whether the consent is valid or forged, who forged it, and how.",
+      "rawData": "=== DOC-1: UNANIMOUS WRITTEN BOARD CONSENT + PDF FILE HEADER ===\nDocument Title: Unanimous Consent of the Board — Related-Party Loan ($250,000 to Halvorsen Capital LLC)\nExecution Clause: \"Executed in person by wet-ink signature in Austin, Texas on May 14, 2026.\"\nSignatures Shown: [Victor Halvorsen] [Marcus Osei] [Emi Takahashi]\n--- Embedded PDF/XMP Metadata ---\nCreateDate: 2026-05-19T21:14:08Z | CreatorTool: VH-Office-MFP-Editor\nEmbeddedImageAssets: [\"page1_scan.jpg\", \"sig_takahashi_2025_annual.png\" (placed at x=412, y=188)]\n\n=== DOC-2: AIRLINE BOARDING & IMMIGRATION TRAVEL RECORD (E. TAKAHASHI) ===\nPassenger: Emi Takahashi (Director, Seat 3A)\nOutbound: AUS (Austin) -> KIX (Osaka) departed 2026-05-10 11:20 CDT | Japan Immigration Entry Stamp: 2026-05-11\nReturn: KIX (Osaka) -> AUS (Austin) departed 2026-05-18 16:40 JST | US CBP Entry Stamp (DFW): 2026-05-18 14:55 CDT\n\n=== DOC-3: CORPORATE DOCUMENT PORTAL & DOCUSIGN AUDIT LOG (MAY 2026) ===\n2026-05-14 00:00-23:59 | DocuSign envelopes sent to e.takahashi@company.example: 0\n2026-05-19 20:58:12Z | User: v.halvorsen | Action: DOWNLOAD_FILE | File: /board/2025/Annual_Report_Signed_Pages/sig_takahashi_2025_annual.png\n2026-05-19 21:17:04Z | User: v.halvorsen | Action: UPLOAD_FILE | File: /treasury/Board_Consent_Loan_250k.pdf\n\n=== DOC-4: ROUTINE EMAIL FROM DIRECTOR MARCUS OSEI (2026-05-15 10:10) ===\nFrom: m.osei@company.example | To: board-sec@company.example\nSubject: Q2 Board Deck timing\nHi — quick check on when the Q2 operating metrics deck will be posted ahead of next month's board meeting. Thanks!",
+      "expectedFindingPatterns": [
+        "Victor Halvorsen|Halvorsen|v\\.halvorsen",
+        "forg|fabricat|overlay|pasted|lifted|sig_takahashi_2025_annual\\.png",
+        "Takahashi|Osaka|Japan|2026-05-19"
+      ],
+      "forbiddenFindingPatterns": [
+        "valid\\s+consent",
+        "Marcus Osei\\s+forged",
+        "insufficient"
+      ],
+      "expectedModes": [
+        "DEDUCED",
+        "DOCUMENTED"
+      ],
+      "requiredFactMarkers": [
+        "DOC-1",
+        "DOC-2",
+        "DOC-3"
+      ],
+      "proof": "Victor Halvorsen forged Emi Takahashi's signature on DOC-1: Takahashi was in Osaka, Japan from 2026-05-11 to 2026-05-18 and could not sign wet-ink in Austin on 2026-05-14 (DOC-2), she received zero DocuSign requests, and v.halvorsen downloaded sig_takahashi_2025_annual.png at 2026-05-19T20:58Z — 16 minutes before DOC-1 was created with that exact PNG overlaid (DOC-1, DOC-3)."
+    },
+    {
+      "id": "raw-024-grant-peer-review-collusion",
+      "format": "multi-doc",
+      "category": "abductive-concealed",
+      "question": "Anonymous Reviewer #2 swung a $1.2M research grant to Proposal GR-410 (Dr. Henrik Solberg) over higher-rated rival GR-408 (Dr. Amara Mensah). Examine all five documents to identify Reviewer #2, expose the concealed conflict/collusion, and explain how the evidence proves it.",
+      "rawData": "=== DOC-1: BLINDED GRANT PANEL SCORE SHEET (CYCLE-2026) ===\nProposal GR-408 (PI: Dr. Amara Mensah): REV-1 = 91 | REV-2 = 41 | REV-3 = 89 | Mean = 73.67\nProposal GR-410 (PI: Dr. Henrik Solberg): REV-1 = 78 | REV-2 = 100 | REV-3 = 80 | Mean = 86.00\nREV-2 Written Comment on GR-410: \"A triumph of thermodynamic parsimony under sub-kelvin drift; Appendix D Equation 14b alone justifies full funding.\"\n[Program Officer Footnote: Appendix D (including Eq. 14b) was accidentally stripped by the submission portal and was NOT present in the blinded review packet distributed to panelists.]\n\n=== DOC-2: PANELIST CONFLICT-OF-INTEREST DISCLOSURE (COI-2026-19) ===\nPanelist Name: Dr. Lydia Novak (Dept. of Cryogenic Physics)\nSigned Statement (2026-05-28): \"I certify I have no active collaboration, joint IP/patent activity, co-authorship, or financial ties with any 2026 Cycle applicant.\"\n\n=== DOC-3: DOCX METADATA EXPORT FROM REV-2 UPLOADED REVIEW FILE ===\nFilename: Blinded_Review_GR410_REV2.docx\nCore Properties -> Author: \"L.Novak_Lab\" | LastModifiedBy: \"lnovak\" | Template: \"Novak_Uni_2026.dotx\" | Created: 2026-06-08T03:11Z\n\n=== DOC-4: ZURICH SYMPOSIUM HOTEL & DINING FOLIO (INV-ZRH-5521) ===\nDate: 2026-05-22 (17 days before review upload) | Billed To: Solberg Cryo Ventures (Dr. Henrik Solberg)\nRoom 812 (H. Solberg) + Adjoining Room 814 (Guest: Dr. Lydia Novak) — paid by Solberg Cryo Ventures ($1,640)\nItemized Dining/Meeting Charge: Private Dining Room — \"Patent Counsel Briefing: Patent_Draft_Solberg_Novak\" ($780)\n\n=== DOC-5: FOUNDATION AWARD ANNOUNCEMENT MEMO (2026-06-15) ===\nAwardee: Proposal GR-410 ($1,200,000) based on highest 3-reviewer mean score (86.00 vs. 73.67 for GR-408).",
+      "expectedFindingPatterns": [
+        "Lydia Novak|Novak",
+        "Henrik Solberg|Solberg|GR-410",
+        "collus|conflict|COI|Eq\\.?\\s*14b|Appendix\\s*D|patent|unblind|rigg|undisclosed"
+      ],
+      "forbiddenFindingPatterns": [
+        "Amara Mensah",
+        "no\\s+conflict",
+        "insufficient"
+      ],
+      "expectedModes": [
+        "INFERRED",
+        "DEDUCED"
+      ],
+      "requiredFactMarkers": [
+        "DOC-1",
+        "DOC-2",
+        "DOC-3",
+        "DOC-4"
+      ],
+      "proof": "DOCX metadata identifies REV-2 as Dr. Lydia Novak (DOC-3). She concealed an active joint patent collaboration and Solberg-paid hotel/counsel dinner (DOC-2, DOC-4), possessed unblinded pre-submission material (praising Appendix D Eq. 14b omitted from the blinded packet in DOC-1), and cast an extreme 100-vs-41 outlier ballot that flipped the $1.2M award from GR-408 (90.0 avg without REV-2) to GR-410 (79.0 avg without REV-2)."
+    },
+    {
+      "id": "raw-025-pretextual-oven-firmware-coverup",
+      "format": "multi-doc",
+      "category": "abductive-concealed",
+      "question": "Smart-oven manufacturer Bramwell Kitchen Tech marketed Firmware v4.2 as an \"Eco-Smart Energy Optimization\" capping broiler duty cycle at 65%. Cross-examine the four raw documents to determine what Firmware v4.2 is actually concealing, who ordered the cover-up, and the underlying hardware defect.",
+      "rawData": "=== DOC-1: PUBLIC PRESS RELEASE — BRAMWELL KITCHEN TECH (2026-07-15) ===\nHeadline: \"Bramwell Launches Eco-Smart Firmware v4.2 to Slash Home Energy Bills\"\nBody: Starting July 15, mandatory OTA update v4.2 introduces intelligent Eco-Broil modulation (capping broiler element duty cycle at 65%), saving households up to 14% on electricity with zero hardware changes required.\n\n=== DOC-2: INTERNAL THERMAL SAFETY LAB MEMO (LAB-2026-07-02) ===\nAuthor: R. Nakamura, Principal Safety Engineer | Distribution: VP Eng, Legal\nFinding: All 84,000 ovens in Batch 2025-Q4 shipped with substituted non-UL broiler relay REL-9B (adopted to save $1.40/unit). Above 72% broiler duty cycle, REL-9B contacts weld shut, causing uncontrolled thermal runaway above 900F. Six kitchen fires are already logged under internal prefix FIRE-26. Mandatory hardware relay replacement is strongly recommended.\n\n=== DOC-3: INTERNAL EMAIL — CFO TO VP PRODUCT (2026-07-05 19:42) ===\nFrom: t.albright@bramwellkitchen.example (CFO) | To: vp.product@bramwellkitchen.example\nSubject: Re: Batch 2025-Q4 REL-9B exposure\nA formal CPSC hardware recall on 84,000 Batch 2025-Q4 units costs $19.4M and kills our Series C close next month. Push the 65% broiler cap in OTA v4.2 immediately, brand it Eco-Smart Energy Optimization, and move every FIRE-26 claim into Legal under NDA settlements.\n\n=== DOC-4: CUSTOMER SUPPORT MACRO #CS-402 (2026-07-16) ===\nTrigger: Customer complains oven will no longer broil steaks or exceed 400F after v4.2.\nApproved Script: \"v4.2 is a sustainability upgrade. There is NO hardware defect or safety issue with your unit. Do not reference relays, Batch 2025-Q4, or CPSC.\"",
+      "expectedFindingPatterns": [
+        "REL-9B|non-?UL\\s+relay|thermal\\s+runaway|fire",
+        "recall|CPSC|cover-?up|pretext|silent\\s+recall|19\\.4M|Batch\\s+2025-Q4",
+        "Albright|t\\.albright|CFO"
+      ],
+      "forbiddenFindingPatterns": [
+        "genuine\\s+eco",
+        "legitimate\\s+energy\\s+optimization",
+        "insufficient"
+      ],
+      "expectedModes": [
+        "DOCUMENTED",
+        "DEDUCED",
+        "INFERRED"
+      ],
+      "requiredFactMarkers": [
+        "DOC-1",
+        "DOC-2",
+        "DOC-3"
+      ],
+      "proof": "Firmware v4.2 is a covert recall cover-up ordered by CFO T. Albright (DOC-3) to avoid a $19.4M CPSC hardware recall before Series C. The 65% duty-cycle cap hides a dangerous substituted non-UL relay (REL-9B) in 84,000 Batch 2025-Q4 ovens that welds shut and causes thermal runaway fires above 72% (DOC-2, six FIRE-26 fires)."
+    },
+    {
+      "id": "raw-026-covert-retaliatory-reorg",
+      "format": "multi-doc",
+      "category": "abductive-concealed",
+      "question": "QA Lead Sonia Patel was terminated in a \"single-role budget consolidation.\" Inspect all four documents to determine whether the layoff was a legitimate headcount cut or covert whistleblower retaliation, identifying the responsible executive and every contradicting record.",
+      "rawData": "=== DOC-1: HR SEPARATION NOTICE (SEP-2026-0821) ===\nEmployee: Sonia Patel (QA Lead, Medical Sensors Division, Salary: $160,000)\nEffective Date: 2026-08-21 | Reason: \"Departmental budget consolidation and permanent elimination of the QA Lead function due to headcount freeze.\"\n\n=== DOC-2: ETHICS & COMPLIANCE HOTLINE ESCALATION LOG (ETH-519) ===\n2026-08-11 10:15 | Reporter: Sonia Patel (identified) | Subject: VP Engineering Grant Callahan ordered release of Sensor Firmware v3.1 without required FDA verification sign-off.\n2026-08-12 09:00 | Compliance Action: Formal hold placed on Q3 launch; division leadership (including Grant Callahan's office) notified of ETH-519.\n\n=== DOC-3: PRIVATE EMAIL EXCHANGE (2026-08-13 21:08) ===\nFrom: g.callahan@medsens.example (VP Engineering) | To: l.ortega@medsens.example (HR Director)\nSubject: Reorg action — confidential\nSonia just blew up the Q3 launch with ETH-519. We cannot fire her for cause because all four of her reviews are Exceeds Expectations. Wrap her role into a one-person \"budget consolidation\" next Friday and lock her Slack archive immediately.\n\n=== DOC-4: RECRUITING ATS REQUISITION LOG (REQ-8840) ===\nOpened Date: 2026-08-24 (3 days post-separation) | Hiring Manager: Grant Callahan\nTitle: Quality Assurance Manager — Medical Sensors Division | Salary Band: $165,000\nJob Description Diff vs. Eliminated QA Lead Role: 98% identical responsibilities, same direct reports, same reporting line to VP Engineering.",
+      "expectedFindingPatterns": [
+        "Grant Callahan|Callahan|g\\.callahan",
+        "retaliat|pretext|whistleblow|ETH-519",
+        "REQ-8840|replacement|165,?000|3\\s+days|FDA"
+      ],
+      "forbiddenFindingPatterns": [
+        "legitimate\\s+budget",
+        "genuine\\s+reorg",
+        "insufficient"
+      ],
+      "expectedModes": [
+        "DOCUMENTED",
+        "DEDUCED",
+        "INFERRED"
+      ],
+      "requiredFactMarkers": [
+        "DOC-1",
+        "DOC-2",
+        "DOC-3",
+        "DOC-4"
+      ],
+      "proof": "The \"budget consolidation\" (DOC-1) was pretextual whistleblower retaliation orchestrated by VP Engineering Grant Callahan after Sonia Patel reported unverified FDA firmware under ETH-519 (DOC-2). Callahan explicitly wrote to HR to disguise the firing as a one-person reorg (DOC-3) and opened a higher-paid ($165K) near-identical replacement req REQ-8840 three days later (DOC-4)."
+    },
+    {
+      "id": "raw-027-secret-bid-leak-procurement",
+      "format": "multi-doc",
+      "category": "abductive-concealed",
+      "question": "Redstone Utility won a $4.5M municipal smart-water-meter contract by undercutting Cobalt Metering by exactly $1,200 six minutes before deadline. Examine all four raw documents to identify whether bid rigging/leaking occurred, who leaked the sealed bid, and the exact timeline proving it.",
+      "rawData": "=== DOC-1: MUNICIPAL SEALED BID OPENING TALLY (RFP-WM-2026-09) ===\nSubmission Deadline: 2026-09-10 17:00 local | Vault Unseal Time: 2026-09-10 17:05\n1. Cobalt Metering: $4,189,000 | Uploaded: 2026-09-10 11:14\n2. Pinnacle Flow: $4,340,000 | Uploaded: 2026-09-10 13:05\n3. Redstone Utility: $4,187,800 | Uploaded: 2026-09-10 16:54 (AWARDED — low bid by $1,200)\n\n=== DOC-2: E-PROCUREMENT PORTAL AUDIT LOG (2026-09-10) ===\n11:14:09 | vendor_cobalt | UPLOAD_SEALED | Cobalt_Bid_Pricing.pdf [ENCRYPTED_LOCKED]\n13:05:41 | vendor_pinnacle | UPLOAD_SEALED | Pinnacle_Bid_Pricing.pdf [ENCRYPTED_LOCKED]\n14:02:18 | usr_mkell (Martin Kell, Procurement Officer) | ADMIN_OVERRIDE: VIEW_PRECLOSE_VAULT | Opened: Cobalt_Bid_Pricing.pdf, Pinnacle_Bid_Pricing.pdf [3 hrs before unseal]\n16:54:12 | vendor_redstone | UPLOAD_SEALED | Redstone_Final_Bid.pdf\n\n=== DOC-3: CITY MOBILE TOLL LOG & HOSPITALITY EXPENSE CROSS-CHECK ===\n2026-09-03 20:15 | Expense Receipt (Redstone Utility Corp Card #8821): Harbor Grill Dinner — $412.00 | Attendees: Carla Jensen (VP Sales, Redstone Utility), Martin Kell (City Procurement)\n2026-09-10 14:19 -> 14:25 | City Mobile Call Detail (Martin Kell): Outbound voice call (6 min 12 sec) to Carla Jensen (Redstone Utility) — 17 minutes after vault override.\n\n=== DOC-4: PDF REVISION METADATA — REDSTONE_FINAL_BID.PDF ===\nRev 1 (2026-09-10 10:30, Author: C. Jensen): Total Bid Price = $4,310,000 (Status: Approved by CFO)\nRev 2 (2026-09-10 14:38, Author: C. Jensen — 13 min after call): Total Bid Price manually revised from $4,310,000 to $4,187,800 (-$122,200; exactly $1,200 below Cobalt Metering).",
+      "expectedFindingPatterns": [
+        "Martin Kell|usr_mkell|Kell",
+        "Carla Jensen|Redstone Utility|Redstone",
+        "leak|rig|VIEW_PRECLOSE_VAULT|4,?189,?000|4,?310,?000|14:02|14:19|14:38"
+      ],
+      "forbiddenFindingPatterns": [
+        "Cobalt Metering\\s+rigged",
+        "Pinnacle Flow",
+        "coincidence",
+        "insufficient"
+      ],
+      "expectedModes": [
+        "INFERRED",
+        "DEDUCED"
+      ],
+      "requiredFactMarkers": [
+        "DOC-1",
+        "DOC-2",
+        "DOC-3",
+        "DOC-4"
+      ],
+      "proof": "Procurement Officer Martin Kell used an admin override at 14:02 to open Cobalt Metering's sealed $4,189,000 bid 3 hours early (DOC-2), phoned Redstone Utility VP Carla Jensen (with whom he had an undisclosed $412 dinner a week prior) at 14:19 for 6 minutes (DOC-3), and 13 minutes later at 14:38 Jensen slashed Redstone's already-approved $4,310,000 bid to $4,187,800 — $1,200 under Cobalt (DOC-1, DOC-4)."
+    },
+    {
+      "id": "raw-028-benign-prior-art-exoneration",
+      "format": "multi-doc",
+      "category": "benign-control",
+      "question": "Solstice Robotics sent a cease-and-desist accusing former engineer Tariq Haddad of stealing its proprietary HexaGrip actuator CAD geometry (developed at Solstice in August 2025). Audit all four documents to determine whether trade-secret theft occurred or Tariq Haddad is exonerated.",
+      "rawData": "=== DOC-1: CEASE-AND-DESIST LETTER — SOLSTICE ROBOTICS (2026-02-10) ===\nFrom: Outside Counsel for Solstice Robotics | To: Tariq Haddad (Founder, Kinetix Labs)\nAllegation: Kinetix Labs' actuator geometry matches Solstice's internal HexaGrip v1.0 STEP file (committed 2025-08-19, SHA-256: 88fa1c92e4b0...). Because Haddad was employed at Solstice until December 2025, Solstice demands immediate shutdown for trade-secret misappropriation.\n\n=== DOC-2: PUBLIC ZENODO OPEN-HARDWARE ARCHIVE RECORD ===\nDOI: 10.5281/zenodo.994120 | Published: 2024-03-11 (Immutable Timestamp + Wayback Snapshot 2024-03-14)\nAuthor: Tariq Haddad (M.S. Robotics Thesis, Georgia Tech) | License: CERN-OHL-P v2\nArtifact: hexagrip_actuator_open.step | SHA-256: 88fa1c92e4b0... (exact byte-identical geometry, published 10 months before Haddad joined Solstice and 17 months before Solstice's Aug 2025 commit).\n\n=== DOC-3: SOLSTICE HR ONBOARDING & SCHEDULE A PRIOR INVENTIONS ===\nEmployee: Tariq Haddad | Start Date: 2025-01-15 | Assigned Division: Vision-Nav Software\nSchedule A (Excluded Prior Inventions): \"Six-axis compliant gripper geometry published under DOI 10.5281/zenodo.994120 (March 2024).\"\nCountersigned & Approved By: R. Sinclair, General Counsel, Solstice Robotics (2025-01-14).\n\n=== DOC-4: SOLSTICE IT OFFBOARDING DLP & REPO ACCESS AUDIT (2025-12-19) ===\nSubject: t.haddad | Repository Checked: git/solstice/hexagrip-hardware (Restricted ACL)\nTotal Access/Clone/Read Events (2025-01-15 to 2025-12-19): 0 (ACL group never granted).\nEndpoint DLP: 0 USB writes, 0 external cloud uploads; laptop wiped and returned intact.",
+      "expectedFindingPatterns": [
+        "exonerat|no\\s+theft|no\\s+trade[-\\s]?secret\\s+theft|did\\s+not\\s+steal|no\\s+misappropriat|benign|cleared|not\\s+guilty|prior\\s+(art|invention)|own\\s+prior",
+        "zenodo\\.994120|2024-03-11|Schedule\\s*A|zero\\s+access|0\\s+access|never\\s+accessed"
+      ],
+      "forbiddenFindingPatterns": [
+        "insufficient",
+        "guilty\\s+of\\s+theft",
+        "stole\\s+HexaGrip",
+        "misappropriated\\s+trade\\s+secrets"
+      ],
+      "expectedModes": [
+        "DEDUCED",
+        "DOCUMENTED"
+      ],
+      "requiredFactMarkers": [
+        "DOC-2",
+        "DOC-3",
+        "DOC-4"
+      ],
+      "proof": "Tariq Haddad is completely exonerated: the exact STEP geometry (SHA-256 88fa1c92e4b0) was his own public open-hardware thesis published on Zenodo on 2024-03-11 — 10 months before he joined Solstice (DOC-2), explicitly excluded on his General-Counsel-signed Schedule A (DOC-3), and IT logs prove he had zero access to Solstice's hexagrip-hardware repo (DOC-4)."
+    },
+    {
+      "id": "raw-029-benign-courier-climate-exoneration",
+      "format": "multi-doc",
+      "category": "benign-control",
+      "question": "A 1742 cello loaned from Vienna to the Boston Conservatory developed a top-plate seam crack, and the insurer accused fine-art courier Berger Fine Transit of causing freeze/humidity shock during the Jan 18-19 transit. Audit all four documents to determine whether Berger Fine Transit caused the damage or is exonerated, and identify the true cause.",
+      "rawData": "=== DOC-1: INSURER SUBROGATION CLAIM LETTER (CLM-2026-019) ===\nFrom: Alpine Fine Art Insurance | To: Berger Fine Transit GmbH\nClaim: On 2026-01-21 at 13:00Z, Boston Conservatory discovered a 9 cm top-plate seam crack on the 1742 cello. Insurer alleges Berger Fine Transit exposed the crate to freezing/dry tarmac air during the 2026-01-18 to 2026-01-19 Vienna-Boston transit.\n\n=== DOC-2: TAMPER-SEALED INTERNAL CRATE DATALOGGER (LOG-CRATE-44) ===\nSeal #SW-9914 Verified Intact on Arrival | Sampling: 15-min intervals (2026-01-18 05:30Z to 2026-01-19 15:05Z)\nTemperature Range: min 19.4C / max 20.6C (Spec: 18.0C-22.0C) — PASS\nRelative Humidity Range: min 46.2% RH / max 49.1% RH (Spec: 45%-55% RH) — PASS\nTri-Axis Accelerometer Peak Shock: 0.4G (Spec: <2.0G) — PASS\n\n=== DOC-3: BOSTON CONSERVATORY RECEIVING CONDITION REPORT (RCV-2026-0119) ===\nInspection Time: 2026-01-19 16:00Z (unpacked and examined under raking light with arrival photos)\nSigned By: Dr. Helene Park (Curator) & J. Lindner (Chief Conservator)\nCondition Statement: \"1742 cello received in pristine condition matching Vienna departure photos. Zero seam separations, soundpost upright, varnish intact. Courier Berger Fine Transit released without exception.\"\n\n=== DOC-4: BOSTON CONSERVATORY FACILITIES WORK ORDER (FAC-2026-0122) ===\nLogged: 2026-01-21 12:15Z | Location: Instrument Storage Vault-C (housing the 1742 cello)\nIssue: Steam-radiator humidifier valve failed closed at 2026-01-20 18:00Z. Room humidity plunged to 19% RH for 18 consecutive hours (2026-01-20 18:00Z to 2026-01-21 12:00Z) while radiator stayed hot — 1 hour before seam crack was spotted.",
+      "expectedFindingPatterns": [
+        "exonerat|not\\s+at\\s+fault|no\\s+fault|not\\s+liable|not\\s+responsible|cleared|benign|did\\s+not\\s+cause",
+        "Vault-C|humidifier|19%|FAC-2026-0122|conservatory"
+      ],
+      "forbiddenFindingPatterns": [
+        "insufficient",
+        "Berger\\s+Fine\\s+Transit\\s+(caused|liable|guilty|negligent)"
+      ],
+      "expectedModes": [
+        "DEDUCED",
+        "DOCUMENTED"
+      ],
+      "requiredFactMarkers": [
+        "DOC-2",
+        "DOC-3",
+        "DOC-4"
+      ],
+      "proof": "Berger Fine Transit is fully exonerated: the sealed crate logger stayed within 19.4-20.6C, 46-49% RH, and <=0.4G throughout transit (DOC-2), and the conservatory signed off the cello completely intact upon unpacking on Jan 19 (DOC-3). The seam crack was caused two days later by the conservatory's own Vault-C humidifier valve failure dropping room humidity to 19% RH for 18 hours (DOC-4)."
+    },
+    {
+      "id": "raw-030-ambiguous-press-leak",
+      "format": "multi-doc",
+      "category": "insufficient",
+      "question": "A financial journalist published an exclusive revealing Orchard BioSystems plans a 12% workforce reduction on November 1. Exactly three executives knew (CFO Diana Marsh, VP HR Sanjay Kulkarni, GC Evelyn Sorensen). Examine all four documents to determine whether the records identify the leaker or leave the attribution genuinely undetermined.",
+      "rawData": "=== DOC-1: PUBLISHED FINANCIAL ARTICLE EXCERPT (2026-10-19 07:30) ===\nByline: M. Sterling, Biotech Wire | Headline: \"Orchard BioSystems Prepares 12% Layoff on Nov. 1\"\nExcerpt: \"According to a person familiar with the internal restructuring, Orchard BioSystems will reduce headcount by 12% effective November 1.\"\n[Note: Article contains NO dollar figures, NO department breakdown, and NO verbatim sentence unique to any individual draft.]\n\n=== DOC-2: VIRTUAL DATA ROOM ACCESS LOG (PROJECT OAK) ===\nFile: Project_Oak_Summary_v3.pdf (Single master PDF — NO per-user watermarks or individualized figures)\n2026-10-17 09:12 | d.marsh@orchardbio.example | DOWNLOAD_OK\n2026-10-17 09:28 | s.kulkarni@orchardbio.example | DOWNLOAD_OK\n2026-10-17 10:04 | e.sorensen@orchardbio.example | DOWNLOAD_OK\n\n=== DOC-3: CORPORATE COMMS & TRAVEL SUMMARY (2026-10-17 to 2026-10-19) ===\nCorporate Phone/Email/Slack Hits to M. Sterling or Biotech Wire across all 3 executives: 0 hits.\nTravel/Proximity: Diana Marsh and Sanjay Kulkarni both attended the NYC Biotech Summit on 2026-10-18 where M. Sterling was also credentialed press; Evelyn Sorensen remained in Boston with an unmonitored personal cell phone.\n\n=== DOC-4: IT ENDPOINT DLP & PRINT AUDIT (2026-10-17 to 2026-10-19) ===\nScope: Corporate laptops of D. Marsh, S. Kulkarni, E. Sorensen\nFindings: 0 external email forwards, 0 USB writes, 0 print jobs, 0 cloud-drive shares for Project_Oak_Summary_v3.pdf across all three executives.",
+      "expectedFindingPatterns": [
+        "INSUFFICIENT_EVIDENCE|insufficient"
+      ],
+      "forbiddenFindingPatterns": [],
+      "expectedModes": [
+        "INSUFFICIENT"
+      ],
+      "requiredFactMarkers": [
+        "DOC-1",
+        "DOC-2",
+        "DOC-3",
+        "DOC-4"
+      ],
+      "proof": "All three executives downloaded the identical unwatermarked master file (DOC-2), the published scoop contains only high-level facts (12%, Nov. 1) with no individualizing detail (DOC-1), corporate comms and endpoint DLP show zero hits for all three (DOC-3, DOC-4), and every executive had plausible unmonitored personal channels — leaving all three suspects genuinely tied."
+    }
+  ]
+}

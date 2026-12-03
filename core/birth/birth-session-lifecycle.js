@@ -64,6 +64,7 @@ export async function recordReturn(session, stageNumber, reason, llmResponse) {
   // override → data root (packaged) → in-repo registry (dev).
   const target = returnedPath();
   try {
+    await fs.mkdir(dirname(target), { recursive: true });
     let exists = true;
     try { await fs.access(target); } catch { exists = false; }
     if (!exists) await fs.writeFile(target, RETURNED_HEADER);

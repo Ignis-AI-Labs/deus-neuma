@@ -1,0 +1,59 @@
+{
+  "title": "Trend (tall)",
+  "use": "the figure and its line for a phone feed (TikTok)",
+  "size": {
+    "width": 1080,
+    "height": 1920
+  },
+  "fields": {
+    "eyebrow": {
+      "required": true,
+      "max": 24,
+      "label": "the tag plate: what this card is about, in capitals (RESULTS, BENCHMARK, RELEASE 0.2)"
+    },
+    "source": {
+      "required": true,
+      "max": 52,
+      "label": "where the figures come from: the run, the file, the page. A card with a number and no source is not posted"
+    },
+    "asOf": {
+      "required": true,
+      "max": 24,
+      "label": "the moment the figures were true"
+    },
+    "headline": {
+      "required": true,
+      "max": 15,
+      "label": "what is being measured"
+    },
+    "value": {
+      "required": true,
+      "max": 7,
+      "label": "the figure as it stands now, already formatted"
+    },
+    "delta": {
+      "required": true,
+      "max": 24,
+      "label": "the change, said plainly"
+    },
+    "unit": {
+      "required": true,
+      "max": 32,
+      "label": "what the figure counts"
+    },
+    "series": {
+      "required": true,
+      "label": "the line: {\"points\": [n, ...] in order of time, 2 to 24, \"from\": \"…\", \"to\": \"…\"}",
+      "chart": {
+        "kind": "line",
+        "x": 78,
+        "y": 920,
+        "width": 924,
+        "height": 450,
+        "max": 24,
+        "labelMax": 14,
+        "fontSize": 26
+      }
+    }
+  }
+}

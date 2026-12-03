@@ -49,7 +49,7 @@ export const findProtocolViolations = (files, rules) => {
       const extHit = exts && exts.some((e) => f.relFile.toLowerCase().endsWith(e));
       let tokenHit = false;
       if (re && !extHit) {
-        if (!masked.has(f.relFile)) masked.set(f.relFile, maskNonCode(f.text || ''));
+        if (!masked.has(f.relFile)) masked.set(f.relFile, f.masked ?? maskNonCode(f.text || '')); // the scan's own mask when it has one
         tokenHit = re.test(masked.get(f.relFile));
       }
       if (!extHit && !tokenHit) continue;

@@ -7,18 +7,21 @@
 // signatures and the
 // non-secret status marker — never the key.
 
-const { ipcMain, BrowserWindow } = require('electron');
+const { ipcMain, BrowserWindow, dialog } = require('electron');
 const { AsyncLocalStorage } = require('node:async_hooks');
 const path = require('node:path');
 const { ethers } = require('ethers');
 const { createWalletService } = require('./wallet-service.cjs');
+const { writeFileAtomic } = require('../key-lock/atomic-file.cjs');
 const { createLedgerService } = require('./ledger-service.cjs');
 const { osKeySeal } = require('./os-keyseal.cjs');
 const { createRpcStore, maskRpcUrl } = require('./rpc-store.cjs');
 const { validateRpcUrl } = require('./rpc-url.cjs');
 const { pickPersonalSignMessage, parseTypedData, isReadMethod, toChainIdHex } = require('./eip1193-helpers.cjs');
 const { createConfirmWindow } = require('./confirm-window.cjs');
-const { buildSignConfirmView, buildGateView } = require('./confirm-view.cjs');
+const { buildSignConfirmView } = require('./confirm-view.cjs');
+const { gateDialog, secretGate } = require('./trusted-gate.cjs');
+const { walletRevealDoors } = require('./reveal-doors.cjs');
 const { NETWORKS, createNetworkStore } = require('./networks.cjs');
 const { fromDesk } = require('../desk-links.cjs');
 
@@ -40,11 +43,6 @@ const callCtx = new AsyncLocalStorage();
 // pure buildSignConfirmView (confirm-view.cjs), proven by real tests.
 const makeNativeConfirm = (getWindow) => (req) => createConfirmWindow(getWindow(), buildSignConfirmView(req));
 
-// impure — a stern gate for irreversible actions (reveal/delete/reroute RPC),
-// through the same trusted window. Destructive gates pass tone:'alert' so the
-// window lights the theatrical alert register.
-const gateDialog = (getWindow, spec) => createConfirmWindow(getWindow(), buildGateView(spec));
-
 // impure — lazily build + cache the RPC provider for the SELECTED network. The
 // witness's custom RPC (a secret held by rpcStore) wins when set; otherwise the
 // selected network's public endpoint is used. Reads AND the embedded wallet's
@@ -65,10 +63,11 @@ const makeRpcGetter = (rpcStore, networkStore) => {
 
 /**
  * Register the wallet IPC handlers and wire the main-process wallet service.
- * @param {{getWindow: () => object, userDataPath: string}} deps
+ * @param {{getWindow: () => object, userDataPath: string, getOrigin: () => string}} deps
  * @returns {() => void} an unregister function
  */
-const registerWalletIpc = ({ getWindow, userDataPath, getOrigin = null }) => {
+const registerWalletIpc = ({ getWindow, userDataPath, getOrigin }) => {
+  if (typeof getOrigin !== 'function') throw new Error('wallet IPC requires the desk origin resolver');
   const walletDir = path.join(userDataPath, 'wallet');
   const rpcStore = createRpcStore({ walletDir, outerSeal: osKeySeal });
   const networkStore = createNetworkStore({ walletDir });
@@ -102,6 +101,8 @@ const registerWalletIpc = ({ getWindow, userDataPath, getOrigin = null }) => {
       }
     },
   });
+
+  const reveals = walletRevealDoors({ service, gate: secretGate(resolveWindow) });
 
   // Ledger medium — a pure relay to the hardware device. No key material ever
   // enters this process (see ledger-service.cjs); it only reads public addresses.
@@ -137,40 +138,35 @@ const registerWalletIpc = ({ getWindow, userDataPath, getOrigin = null }) => {
     'wallet:status': () => service.status(),
     'wallet:list': () => service.list(),
     'wallet:assessPassword': (_e, pw) => service.assessPassword(pw),
-    'wallet:create': (_e, password) => service.create(password),
     'wallet:importMnemonic': (_e, phrase, password) => service.importMnemonic(phrase, password),
     'wallet:importPrivateKey': (_e, pk, password) => service.importPrivateKey(pk, password),
+    'wallet:importKeystore': (_e, keystoreJson, password) => service.importKeystore(keystoreJson, password),
+    'wallet:exportKeystore': async (_e, id, walletPassword, filePassword) => {
+      const json = await service.exportKeystore(id, walletPassword, filePassword);
+      const stamp = new Date().toISOString().slice(0, 10);
+      const { canceled, filePath } = await dialog.showSaveDialog(resolveWindow(), {
+        title: 'Save encrypted wallet backup',
+        defaultPath: `deus-neuma-wallet-backup-${stamp}-${Date.now()}.json`,
+        filters: [{ name: 'Wallet Backup (JSON)', extensions: ['json'] }],
+      });
+      if (canceled || !filePath) return { ok: false, cancelled: true };
+      writeFileAtomic(filePath, json, { mode: 0o600 });
+      return { ok: true, saved: true };
+    },
     'wallet:select': (_e, id) => service.select(id),
     'wallet:unlock': (_e, id, password, remember) => service.unlock(id, password, remember),
     'wallet:tryRemembered': () => service.tryRememberedUnlock(),
     'wallet:canKeepMadeKey': () => service.canKeepMadeKey(),
-    'wallet:createForMe': () => service.createForMe(),
-    'wallet:revealMade': async (_e, id) => {
-      const ok = await gateDialog(resolveWindow, {
-        message: 'Reveal your recovery phrase?',
-        detail:
-          'Anyone who sees these 24 words controls this wallet and its funds. Make sure no one is watching your screen — including screen share or recording.',
-        confirmLabel: 'Reveal',
-        tone: 'alert',
-      });
-      if (!ok) throw new Error('Reveal cancelled.');
-      return service.revealMadeMnemonic(id);
-    },
+    // Creation with the phrase shown in the trusted window and never returned (reveal-doors.cjs, P6-10).
+    'wallet:createShown': (_e, password) => reveals.create(password),
+    'wallet:createForMeShown': () => reveals.createForMe(),
+    // The secret is shown in the trusted window and never returned to the page (reveal-doors.cjs).
+    'wallet:revealMade': (_e, id) => reveals.revealMade(id),
     'wallet:lock': () => {
       service.lock();
       return { unlocked: false };
     },
-    'wallet:reveal': async (_e, id, password) => {
-      const ok = await gateDialog(resolveWindow, {
-        message: 'Reveal your recovery phrase?',
-        detail:
-          'Anyone who sees these 24 words controls this wallet and its funds. Make sure no one is watching your screen — including screen share or recording.',
-        confirmLabel: 'Reveal',
-        tone: 'alert',
-      });
-      if (!ok) throw new Error('Reveal cancelled.');
-      return service.revealMnemonic(id, password);
-    },
+    'wallet:reveal': (_e, id, password) => reveals.reveal(id, password),
     'wallet:remove': async (_e, id, password) => {
       const ok = await gateDialog(resolveWindow, {
         message: 'Delete this wallet from this device?',
@@ -178,6 +174,7 @@ const registerWalletIpc = ({ getWindow, userDataPath, getOrigin = null }) => {
           'This removes the encrypted vault from this machine. If you have not saved your recovery phrase, the wallet and any funds in it are gone forever.',
         confirmLabel: 'Delete',
         tone: 'alert',
+        armMs: 1500,
       });
       if (!ok) throw new Error('Deletion cancelled.');
       return service.remove(id, password);
@@ -197,6 +194,7 @@ const registerWalletIpc = ({ getWindow, userDataPath, getOrigin = null }) => {
         message: 'Route this wallet through a custom RPC?',
         detail: `All balance reads and your transaction broadcasts will go through:\n\n${maskRpcUrl(v.url)}\n\nThis endpoint can see and order your transactions, and must serve ${net.label} (chain ${net.chainId}). Only set it if you trust it.`,
         confirmLabel: 'Set RPC',
+        armMs: 1500,
       });
       if (!ok) return { ok: false, error: 'Cancelled.' };
       return rpcStore.set(v.url); // re-validated inside set() — deliberate defense-in-depth on the secret-writing path
@@ -221,6 +219,7 @@ const registerWalletIpc = ({ getWindow, userDataPath, getOrigin = null }) => {
           : `Reads, broadcasts, and signatures will target ${target.label} (chain ${target.chainId}) — the REAL network. Transactions here move real value.`,
         confirmLabel: `Use ${target.label}`,
         tone: target.testnet ? undefined : 'alert',
+        armMs: 1500,
       });
       if (!ok) return { ok: false, error: 'Cancelled.' };
       return networkStore.set(key);
@@ -230,6 +229,7 @@ const registerWalletIpc = ({ getWindow, userDataPath, getOrigin = null }) => {
         message: 'Switch back to the public RPC?',
         detail: 'This removes your custom RPC. Reads and broadcasts will use the public endpoint — without your MEV protection.',
         confirmLabel: 'Use Public RPC',
+        armMs: 1500,
       });
       if (!ok) return { ok: false, error: 'Cancelled.' };
       return rpcStore.clear();
@@ -249,7 +249,7 @@ const registerWalletIpc = ({ getWindow, userDataPath, getOrigin = null }) => {
   // audit 2026-10-28 M-07). The confirm and unlock windows keep their own sender checks.
   for (const [channel, fn] of Object.entries(handlers)) {
     ipcMain.handle(channel, (event, ...args) => {
-      if (getOrigin && !fromDesk(event, getOrigin())) throw new Error(`${channel} refused: not the desk`);
+      if (!fromDesk(event, getOrigin())) throw new Error(`${channel} refused: not the desk`);
       return callCtx.run({ sender: event.sender }, () => fn(event, ...args));
     });
   }

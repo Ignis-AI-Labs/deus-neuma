@@ -50,16 +50,19 @@ export const ceremonyAt = (events, t) => {
   const wrote = {};
   let complete = null;
   let ended = null;
-  const enter = (e) => {
+  const enter = (e, resetIfDone = false) => {
     const s = stages[e.stage];
-    if (s.start === null) s.start = e.at;
+    if (s.start === null || (resetIfDone && s.end !== null)) {
+      s.start = e.at;
+      s.end = null;
+    }
     stage = Math.max(stage, e.stage);
     return s;
   };
   for (const e of events) {
     if (e.at > t) break;
     const staged = Number.isInteger(e.stage) && e.stage >= 0 && e.stage < STAGES;
-    if (e.type === 'birth:stage_prompt' && staged) enter(e);
+    if (e.type === 'birth:stage_prompt' && staged) enter(e, true);
     else if (e.type === 'birth:stream' && staged) {
       enter(e).chunks += 1;
       chunks += 1;

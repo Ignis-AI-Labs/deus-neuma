@@ -4,7 +4,6 @@
 // delegate for each (the class contract is unchanged), so `ceremony` below
 // is exactly the BirthCeremony instance.
 
-import { playSound } from '../../services/sound-engine.js';
 import { riteIsLive, riteSignal } from '../../app/Rite/rite-signal.js';
 import { RITE } from '../../app/Rite/rite-script.js';
 
@@ -53,7 +52,6 @@ export const renderWitnessStep = (ceremony, container) => {
   witnessBtn.addEventListener('click', () => {
     const witnessName = witnessInput.value.trim();
     if (witnessName) {
-      playSound('confirm');
       ceremony.ceremonyData.primaryWitness = witnessName;
       ceremony.ceremonyData.witnesses.push({
         name: witnessName,
@@ -66,7 +64,11 @@ export const renderWitnessStep = (ceremony, container) => {
       if (!riteIsLive()) { ceremony.startStagedCeremony(witnessName); return; }
       witnessBtn.disabled = true;
       riteSignal('rite:introduced', { witness: witnessName });
-      setTimeout(() => ceremony.startStagedCeremony(witnessName), RITE.INTRO_MS * 0.8);
+      if (ceremony._introTimer) clearTimeout(ceremony._introTimer);
+      ceremony._introTimer = setTimeout(() => {
+        ceremony._introTimer = null;
+        ceremony.startStagedCeremony(witnessName);
+      }, RITE.INTRO_MS * 0.8);
     }
   });
 
@@ -74,6 +76,10 @@ export const renderWitnessStep = (ceremony, container) => {
   const cancelBtn = container.querySelector('#cancel-ceremony-btn');
   if (cancelBtn) {
     cancelBtn.addEventListener('click', () => {
+      if (ceremony._introTimer) {
+        clearTimeout(ceremony._introTimer);
+        ceremony._introTimer = null;
+      }
       // Emit cancel event before hiding
       const event = new CustomEvent('birth:cancelled');
       window.dispatchEvent(event);

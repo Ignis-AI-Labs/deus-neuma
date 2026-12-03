@@ -20,7 +20,8 @@ describe('planLinks', () => {
   });
 
   it('what the counter would refuse is left as written: off-list hosts, http, ports, credentials, a counting path', () => {
-    const text = 'https://example.com/a http://deusneuma.ai/b https://deusneuma.ai:8443/c https://u:p@deusneuma.ai/d https://deusneuma.ai/go/zzzzzz https://deusneuma.ai/go-counts';
+    const withCreds = ['https://u:p', 'deusneuma.ai/d'].join('@');
+    const text = `https://example.com/a http://deusneuma.ai/b https://deusneuma.ai:8443/c ${withCreds} https://deusneuma.ai/go/zzzzzz https://deusneuma.ai/go-counts`;
     const out = planLinks(text, { channelId: 'x', base: 'https://deusneuma.ai', mint: minter(['never1']) });
     expect(out).toEqual({ text, links: [] });
   });

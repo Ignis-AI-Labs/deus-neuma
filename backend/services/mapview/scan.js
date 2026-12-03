@@ -6,7 +6,8 @@
 import { promises as fs } from 'fs';
 import { createHash } from 'crypto';
 import path from 'path';
-import { CODE_EXT, extractFile } from './extract.js';
+import { CODE_EXT, extractFile, extractUsage } from './extract.js';
+import { maskNonCode } from './mask.js';
 import { buildGraph } from './graph.js';
 import { buildFindings } from './findings.js';
 import { annotateConfirmations } from './confirm.js';
@@ -199,8 +200,11 @@ export const scanArchitecture = async (root, opts = {}) => {
     // the two must agree or the map reports violations the gate cannot see.
     const split = text.split('\n');
     fileSizes[relFile] = text.endsWith('\n') ? split.length - 1 : split.length;
-    const entry = { relFile, text, record: extractFile(relFile, text, abs, absRoot, { aliases }) };
-    if (isTest && !opts.includeTests) usageFiles.push(entry);
+    const usageOnly = isTest && !opts.includeTests;
+    // One mask per file, shared by the extractor and the protocol rules (protocol.js), which masked it again.
+    const masked = maskNonCode(text);
+    const entry = { relFile, text, masked, record: usageOnly ? extractUsage(text, abs, absRoot, { aliases, masked }) : extractFile(relFile, text, abs, absRoot, { aliases, masked }) };
+    if (usageOnly) usageFiles.push(entry);
     else files.push(entry);
   }
   const graph = buildGraph(files, {

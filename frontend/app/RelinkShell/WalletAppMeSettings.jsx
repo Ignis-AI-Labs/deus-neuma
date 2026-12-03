@@ -54,8 +54,8 @@ const NetworkSection = () => {
         {net.network.testnet ? <span className="wal-testnet-badge label-data"> · TESTNET</span> : null}
       </h3>
       <p className="wal-note">
-        Reads, broadcasts, and signatures all target this chain. Base is home;
-        the testnet exists for rehearsing against the Sepolia contracts —
+        Reads, broadcasts, and signatures all target this chain. Ethereum is home;
+        Base serves Umbrae liquidity, and the Sepolia testnets exist for rehearsal —
         testnet funds have no real value.
       </p>
       <div className="wal-form">
@@ -156,11 +156,11 @@ const RpcSection = () => {
 
   return (
     <section className="wal-sec">
-      <h3 className="wal-h label-data">BASE RPC</h3>
+      <h3 className="wal-h label-data">CUSTOM RPC</h3>
       <p className="wal-note">
-        Your balance, tokens, and sends all read through this Base RPC. Paste your own
-        (e.g. Alchemy) for full token discovery and MEV protection — otherwise a public
-        Base node is used.{' '}
+        Your balance, tokens, and sends read through this RPC for the selected network.
+        Paste your own (e.g. Alchemy) for full token discovery and MEV protection —
+        otherwise the selected network&apos;s public node is used.{' '}
         {status?.browser
           ? 'In this browser it is saved to local storage (readable by this site) — the desktop app stores it in your OS keychain.'
           : 'Your URL is stored in your OS keychain and never leaves this machine.'}

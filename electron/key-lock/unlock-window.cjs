@@ -17,15 +17,24 @@ const askRecoveryCode = (tryCode) => new Promise((resolve) => {
     title: 'DEUS NEUMA — LOCKED', autoHideMenuBar: true, show: false,
     webPreferences: {
       preload: path.join(__dirname, 'unlock-preload.cjs'),
-      contextIsolation: true, sandbox: true, nodeIntegration: false,
+      contextIsolation: true, sandbox: true, nodeIntegration: false, webviewTag: false,
     },
   });
+  win.setMenu(null);
+  win.setContentProtection(true);
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event) => event.preventDefault());
+  win.webContents.on('will-redirect', (event) => event.preventDefault());
   let done = false;
+  const onQuit = (event) => {
+    if (event.sender !== win.webContents) return;
+    finish(null);
+  };
   const finish = (result) => {
     if (done) return;
     done = true;
     ipcMain.removeHandler('keyLock:unlock');
-    ipcMain.removeAllListeners('keyLock:quit');
+    ipcMain.removeListener('keyLock:quit', onQuit);
     if (!win.isDestroyed()) win.destroy();
     resolve(result);
   };
@@ -39,10 +48,10 @@ const askRecoveryCode = (tryCode) => new Promise((resolve) => {
       return { ok: false, error: /does not open/.test(err.message) ? 'That code does not open this key. Check it and try again.' : err.message };
     }
   });
-  ipcMain.once('keyLock:quit', () => finish(null));
+  ipcMain.on('keyLock:quit', onQuit);
   win.on('closed', () => finish(null));
   win.once('ready-to-show', () => win.show());
-  win.loadFile(path.join(__dirname, 'unlock.html'));
+  win.loadFile(path.join(__dirname, 'unlock.html')).catch(() => finish(null));
 });
 
 module.exports = { askRecoveryCode };

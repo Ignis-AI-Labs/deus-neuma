@@ -37,12 +37,12 @@ router.get('/', async (req, res) => {
 // the door); a store that cannot be read or written is ours (500).
 router.post('/', async (req, res) => {
   // campaignId + accountId: the campaign and account the lead came through.
-  const { name, contact, channelId, source, note, status, ownerNeumaId, campaignId, accountId } = req.body || {};
-  const invalid = validateLead({ name, contact, channelId, source, status, campaignId, accountId });
+  const { name, contact, channelId, source, note, status, ownerNeumaId, campaignId, accountId, kind } = req.body || {};
+  const invalid = validateLead({ name, contact, channelId, source, status, campaignId, accountId, kind });
   if (invalid) return res.status(400).json({ error: invalid });
   try {
     const lead = await (await ledgerOf(req)).add({
-      name, contact, channelId, source, note, status, ownerNeumaId, campaignId, accountId,
+      name, contact, channelId, source, note, status, ownerNeumaId, campaignId, accountId, kind,
       addedBy: req.walletAddress,
     });
     log.info('Lead captured', { id: lead.id, wallet: req.walletAddress });
@@ -55,10 +55,10 @@ router.post('/', async (req, res) => {
 
 // Touch one lead — field edits, a status move, and a note, as ONE touch.
 router.put('/:id', async (req, res) => {
-  const { name, contact, channelId, source, status, note, ownerNeumaId, campaignId, accountId } = req.body || {};
+  const { name, contact, channelId, source, status, note, ownerNeumaId, campaignId, accountId, kind } = req.body || {};
   try {
     const result = await (await ledgerOf(req)).touch(req.params.id, {
-      name, contact, channelId, source, status, note, ownerNeumaId, campaignId, accountId,
+      name, contact, channelId, source, status, note, ownerNeumaId, campaignId, accountId, kind,
       by: req.walletAddress,
     });
     if (!result.ok) {
@@ -75,7 +75,8 @@ router.put('/:id', async (req, res) => {
 // Drop one lead from the ledger.
 router.delete('/:id', async (req, res) => {
   try {
-    const removed = await (await ledgerOf(req)).remove(req.params.id);
+    // It leaves a tombstone (lead-ledger.js remove); a phone's change is in the remote access log with its device.
+    const removed = await (await ledgerOf(req)).remove(req.params.id, { by: req.walletAddress });
     if (!removed) return res.status(404).json({ error: 'no such lead' });
     log.info('Lead removed', { id: req.params.id, wallet: req.walletAddress });
     res.json({ removed });

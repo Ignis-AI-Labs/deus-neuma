@@ -29,6 +29,7 @@ import {
   readCharter, writeCharter, approveCharter, setCharterPaused, readCharterHistory, CharterError,
 } from '../services/house-clock/charter-store.js';
 import { charterStanding } from '../services/house-clock/charter-shape.js';
+import { setLineRunner } from '../services/house-line-send.js';
 import { setWakeRunner, readWakeQueue } from '../services/house-clock/wake-queue.js';
 import { readWakeLedger, readAsks, closeAsk, ASK_NOTE_MAX } from '../services/house-clock/wake-ledger.js';
 import { runWakeTurn } from '../services/house-clock/wake-turn.js';
@@ -45,6 +46,7 @@ const log = createLogger('HouseClock');
 // member turn: the turn pipeline reaches back into the intents, so the queue
 // (which the low producers reach through the clock) never imports it.
 setWakeRunner(runWakeTurn);
+setLineRunner(runWakeTurn); // a standing line's turn is the same turn, run at once (services/house-line-send.js)
 
 const router = express.Router();
 router.use(requireAuth);

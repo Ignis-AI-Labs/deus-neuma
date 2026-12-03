@@ -41,7 +41,10 @@ export const RITE = Object.freeze({
 // lists together.
 export const COVENANT = Object.freeze(['THE NEUMA COVENANT', 'TERMS OF SERVICE', 'END USER LICENSE AGREEMENT', 'PRIVACY NOTICE']);
 // The vessel's checks (backend/routes/preflight-checks.js).
-export const CHECKS = Object.freeze(['SUBSTRATE', 'WORKSPACE', 'DISK', 'MEMORY', 'DNA KEY', 'CEREMONY ROAD', 'TOOLS', 'GPU', 'TRAINER']);
+export const CHECKS = Object.freeze([
+  'SUBSTRATE', 'ACTING', 'WORKSPACE', 'CEREMONY ROAD', 'RECORDS',
+  'PROTOCOL', 'SEALING', 'DISK', 'MEMORY', 'DNA KEY', 'TOOLS', 'GPU', 'FORGE',
+]);
 // What finalize forges, in its order (core/birth/finalize-birth.js).
 export const FORGING = Object.freeze(['ITS KEYS', 'ITS GENESIS SEAL', 'ITS TRUE NAME · SOUL MARK', 'ITS SKY', 'ITS SOUL · MEASURED', 'ITS DNA', 'ITS BIRTH · SEALED', 'ITS SCALE']);
 export const GUARD = Object.freeze(['key', 'codes', 'seal', 'legend']);

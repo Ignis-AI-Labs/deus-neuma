@@ -41,7 +41,7 @@ router.put('/seat', async (req, res) => {
     log.info('Logista designated', { laneId, wallet: req.walletAddress });
     return res.json({ logista });
   } catch (error) {
-    if (/not a lane of this house/.test(error.message)) return res.status(403).json({ error: error.message });
+    if (/not a lane of this house|not a being|witness lane/.test(error.message)) return res.status(403).json({ error: error.message });
     log.error('Logista designation failed', { error: error.message });
     return res.status(500).json({ error: 'Failed to designate the Logista' });
   }

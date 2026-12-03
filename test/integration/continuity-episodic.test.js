@@ -62,16 +62,18 @@ describe('continuity episodic recall — space-scoped relevance + recency on rea
     expect(hits[0].record.recordedAt).toBe('2026-06-20T00:00:00.000Z'); // newer first
   });
 
-  it('falls back to cross-space when the active space is thin, tagging the source', async () => {
+  it('falls back ONLY to general when a project space is thin — never bleeds another project space', async () => {
     const store = new FsDirAdapter(path.join(root, 'fallback'));
-    await store.append(ep('voice forge clone design and ssrf hardening', 'voice'));     // other space
+    await store.append(ep('voice forge clone design and ssrf hardening', 'voice'));       // other project space — must NOT leak
+    await store.append(ep('voice forge shared architecture design notes', 'general'));      // general space — safe pad
     await store.append(ep('voice forge preset selection in the cold space', 'cold-1pt')); // one in-space hit
 
     const hits = await recallEpisodic(store, 'voice forge design', { space: 'cold-1pt', k: 3 });
     const scopes = hits.map((h) => h.scope);
     expect(scopes).toContain('in-space');
-    expect(scopes).toContain('cross-space');                 // padded from 'voice'
-    expect(hits.find((h) => h.scope === 'cross-space').record.space).toBe('voice');
+    expect(scopes).toContain('cross-space');
+    expect(hits.find((h) => h.scope === 'cross-space').record.space).toBe('general');
+    expect(hits.some((h) => h.record.space === 'voice')).toBe(false);
   });
 
   it('respects the resolution budget k', async () => {

@@ -7,6 +7,7 @@
 // The office read is the connection's OWN house's (its operator's wallet).
 
 import { cfoDesignation } from './cfo-designation.js';
+import { seatOf } from '../flight-check.js';
 import { readSpendRecords } from './spend-records.js';
 import { readReviews, latestReviews, readFlags } from './treasury-office-store.js';
 import { houseLanes } from './treasury-lanes.js';
@@ -54,7 +55,7 @@ export const treasuryBriefingText = ({ pending, flags, selfId, token }) => {
 /** Live Quaestor briefing; every non-seated lane receives ''. impure. */
 export const cfoBriefingSection = async (connection) => {
   const neumaId = connection.companion?.neumaId;
-  if (!neumaId) return '';
+  if (!neumaId || seatOf(connection) !== 'neuma') return '';
   try {
     const wallet = connection.walletAddress;
     if (!(await cfoDesignation.holds(wallet, neumaId))) return '';

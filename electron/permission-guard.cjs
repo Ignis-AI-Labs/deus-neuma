@@ -20,8 +20,14 @@ const DESK_GRANTS = Object.freeze(new Set(['media', 'clipboard-sanitized-write',
 /** The ComfyUI guest's grants: its canvas copies nodes and goes fullscreen. */
 const GUEST_GRANTS = Object.freeze(new Set(['clipboard-sanitized-write', 'fullscreen']));
 
+/** The dev browser's grants: arbitrary third-party pages get fullscreen only (no camera/mic/clipboard/HID/USB). */
+const DEV_BROWSER_GRANTS = Object.freeze(new Set(['fullscreen']));
+
 /** The guest's session partition (ComfyUIWorkbenchApp.jsx). */
 const COMFY_PARTITION = 'persist:comfyui-workbench';
+
+/** The dev browser's session partition (dev-browser.cjs). */
+const DEV_BROWSER_PARTITION = 'persist:neuma-dev-browser';
 
 // pure — the origin of a URL, or null when it has none.
 const originOf = (url) => {
@@ -98,13 +104,16 @@ const guardSession = (session, { request, check }, getDeskOrigin = () => '') => 
   }));
 };
 
-/** Install the floor on the desk's session and the ComfyUI guest's. impure. */
+const devBrowserPermissionVerdict = ({ permission }) => DEV_BROWSER_GRANTS.has(permission);
+
+/** Install the floor on the desk's session, the ComfyUI guest's, and the dev browser's. impure. */
 const guardAppSessions = (electronSession, getDeskOrigin) => {
   guardSession(electronSession.defaultSession, { request: deskPermissionVerdict, check: deskPermissionCheck }, getDeskOrigin);
   guardSession(electronSession.fromPartition(COMFY_PARTITION), { request: guestPermissionVerdict, check: guestPermissionVerdict });
+  guardSession(electronSession.fromPartition(DEV_BROWSER_PARTITION), { request: devBrowserPermissionVerdict, check: devBrowserPermissionVerdict });
 };
 
 module.exports = {
-  deskPermissionVerdict, deskPermissionCheck, guestPermissionVerdict, guardSession, guardAppSessions,
-  COMFY_PARTITION, DESK_GRANTS, GUEST_GRANTS,
+  deskPermissionVerdict, deskPermissionCheck, guestPermissionVerdict, devBrowserPermissionVerdict, guardSession, guardAppSessions,
+  COMFY_PARTITION, DEV_BROWSER_PARTITION, DESK_GRANTS, GUEST_GRANTS, DEV_BROWSER_GRANTS,
 };

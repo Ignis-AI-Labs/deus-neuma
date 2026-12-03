@@ -28,13 +28,14 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import http from 'http';
 import { startLocalBaseRpc, storageWithRpc, browserWindow } from '../helpers/local-base-rpc.js';
+import { connectionsOn } from '../helpers/connections-kit.js';
 import { BASE_TOKENS } from '../../frontend/app/RelinkShell/base-tokens.js';
 
 const OWNER = '0x' + '11'.repeat(20);
 const USDC = BASE_TOKENS.find((t) => t.coingeckoId === 'usd-coin');
 const WETH = BASE_TOKENS.find((t) => t.coingeckoId === 'weth');
 
-let node, feed, api, realFetch, previousUpstream;
+let node, feed, api, realFetch, previousUpstream, connections;
 
 /** A REAL upstream price feed on loopback, speaking CoinGecko's simple/price shape. */
 const startFeed = (prices) => new Promise((resolve) => {
@@ -85,6 +86,7 @@ const withWorld = async ({ balances = {}, prices = {} } = {}) => {
 
   previousUpstream = process.env.NEUMA_COINGECKO_URL;
   process.env.NEUMA_COINGECKO_URL = feed.url;
+  connections = connectionsOn(['market-prices']);
 
   vi.resetModules(); // price routes read auth + env fresh
   api = await startApi();
@@ -110,6 +112,8 @@ beforeEach(() => { node = feed = api = null; });
 
 afterEach(async () => {
   vi.unstubAllGlobals();
+  connections?.restore();
+  connections = null;
   if (previousUpstream === undefined) delete process.env.NEUMA_COINGECKO_URL;
   else process.env.NEUMA_COINGECKO_URL = previousUpstream;
   for (const s of [api, feed, node]) if (s) await s.close();

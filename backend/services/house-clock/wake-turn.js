@@ -6,6 +6,9 @@
  * portal connection built by the one connection factory (the team member's
  * and the channel bridge's pattern — no parallel pipeline), carrying the
  * seat's identity, memory, tools, sandbox and thought governor. Its law:
+ *   - A STANDING LINE's wake is the exception to the next rule (house-lines.js, Design note, 2026-11-23: woken only by
+ *     one housemate's messages, the seat takes the turn IN ITS LINE WITH THEM, the one chat the pair keeps
+ *     building on. Its opening row is marked origin 'link' and the desk draws it as a LINK line.
  *   - ITS OWN SITTING, minted here and recorded on the seat's lane; the opening
  *     row is marked origin 'wake' (portal-turn-persist.js) — the platform's
  *     note, never the operator's words — and the desk draws it as a WAKE line.
@@ -42,8 +45,12 @@ import { readRun } from '../team-run-store.js';
 import { readActs } from '../act-ledger.js';
 import { runInWake } from './wake-signal.js';
 import { readAsks } from './wake-ledger.js';
-import { wakeThought } from './wake-thought.js';
-import { WAKE_APPROVAL_REFUSAL, houseHolds, wakeApprovalRoute, wakeDecisionRoute } from './wake-approvals.js';
+import { wakeThought, lineNote } from './wake-thought.js';
+import { linkThought } from '../chat-link.js';
+import { lineSessionFor, readLineMessage, dropLineMessage } from '../house-lines.js';
+import { noteLinkWords } from '../security/injected-value-gate.js';
+import { turnPointCount } from '../../../core/workspace/branch-view.js';
+import { WAKE_APPROVAL_REFUSAL, HOUSE_ASKS, houseHolds, wakeApprovalRoute, wakeDecisionRoute } from './wake-approvals.js';
 import { wakePlanRoute, readWakePlan, settlePlanReviews, seatName } from './wake-plan.js';
 
 const COMPLETE_GRACE_MS = 10_000;
@@ -95,6 +102,10 @@ const workWords = async (wallet, seat, items) => {
       if (p) words.push(`The house post it was woken for, from ${p.from}${p.re ? ` (re: ${p.re})` : ''}: ${p.body}`);
     }
   }
+  for (const i of items.filter((x) => x.reason === 'link')) {
+    const m = await readLineMessage(wallet, i.ref);
+    if (m) words.push(`The housemate's message it was woken for, from ${m.from?.name ?? m.from?.lane}${m.re ? ` (re: ${m.re})` : ''}: ${m.body}`);
+  }
   for (const i of items.filter((x) => x.reason === 'scheduled')) words.push(`The calendar item it was woken for: "${i.detail?.title ?? ''}"`);
   for (const i of items.filter((x) => x.reason === 'dispatch' || x.reason === 'charge-due')) {
     const c = await readDispatch(i.detail?.from, i.detail?.id ?? i.ref).catch(() => null);
@@ -126,12 +137,31 @@ export const runWakeTurn = async ({ wallet, seat, items, charter, wakeId, depth 
       }
     },
   };
-  const sessionId = mintSessionId();
-  await neumaWorkspace.createSession(seat, sessionId);
+  // THE STANDING LINE: woken only by ONE housemate's messages, the turn runs in this seat's line with them
+  // (the same chat every time). Anything else, or messages from two housemates at once, is an ordinary wake
+  // in a sitting of its own, with the messages' words in its note.
+  const links = (await Promise.all(items.filter((i) => i.reason === 'link').map((i) => readLineMessage(wallet, i.ref)))).filter(Boolean);
+  const peers = [...new Set(links.map((m) => m.from?.lane).filter(Boolean))];
+  const onLine = links.length > 0 && items.every((i) => i.reason === 'link') && peers.length === 1;
+  if (!links.length && items.every((i) => i.reason === 'link')) {
+    return { outcome: 'done', sessionId: null, escalations: [], note: 'the message it was woken for is no longer waiting' };
+  }
+  let sessionId;
+  let lineEntries = null;
+  if (onLine) {
+    ({ sessionId } = await lineSessionFor(wallet, seat, peers[0], links[0].from?.name ?? peers[0]));
+    lineEntries = await neumaWorkspace.readSession(seat, sessionId).catch(() => []);
+  } else {
+    sessionId = mintSessionId();
+    await neumaWorkspace.createSession(seat, sessionId);
+  }
   // The queue shows the running wake's sitting, so the operator can open it while it runs.
   await onSitting?.(sessionId);
   // What the Optio's review of a gated act reads (optio-review.js): the seat's own words so far, and its work.
-  const wake = { wallet, seat, name, wakeId, sessionId, charter, holds: houseHolds(charter), escalations: [], statedIntent: () => text, assignment: '' };
+  const wake = { wallet, seat, name, wakeId, sessionId, charter, holds: houseHolds(charter), escalations: [], statedIntent: () => text, assignment: '',
+    // A standing line needs no charter (Design note, 2026-11-23: with none, what a member may do unasked is exactly what it may do in any chat,
+    // and every act that would ask its operator is filed for them instead of taken.
+    ...(charter ? {} : { noCharterWhy: 'nobody is at the desk and this house has no charter, so an act that needs your operator\'s yes is theirs to give' }) };
   const connection = createPortalConnection({ ws, walletAddress: wallet });
   connection.companion = { name, neumaId: seat };
   connection.toolMode = 'ask';
@@ -139,19 +169,37 @@ export const runWakeTurn = async ({ wallet, seat, items, charter, wakeId, depth 
   connection._approvalRefusal = WAKE_APPROVAL_REFUSAL;
   connection._approvalRoute = wakeApprovalRoute(wake);
   connection._wakeHolds = wake.holds;
+  connection._wakeAsks = HOUSE_ASKS;
   connection._planRoute = wakePlanRoute(wake);
   // A decision only the operator can make is filed for them; the turn never waits on it.
   connection._askRoute = wakeDecisionRoute(wake);
   // What the wake files is its own to settle, never a chat's (intent-owners.js).
   connection._intentOwner = randomUUID();
   // The opening row is the platform's note (portal-turn-persist.js), consumed once.
-  connection._turnOrigin = 'wake';
+  connection._turnOrigin = onLine ? 'link' : 'wake';
+  // A turn the house took on its own may message a housemate (intents/chat-send.js): a line is answered from here.
+  connection._houseTurn = true;
+  // A housemate's values are not this seat's operator's (P6-41), on a line as in a live link.
+  for (const m of links) noteLinkWords(connection, m.body);
+  if (onLine) {
+    // The line's chat already holds what the pair said: its counters start from disk truth, as a resumed
+    // chat's do (routes/portal-context.js hydrateSessionRuntime), so the context boundary is measured rightly.
+    connection.sessionMsgCount = turnPointCount(Array.isArray(lineEntries) ? lineEntries : []);
+    const records = await neumaWorkspace.readToolResults(seat, sessionId).catch(() => []);
+    connection.toolResultSeq = records.reduce((next, r) => Math.max(next, Number.isInteger(r?.seq) ? r.seq + 1 : 0), 0);
+    connection.toolResultBytes = records.reduce((total, r) => total + Buffer.byteLength(String(r?.content || ''), 'utf8'), 0);
+  }
   const { root: houseRoot } = await loadHouseWorkspace(wallet).catch(() => ({ root: null }));
-  const thought = wakeThought({
+  const linkWords = links.map((m) => linkThought({ from: { chat: m.from.chat, name: m.from.name ?? m.from.lane, title: null }, body: m.body, re: m.re }));
+  const noteWords = onLine ? '' : wakeThought({
     items, charter, plans: await plansFor(wallet, items), answers: await answersFor(wallet, items),
     webReads: await webReadsFor(wallet, items),
     ground: { own: neumaWorkspace.pathFor(seat), house: houseRoot }, now: Date.now(),
   });
+  // On a line the housemate's words ARE the turn; in an ordinary wake they come before the wake's own note.
+  const thought = onLine
+    ? [...linkWords, lineNote({ peerName: links[0].from?.name ?? peers[0], charter, ground: { own: neumaWorkspace.pathFor(seat), house: houseRoot } })].join('\n\n')
+    : [...linkWords, noteWords].join('\n\n');
   // The work's own words come first: the review judges an act against the job, not the note naming it.
   wake.assignment = [...await workWords(wallet, seat, items), thought].join('\n\n');
   try {
@@ -167,6 +215,8 @@ export const runWakeTurn = async ({ wallet, seat, items, charter, wakeId, depth 
     releaseIntentOwner(connection._intentOwner);
   }
   if (!failed && !completed) failed = 'the wake turn ended without completing';
+  // Read on its line, a message no longer waits; a failed turn keeps it for the queue's retry.
+  if (!failed) for (const i of items.filter((x) => x.reason === 'link')) await dropLineMessage(wallet, i.ref);
   // A plan the Optio was shown is always settled — a failed turn ruled nothing, so it goes to the operator.
   const ruled = await runInWake({ depth, wakeId }, () => settlePlanReviews(wake, items, failed ? '' : text));
   return {

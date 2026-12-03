@@ -171,9 +171,18 @@ export const verifyInstruction = (item, text) => {
         : { pass: false, detail: `does not begin "${v.prefix}"` };
     case 'json-only': {
       const got = extractJson(body);
-      return got.ok
-        ? { pass: true, detail: 'the whole answer parses as JSON' }
-        : { pass: false, detail: got.error };
+      if (!got.ok) return { pass: false, detail: got.error };
+      if (v.expect && typeof v.expect === 'object') {
+        if (!got.value || typeof got.value !== 'object' || Array.isArray(got.value)) {
+          return { pass: false, detail: 'expected a JSON object' };
+        }
+        for (const [k, expected] of Object.entries(v.expect)) {
+          if (got.value[k] !== expected) {
+            return { pass: false, detail: `expected ${k}=${JSON.stringify(expected)}, got ${JSON.stringify(got.value[k])}` };
+          }
+        }
+      }
+      return { pass: true, detail: 'the whole answer parses as JSON and matches expected fields' };
     }
     default:
       return { pass: false, detail: `unknown instruction check: ${v.kind}` };
@@ -183,7 +192,7 @@ export const verifyInstruction = (item, text) => {
 /**
  * Verify a format-discipline item: JSON parses (one fence forgiven), then the
  * shape holds exactly.
- * @param {{verify: {shape: object}}} item
+ * @param {{verify: {shape: object, equals?: object}}} item
  * @param {string} text
  * @returns {{pass: boolean, detail: string}}
  */
@@ -191,9 +200,15 @@ export const verifyJson = (item, text) => {
   const got = extractJson(text);
   if (!got.ok) return { pass: false, detail: got.error };
   const violations = jsonShapeViolations(got.value, item?.verify?.shape);
-  return violations.length === 0
-    ? { pass: true, detail: 'the shape holds' }
-    : { pass: false, detail: violations.slice(0, 3).join('; ') };
+  if (violations.length > 0) return { pass: false, detail: violations.slice(0, 3).join('; ') };
+  if (item?.verify?.equals && typeof item.verify.equals === 'object') {
+    for (const [k, expected] of Object.entries(item.verify.equals)) {
+      if (got.value?.[k] !== expected) {
+        return { pass: false, detail: `expected ${k}=${JSON.stringify(expected)}, got ${JSON.stringify(got.value?.[k])}` };
+      }
+    }
+  }
+  return { pass: true, detail: 'the shape and value hold' };
 };
 
 /**

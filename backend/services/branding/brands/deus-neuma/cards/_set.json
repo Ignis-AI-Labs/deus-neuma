@@ -1,0 +1,15 @@
+{
+  "retired": [
+    "announcement",
+    "changelog",
+    "explainer",
+    "launch",
+    "listing",
+    "milestone",
+    "partnership",
+    "platform-listing",
+    "quote",
+    "statement",
+    "stat"
+  ]
+}

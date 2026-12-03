@@ -22,8 +22,11 @@
  */
 import { buildFormPipelines } from './form-registry.js';
 import { buildConceptPipelines, CONCEPT_MODELS, CONCEPT_LORAS } from './concept-registry.js';
-import { buildFlux2Pipelines } from './pipelines-flux2.js';
+import { buildZImageControlPipelines } from './pipelines-zimage-control.js';
 import { buildVideoPipelines, VIDEO_MODELS } from './pipelines-video.js';
+import { buildFlux3Pipelines, FLUX3_MODELS } from './pipelines-flux3.js';
+import { buildIllustriousPipelines, ILLUSTRIOUS_MODELS } from './pipelines-illustrious.js';
+import { buildHidreamPipelines, HIDREAM_MODELS } from './pipelines-hidream.js';
 
 /** The engine build this pack is authored against (pinned): always the newest release, moved
  *  only after a live pack proof renders every pipeline on the old and new builds and
@@ -189,36 +192,10 @@ export const PACK_MODELS = Object.freeze({
       vae: Object.freeze({ sha256: 'afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38', bytes: 335304388 }),
     }),
   }),
-  // ── FLUX.2 [klein] 4B — the FOURTH family ───────────────────────────────────
-  // Design note, 2026-10-13: newest FLUX, licence-clean for the release. FLUX 3's open
-  // image weights are not out; FLUX.2 [dev] 32B is non-commercial (the reason
-  // FLUX.1-dev was excluded in July), so klein 4B is the one that ships.
-  //
-  // A prose-encoder DiT — the architecture form-registry.js names as the one
-  // with a chance at faces after every SDXL photoreal attempt failed. The text
-  // encoder is the SAME qwen_3_4b file Z-Image uses (same hash), loaded at
-  // CLIPLoader type `flux2`; the VAE is the FLUX.2 family VAE. All copied from
-  // ComfyUI's bundled `image_flux2_klein_*` templates, 2026-10-13.
-  //
-  // The UNET hash is the PUBLISHER'S (black-forest-labs/FLUX.2-klein-4B LFS
-  // oid), matched by `sha256sum` on download. The VAE hash matches the
-  // Comfy-Org/flux2-dev repack's LFS oid.
-  'flux2-klein-4b': Object.freeze({
-    id: 'flux2-klein-4b',
-    label: 'FLUX.2 [klein] 4B',
-    family: 'flux2',
-    unetName: 'flux-2-klein-4b.safetensors',
-    clipName: 'qwen_3_4b.safetensors',
-    clipType: 'flux2',
-    vaeName: 'flux2-vae.safetensors',
-    sha256: 'ec3d4e733a771f61c052fb4856c48b336c55eaf2c65487c2a1faeb9bbda7a343',
-    bytes: 7751105712,
-    companions: Object.freeze({
-      clip: Object.freeze({ sha256: '6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a', bytes: 8044982048 }),
-      vae: Object.freeze({ sha256: 'd64f3a68e1cc4f9f4e29b6e0da38a0204fe9a49f2d4053f0ec1fa1ca02f9c4b5', bytes: 336213556 }),
-    }),
-  }),
+  // FLUX.2 [klein] 4B was the fourth family until 2026-11-24; ARCHIVED with its pipelines in pipelines-flux2.js
+  // (Founder: […]). Not registered, so nothing can load it.
   ...VIDEO_MODELS,
+  ...FLUX3_MODELS, ...ILLUSTRIOUS_MODELS, ...HIDREAM_MODELS, // FLUX 3 Image Klein (installed by a neuma) + WAI Illustrious + HiDream-O1
 });
 
 /**
@@ -333,7 +310,7 @@ const STILL_PIPELINES = Object.freeze({
     id: 'still.sdxl.txt2img',
     kind: 'still',
     label: 'SDXL — text to image',
-    description: 'General-purpose still image from a text prompt. Balanced quality, 1024x1024 native. The default when no pipeline is named.',
+    description: 'SDXL Base 1.0: general and photographic stills from plain sentences, 1024x1024 native, one pass. It does not read anime tags (1girl, masterpiece, …): for an anime or 2.5D character use still.wai.txt2img, still.deliberate.txt2img or still.nova.txt2img, which render clean on their authors\' settings. The default when no pipeline is named.',
     template: 'txt2img',
     modelId: 'sdxl-base-1.0',
     slots: Object.freeze({
@@ -364,14 +341,17 @@ const STILL_PIPELINES = Object.freeze({
 // vocabularies are handed in so the dependency runs one way and never cycles.
 const FORM_PIPELINES = buildFormPipelines(PROMPT_SLOTS, SAMPLER_SLOTS);
 const CONCEPT_PIPELINES = buildConceptPipelines(PROMPT_SLOTS, SAMPLER_SLOTS);
-// FLUX.2 klein + the controlled Z-Image lane (`pipelines-flux2.js`), same one-way hand-in.
-const FLUX2_PIPELINES = buildFlux2Pipelines(PROMPT_SLOTS, SAMPLER_SLOTS, SIZE_SLOTS);
+// The controlled Z-Image lane (`pipelines-zimage-control.js`), same one-way hand-in. FLUX.2's pipelines are archived.
+const ZIMAGE_CONTROL_PIPELINES = buildZImageControlPipelines(PROMPT_SLOTS, SAMPLER_SLOTS);
 // Video with sound (`pipelines-video.js`), same one-way hand-in.
 const VIDEO_PIPELINES = buildVideoPipelines(PROMPT_SLOTS, SAMPLER_SLOTS);
+const FLUX3_PIPELINES = buildFlux3Pipelines(PROMPT_SLOTS, SAMPLER_SLOTS, SIZE_SLOTS);
+const ILLUSTRIOUS_PIPELINES = buildIllustriousPipelines(PROMPT_SLOTS, SAMPLER_SLOTS); // anime / 2.5D characters
+const HIDREAM_PIPELINES = buildHidreamPipelines(PROMPT_SLOTS, SAMPLER_SLOTS); // HiDream-O1, MIT (pipelines-hidream.js)
 
 /** The whole manifest, frozen once. */
 export const PIPELINES = Object.freeze({
-  ...STILL_PIPELINES, ...FLUX2_PIPELINES, ...FORM_PIPELINES, ...CONCEPT_PIPELINES, ...VIDEO_PIPELINES,
+  ...STILL_PIPELINES, ...ILLUSTRIOUS_PIPELINES, ...FLUX3_PIPELINES, ...HIDREAM_PIPELINES, ...ZIMAGE_CONTROL_PIPELINES, ...FORM_PIPELINES, ...CONCEPT_PIPELINES, ...VIDEO_PIPELINES,
 });
 
 /** The pipeline a caller gets when it names none. */

@@ -43,42 +43,84 @@
 
 .relink-rk {
   position: absolute;
-  width: 14px;
-  height: 14px;
-  opacity: 0.35;
+  width: 10px;
+  height: 10px;
+  opacity: 0.24;
 }
 
-.relink-rk-tl { top: 14px; left: 18px; border-top: 1px solid var(--color-white); border-left: 1px solid var(--color-white); }
-.relink-rk-tr { top: 14px; right: 18px; border-top: 1px solid var(--color-white); border-right: 1px solid var(--color-white); }
-.relink-rk-bl { bottom: 14px; left: 18px; border-bottom: 1px solid var(--color-white); border-left: 1px solid var(--color-white); }
-.relink-rk-br { bottom: 14px; right: 18px; border-bottom: 1px solid var(--color-white); border-right: 1px solid var(--color-white); }
+.relink-rk-tl { top: 7px; left: 8px; border-top: 1px solid var(--color-white); border-left: 1px solid var(--color-white); }
+.relink-rk-tr { top: 7px; right: 8px; border-top: 1px solid var(--color-white); border-right: 1px solid var(--color-white); }
+.relink-rk-bl { bottom: 8px; left: 8px; border-bottom: 1px solid var(--color-white); border-left: 1px solid var(--color-white); }
+.relink-rk-br { bottom: 8px; right: 8px; border-bottom: 1px solid var(--color-white); border-right: 1px solid var(--color-white); }
 
-/* Status strip — the portal reports itself */
+/* Status strip — the portal reports itself as a unified top instrument bar */
 .relink-status {
   position: absolute;
-  top: 20px;
-  left: 24px;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 38px;
+  padding-left: 24px;
   /* clear of the desktop window's own controls (base.css drag band); a browser has none */
-  right: calc(100% - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100%) + 24px);
+  padding-right: calc(100% - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100%) + 24px);
   display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: var(--space-4);
+  justify-content: flex-start;
+  align-items: center;
+  gap: 0;
+  background: color-mix(in srgb, var(--color-void) 90%, transparent);
+  backdrop-filter: blur(6px);
   font-family: var(--font-data);
   font-size: 10px;
-  letter-spacing: 0.2em;
+  line-height: 1;
+  letter-spacing: 0.13em;
+  font-variant-numeric: tabular-nums;
   text-transform: uppercase;
+  white-space: nowrap;
   color: var(--color-text-tertiary);
   z-index: var(--z-sticky);
   pointer-events: none;
 }
 
+.relink-status > * {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.relink-status > * + * {
+  margin-left: 12px;
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+}
+
+.relink-status-id {
+  color: var(--color-heading);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.15em;
+}
+
 .relink-status-link {
+  gap: 6px;
   transition: color var(--snap);
 }
 
+.relink-status-link::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--color-text-disabled);
+  transition: background var(--snap), box-shadow var(--snap);
+}
+
 .relink-status-link.live {
-  color: var(--signal);
+  color: color-mix(in srgb, var(--signal) 72%, var(--color-text-primary));
+}
+
+.relink-status-link.live::before {
+  background: var(--signal);
+  box-shadow: 0 0 6px var(--signal-faint);
 }
 
 /* Substrate carrying 2+ turns across desks — live, but honestly slower
@@ -88,9 +130,17 @@
   color: var(--signal-dim);
 }
 
+.relink-status-link.shared::before {
+  background: var(--signal-dim);
+}
+
 /* Substrate unreachable — the honest […] state. */
 .relink-status-link.offline {
   color: var(--alert);
+}
+
+.relink-status-link.offline::before {
+  background: var(--alert);
 }
 
 /* Deliberate rest (idle-unloaded, wakes on the next summon) — a calm
@@ -105,13 +155,18 @@
   color: var(--color-text-tertiary);
 }
 
-/* Active project — sits before the wallet, marked as the live context */
-.relink-status-project {
+/* The folder in focus sits before the wallet; whichever comes first after
+   the turn count carries the strip's right alignment without a leading tick. */
+.relink-status-folder {
   margin-left: auto;
+  padding-left: 0;
+  border-left: none;
   color: var(--color-text-secondary);
 }
-.relink-status-folder {
-  color: var(--color-text-tertiary);
+.relink-status-turn + .relink-status-wallet {
+  margin-left: auto;
+  padding-left: 0;
+  border-left: none;
 }
 
 /* Window title bar content — the connection dot, the neuma's name, and

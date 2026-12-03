@@ -3,7 +3,7 @@
 // Pure — the page model only; the DOM lives in commitment-docs.js.
 
 /** Short step names for the binding documents; unknown ids fall back to the title. */
-const DOC_STEP = Object.freeze({ covenant: 'COVENANT', terms: 'TERMS', eula: 'EULA' });
+const DOC_STEP = Object.freeze({ covenant: 'COVENANT', terms: 'TERMS', eula: 'EULA', privacy: 'PRIVACY' });
 
 /**
  * The steps of the commitment, in order.

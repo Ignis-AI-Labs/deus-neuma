@@ -11,7 +11,7 @@ import { relTime } from './bench-view.js';
 
 /**
  * Arms that ARE an identity — mirrors the harness's own IDENTITY_ARMS
- * (benchmarks/runtime/silo-arm-contract.js:39, verified 2026-09-23) and the
+ * (the benchmark harness silo-arm contract, verified 2026-09-23) and the
  * plane's bench-launch.js copy. On these the LAUNCH panel owes a lane.
  */
 export const IDENTITY_ARMS = Object.freeze(['silo', 'neuma']);

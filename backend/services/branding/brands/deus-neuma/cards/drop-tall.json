@@ -1,0 +1,60 @@
+{
+  "title": "Drop (tall)",
+  "use": "the release card for a phone feed (TikTok)",
+  "size": {
+    "width": 1080,
+    "height": 1920
+  },
+  "fields": {
+    "eyebrow": {
+      "required": true,
+      "max": 24,
+      "label": "the tag plate: what this card is about, in capitals (RESULTS, BENCHMARK, RELEASE 0.2)"
+    },
+    "source": {
+      "required": true,
+      "max": 52,
+      "label": "where the figures come from: the run, the file, the page. A card with a number and no source is not posted"
+    },
+    "asOf": {
+      "required": true,
+      "max": 24,
+      "label": "the moment the figures were true"
+    },
+    "lineOne": {
+      "required": true,
+      "max": 10,
+      "label": "first headline line"
+    },
+    "lineTwo": {
+      "required": true,
+      "max": 10,
+      "label": "second headline line, in the signal colour"
+    },
+    "support": {
+      "required": true,
+      "max": 50,
+      "label": "one sentence saying what shipped"
+    },
+    "factOne": {
+      "required": true,
+      "max": 42,
+      "label": "first fact"
+    },
+    "factTwo": {
+      "required": true,
+      "max": 42,
+      "label": "second fact"
+    },
+    "factThree": {
+      "required": true,
+      "max": 42,
+      "label": "third fact"
+    },
+    "version": {
+      "required": true,
+      "max": 7,
+      "label": "the version or a short code, drawn large and faint"
+    }
+  }
+}

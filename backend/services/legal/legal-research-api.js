@@ -12,6 +12,8 @@
 
 import { serviceValue } from '../stored-secrets.js';
 import { CREDENTIAL_LINKS } from '../credential-links.js';
+import { webSettings } from '../web-settings.js';
+import { checkOutboundSecrets } from '../security/outbound-secrets.js';
 
 const MAX_CHARS = 120_000;
 const TIMEOUT_MS = 20_000;
@@ -75,12 +77,44 @@ export const scrubKey = (text, key) => {
  * One call to an official legal API. impure (network).
  * @returns {Promise<{ok: boolean, status?: number, text?: string, error?: string}>}
  */
-export const callLegalApi = async (args, { keyFor = (id) => serviceValue(id) } = {}) => {
+export const callLegalApi = async (args, { keyFor = (id) => serviceValue(id), signal = null } = {}) => {
+  if (!(await webSettings.isEnabled())) {
+    return { ok: false, error: 'web access is switched off — legal research APIs are blocked under Air-Gap / web-off mode' };
+  }
   const req = buildRequest(args ?? {}, keyFor);
   if (!req.ok) return req;
+  const outboundFields = [
+    ...(typeof args?.path === 'string' && args.path ? [args.path] : []),
+    ...Object.values(args?.query && typeof args.query === 'object' ? args.query : {}).map(String),
+    ...(typeof args?.text === 'string' && args.text ? [args.text] : []),
+  ];
+  if (outboundFields.length) {
+    const secret = checkOutboundSecrets('legal research API payload', outboundFields);
+    if (!secret.ok) return { ok: false, error: secret.reason };
+  }
   try {
-    const res = await fetch(req.url, { ...req.init, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) });
-    const body = scrubKey(await res.text(), req.key);
+    const timeoutSig = AbortSignal.timeout(TIMEOUT_MS);
+    const fetchSig = signal ? AbortSignal.any([signal, timeoutSig]) : timeoutSig;
+    const res = await fetch(req.url, { ...req.init, redirect: 'error', signal: fetchSig });
+    // Bounded stream read so a giant response cannot exhaust heap before slicing.
+    const reader = res.body?.getReader?.();
+    let raw = '';
+    if (reader) {
+      const dec = new TextDecoder();
+      const cap = MAX_CHARS * 4;
+      let bytes = 0;
+      while (bytes < cap) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        raw += dec.decode(value, { stream: true });
+      }
+      raw += dec.decode();
+      await reader.cancel().catch(() => {});
+    } else {
+      raw = await res.text();
+    }
+    const body = scrubKey(raw, req.key);
     const text = body.length > MAX_CHARS ? `${body.slice(0, MAX_CHARS)}\n[… truncated — narrow the query]` : body;
     const where = scrubKey(req.url, req.key);
     if (!res.ok && res.status !== 300) return { ok: false, status: res.status, error: `${where} answered ${res.status}: ${text.slice(0, 400)}` };

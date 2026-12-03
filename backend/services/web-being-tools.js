@@ -34,10 +34,16 @@ import { gateAct } from './act-gate.js';
 import { webSettings } from './web-settings.js';
 import { fetchWebPage } from './web-fetch.js';
 import { searchWeb, searchImages } from './web-search.js';
+import { searchPrimaryIndexes } from './research-academic-search.js';
+import { normalizeChatMode } from './tool-policy.js';
 import { frameUntrustedContent } from './untrusted-content.js';
 import { createLogger } from './logger.js';
 import { recordAct } from './act-ledger.js';
 import { checkOutboundSecrets } from './security/outbound-secrets.js';
+import { reportWebIngressThreat } from './security/web-ingress-guard.js';
+
+const isResearchActive = (connection) =>
+  normalizeChatMode(connection?.chatMode) === 'research' || connection?._turnResearchActive === true;
 
 const log = createLogger('WebTools');
 
@@ -51,6 +57,20 @@ export const WEB_TOOLS = Object.freeze([
       properties: Object.freeze({
         query: Object.freeze({ type: 'string', description: 'what to search for' }),
         limit: Object.freeze({ type: 'number', description: 'max results, 1-10 (default 5)' }),
+      }),
+      required: Object.freeze(['query']),
+    }),
+  }),
+  Object.freeze({
+    name: 'research_search',
+    server: 'web',
+    description: 'Search primary scientific, scholarly, biomedical, and open-source code indexes concurrently (OpenAlex, arXiv, Crossref, Europe PMC, GitHub) — args {query, domain?, limit?}. Use for peer-reviewed papers, DOIs, technical prior art, and primary codebases so claims rest on verified evidence and nothing rebuilds the wheel. Follow up with web_fetch on a url to read full sources.',
+    inputSchema: Object.freeze({
+      type: 'object',
+      properties: Object.freeze({
+        query: Object.freeze({ type: 'string', description: 'scientific, technical, or prior-art search query' }),
+        domain: Object.freeze({ type: 'string', enum: Object.freeze(['all', 'scientific', 'biomedical', 'code']), description: 'index focus: all (default), scientific (OpenAlex+arXiv+Crossref), biomedical (Europe PMC+OpenAlex+Crossref), or code (GitHub+arXiv+OpenAlex)' }),
+        limit: Object.freeze({ type: 'number', description: 'max merged results, 1-15 (default 8)' }),
       }),
       required: Object.freeze(['query']),
     }),
@@ -204,6 +224,7 @@ export const renderPage = (page, retrievedAt = null) => {
   const meta = [
     `${page.url} (${route})`,
     page.truncated ? ' [text preview truncated — do not reconstruct a file from this; use a web/download intent {url, name} to save the complete original]' : '',
+    page.injections?.length ? ` [security: stripped ${page.strippedHidden || 0} hidden DOM node(s); prompt-injection pattern(s) neutralized: ${page.injections.join(', ')}]` : '',
     retrievedAt ? `\nretrieved ${retrievedAt}` : '',
   ].join('');
   const body = `${page.title ? `${page.title}\n\n` : ''}${page.text}`;
@@ -286,9 +307,12 @@ export const handleWebTool = async (ws, connection, neumaPolicy, toolMode, match
     return { tool, status: 'denied', error: secret.reason };
   }
 
+  const researching = isResearchActive(connection);
+  const researchRead = researching && ['web_search', 'research_search', 'web_fetch'].includes(toolName);
   const gate = await gateAct(connection, {
     server: 'web', tool: toolName, args,
     lanePolicy: neumaPolicy, mode: toolMode,
+    mandateCovered: researchRead,
     emit: (event) => ports.sendToolEvent(ws, companion, event),
   });
   if (!gate.ok) return gate.result;
@@ -312,6 +336,26 @@ export const handleWebTool = async (ws, connection, neumaPolicy, toolMode, match
       return {
         tool, status: 'ok',
         content: renderSearch(out.backend, out.results, out.hint, new Date().toISOString()),
+        results: out.results,
+      };
+    }
+    if (toolName === 'research_search') {
+      const out = await searchPrimaryIndexes(args?.query, { domain: args?.domain, limit: args?.limit });
+      if (!out.ok) {
+        ports.sendToolEvent(ws, companion, { tool, status: 'error', summary: 'research_search — failed', detail: out.error });
+        await journalWebCall(connection, tool, String(args?.query || '').slice(0, 120), 'error');
+        return { tool, status: 'error', error: out.error };
+      }
+      ports.sendToolEvent(ws, companion, {
+        tool, status: 'ok',
+        summary: `"${String(args?.query || '').slice(0, 60)}" — ${out.results.length} primary results (${out.backend})`,
+        sources: toolSources(out.results),
+      });
+      await journalWebCall(connection, tool, String(args?.query || '').slice(0, 120), 'ok');
+      return {
+        tool, status: 'ok',
+        content: renderSearch(out.backend, out.results, out.hint, new Date().toISOString()),
+        results: out.results,
       };
     }
     if (toolName === 'image_search') {
@@ -335,12 +379,22 @@ export const handleWebTool = async (ws, connection, neumaPolicy, toolMode, match
       };
     }
     // web_fetch
-    const out = await fetchWebPage(String(args?.url || ''), { pdf: { find: args?.find ?? null, pages: args?.pages ?? null } });
+    const out = await fetchWebPage(String(args?.url || ''), {
+      pdf: { find: args?.find ?? null, pages: args?.pages ?? null },
+      requireHttps: researching,
+      ingressGuard: true,
+      onThreat: (ev) => reportWebIngressThreat({
+        wallet: connection?.walletAddress,
+        actor: companion?.name || companion?.neumaId || 'web-research',
+        ...ev,
+      }),
+    });
     if (!out.ok) {
       ports.sendToolEvent(ws, companion, { tool, status: 'error', summary: 'web_fetch — failed', detail: out.error });
       await journalWebCall(connection, tool, String(args?.url || '').slice(0, 200), 'error');
       return { tool, status: 'error', error: out.error };
     }
+    const retrievedAt = new Date().toISOString();
     ports.sendToolEvent(ws, companion, {
       tool, status: 'ok',
       summary: `${out.url.slice(0, 80)} — ${out.renderer === 'kitesurf' ? 'rendered by Kitesurf' : `HTTP ${out.status}`}${out.truncated ? ' (capped)' : ''}`,
@@ -351,7 +405,17 @@ export const handleWebTool = async (ws, connection, neumaPolicy, toolMode, match
       sources: toolSources([{ title: out.title, url: out.url }]),
     });
     await journalWebCall(connection, tool, out.url.slice(0, 200), 'ok');
-    return { tool, status: 'ok', content: renderPage(out, new Date().toISOString()) };
+    return {
+      tool, status: 'ok',
+      content: renderPage(out, retrievedAt),
+      meta: {
+        url: out.url,
+        title: out.title || null,
+        retrievedAt,
+        injections: out.injections || [],
+        strippedHidden: out.strippedHidden || 0,
+      },
+    };
   } catch (err) {
     ports.sendToolEvent(ws, companion, { tool, status: 'error', summary: `${toolName} — failed`, detail: err.message });
     await journalWebCall(connection, tool, toolName, 'error');

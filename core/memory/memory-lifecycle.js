@@ -80,7 +80,7 @@ const resolveRefToObservation = async ({ neumaId, ref }, { workspace }) => {
 
 // impure — write one deliberate note with its stable ref (the same record
 // shape memory_note lands: the deliberate act IS the significance).
-const _writeNote = async ({ neumaId, content, kind }, { workspace }) => {
+const _writeNote = async ({ neumaId, content, kind, space }, { workspace }) => {
   const memoryRef = mintNoteRef(content);
   const record = await workspace.addObservation(neumaId, {
     type: 'self-note',
@@ -89,8 +89,22 @@ const _writeNote = async ({ neumaId, content, kind }, { workspace }) => {
     significance: 0.9,
     source: 'self-authored',
     memoryRef,
+    ...(space ? { space } : {}),
   });
   return { record, ref: memoryRef };
+};
+
+// pure — inherit the shared project space when merging notes so project-scoped
+// memories never silently downgrade into general.
+const _resolveMergedSpace = (resolved, explicitSpace) => {
+  if (explicitSpace) return explicitSpace;
+  const nonGeneral = resolved.filter((o) => {
+    const id = typeof o?.space === 'string' ? o.space : o?.space?.id;
+    return id && id !== 'general';
+  });
+  const uniqueProjectIds = new Set(nonGeneral.map((o) => (typeof o.space === 'string' ? o.space : o.space.id)));
+  if (uniqueProjectIds.size === 1) return nonGeneral[0].space;
+  return resolved[0]?.space ?? undefined;
 };
 
 // impure — land one lifecycle stamp. False when no record answered at that
@@ -102,16 +116,22 @@ const _stamp = async ({ neumaId, id, stamp }, { workspace }) =>
 /**
  * Replace one memory with a new deliberate note: the replacement is written
  * first (so a failed write never strands the record), then the old record
- * is stamped superseded with a pointer to its successor.
- * @param {{neumaId:string, ref:string, content:string, kind:string}} args
+ * is stamped superseded with a pointer to its successor. Preserves the
+ * predecessor's space so project-scoped memories never leak into general.
+ * @param {{neumaId:string, ref:string, content:string, kind:string, space?:Object}} args
  * @param {{workspace:Object}} deps
  * @returns {Promise<{ok:true, ref:string, id:string, superseded:string}|{ok:false, reason:string}>}
  */
 // impure composition root — IO via injected workspace
-export const supersedeMemory = async ({ neumaId, ref, content, kind }, deps) => {
+export const supersedeMemory = async ({ neumaId, ref, content, kind, space }, deps) => {
   const found = await resolveRefToObservation({ neumaId, ref }, deps);
   if (!found.ok) return found;
-  const { record, ref: newRef } = await _writeNote({ neumaId, content, kind }, deps);
+  const { record, ref: newRef } = await _writeNote({
+    neumaId,
+    content,
+    kind,
+    space: space ?? found.observation.space,
+  }, deps);
   const stamped = await _stamp({
     neumaId,
     id: found.observation.id,
@@ -152,7 +172,7 @@ export const retractMemory = async ({ neumaId, ref, reason = null }, deps) => {
  * @returns {Promise<{ok:true, ref:string, id:string, merged:Array<string>}|{ok:false, reason:string}>}
  */
 // impure composition root — IO via injected workspace
-export const mergeMemories = async ({ neumaId, refs, content, kind }, deps) => {
+export const mergeMemories = async ({ neumaId, refs, content, kind, space }, deps) => {
   if (!Array.isArray(refs) || refs.length < MERGE_MIN || refs.length > MERGE_MAX) {
     return { ok: false, reason: `a merge takes ${MERGE_MIN}..${MERGE_MAX} refs` };
   }
@@ -165,7 +185,12 @@ export const mergeMemories = async ({ neumaId, refs, content, kind }, deps) => {
     if (!found.ok) return { ok: false, reason: `${ref}: ${found.reason}` };
     resolved.push(found.observation);
   }
-  const { record, ref: newRef } = await _writeNote({ neumaId, content, kind }, deps);
+  const { record, ref: newRef } = await _writeNote({
+    neumaId,
+    content,
+    kind,
+    space: _resolveMergedSpace(resolved, space),
+  }, deps);
   const unstamped = [];
   for (const [i, obs] of resolved.entries()) {
     const stamped = await _stamp({

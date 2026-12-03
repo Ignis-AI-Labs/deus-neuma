@@ -21,12 +21,17 @@ import { mountSilo } from '../../core/silo/mount-silo.js';
 import { unmountSilo } from '../../core/silo/mount-silo.js';
 import {
   SEAL_SCHEMA,
+  PLATFORM_ATTESTATION_SCHEMA,
   assertSiloSeal,
+  attestSiloCompile,
   sealSilo,
   siloSealSubject,
+  verifySiloPlatformAttestation,
   verifySiloSeal,
 } from '../../core/silo/seal-silo.js';
 import { generateKeypair, signMessage } from '../../core/weave/keypair.js';
+import { getPlatformSiloSigner, resetPlatformSiloSignerCache } from '../../backend/services/platform-silo-key.js';
+import { coSignSiloWithBeingKey, mountForTurn } from '../../backend/services/silo-mount-service.js';
 
 const KEY = 'gnosis-silo-seal-key-long-enough-for-real';
 const NEUMA = 'seal-subject';
@@ -103,6 +108,17 @@ describe('sealSilo — both keys or none', () => {
     await expect(sealWith({ manifest: { schema: 'not-a-silo' }, layers: {} }))
       .rejects.toThrow(/needs a silo\/1 manifest/);
   });
+
+  it('REFUSES a single key signing both platform and being halves', async () => {
+    await expect(sealWith(silo, { platformKey: stranger, beingKey: stranger }))
+      .rejects.toThrow(/distinct keys/);
+  });
+
+  it('REFUSES sealing a tampered silo whose layer hashes no longer match', async () => {
+    const tampered = structuredClone(silo);
+    tampered.layers.identity.dna.identity.essence = 'mutated before seal';
+    await expect(sealWith(tampered)).rejects.toThrow(/layer hash mismatch: identity/);
+  });
 });
 
 describe('verifySiloSeal — naming which half is wrong', () => {
@@ -167,6 +183,30 @@ describe('verifySiloSeal — naming which half is wrong', () => {
     ]));
   });
 
+  it('catches a forged dual seal signed by the same key on both halves even without expected addresses', async () => {
+    const subject = siloSealSubject(silo.manifest);
+    const sig = await signMessage(stranger.privateKey, subject);
+    const forged = {
+      manifest: {
+        ...silo.manifest,
+        signature: {
+          schema: SEAL_SCHEMA,
+          subject,
+          platform: sig,
+          platformAddress: stranger.address,
+          being: sig,
+          beingAddress: stranger.address,
+          sealedAt: new Date().toISOString(),
+        },
+      },
+      layers: silo.layers,
+    };
+    const verdict = verifySiloSeal(forged);
+    expect(verdict.ok).toBe(false);
+    expect(verdict.failures).toContain('the platform and being signatures must come from distinct keys');
+    expect(() => mountSilo(forged, null)).toThrow(/distinct keys/);
+  });
+
   it('assertSiloSeal refuses loudly, naming the failure', async () => {
     expect(() => assertSiloSeal(silo)).toThrow(/silo is unsealed/);
     const sealed = await sealWith(silo);
@@ -198,6 +238,12 @@ describe('the mount boundary checks the seal, never merely notices it', () => {
       .toThrow(/not from the being that holds this lane/);
   });
 
+  it('REFUSES a validly sealed silo presented for the wrong platform key', async () => {
+    const sealed = await sealWith(silo);
+    expect(() => mountSilo(sealed, null, { platformAddress: stranger.address, beingAddress: being.address }))
+      .toThrow(/not from the expected platform key/);
+  });
+
   it('still mounts an unsealed silo — a being predating the seal did nothing wrong', () => {
     const driver = mountSilo(silo, null);
     expect(driver.sealed).toBe(false);
@@ -226,5 +272,59 @@ describe('every compile is sealed separately', () => {
     // saw. It must be re-earned by a being that is present again.
     expect(updated.manifest.signature).toBeNull();
     expect(mountSilo(updated, null).sealed).toBe(false);
+  });
+});
+
+describe('local platform compile attestation & persistent co-signed silo/seal.json', () => {
+  it('attests a compiled silo with the installation platform key and refuses forged attestations at mount', async () => {
+    const attested = await attestSiloCompile(silo, {
+      platformSign: (s) => signMessage(platform.privateKey, s),
+      platformAddress: platform.address,
+    });
+    expect(attested.manifest.signature).toBeNull();
+    expect(attested.manifest.platformAttestation.schema).toBe(PLATFORM_ATTESTATION_SCHEMA);
+    expect(verifySiloPlatformAttestation(attested, { platformAddress: platform.address }))
+      .toMatchObject({ ok: true, attested: true, platformAddress: platform.address });
+    const driver = mountSilo(attested, null, { platformAddress: platform.address });
+    expect(driver.sealed).toBe(false);
+    expect(driver.platformAttested).toBe(true);
+    expect(driver.account.platformAttested).toBe(true);
+    expect(() => mountSilo(attested, null, { platformAddress: stranger.address }))
+      .toThrow(/platform attestation is present and invalid/);
+  });
+
+  it('persists an encrypted installation platform key and retains co-signed dual seals across sittings until layers move', async () => {
+    const prevDataRoot = process.env.NEUMA_DATA_ROOT;
+    process.env.NEUMA_DATA_ROOT = path.join(root, 'data-root');
+    resetPlatformSiloSignerCache();
+    try {
+      const signer1 = await getPlatformSiloSigner();
+      expect(signer1.persisted).toBe(true);
+      resetPlatformSiloSignerCache();
+      const signer2 = await getPlatformSiloSigner();
+      expect(signer2.address).toBe(signer1.address);
+
+      const closedRoute = { provider: 'lm-studio', endpoint: 'http://127.0.0.1:9', model: 'qwen3.8-27b' };
+      const connBefore = { companion: { neumaId: NEUMA } };
+      const attestedDriver = await mountForTurn(connBefore, NEUMA, closedRoute);
+      expect(attestedDriver.platformAttested).toBe(true);
+      expect(attestedDriver.sealed).toBe(false);
+
+      await coSignSiloWithBeingKey(NEUMA, being.privateKey);
+      const connAfter = { companion: { neumaId: NEUMA } };
+      const dualDriver = await mountForTurn(connAfter, NEUMA, closedRoute);
+      expect(dualDriver.sealed).toBe(true);
+      expect(dualDriver.account.sealed).toBe(true);
+
+      await workspace.addObservation(NEUMA, { content: 'new memory moves the layer hash', significance: 0.7 });
+      const connMoved = { companion: { neumaId: NEUMA } };
+      const movedDriver = await mountForTurn(connMoved, NEUMA, closedRoute);
+      expect(movedDriver.sealed).toBe(false);
+      expect(movedDriver.platformAttested).toBe(true);
+    } finally {
+      if (prevDataRoot === undefined) delete process.env.NEUMA_DATA_ROOT;
+      else process.env.NEUMA_DATA_ROOT = prevDataRoot;
+      resetPlatformSiloSignerCache();
+    }
   });
 });

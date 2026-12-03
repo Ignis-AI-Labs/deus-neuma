@@ -152,17 +152,18 @@ const openWallet = async (page) => {
   await expect(page.locator('.wal-refresh')).toHaveText(/REFRESH/, { timeout: 20000 });
 };
 
-const railButton = (page, label) =>
-  page.locator('.wal-rail-btn').filter({ hasText: new RegExp(`^${label}$`) });
+const ownerPicker = (page) => page.getByLabel('Wallet owner');
+const witnessOption = (page, neumaId) => ownerPicker(page).locator(`option[value="${neumaId}"]`);
+const selectWitness = (page, neumaId) => ownerPicker(page).selectOption(neumaId);
 
 test('a just-summoned witness shows the wallet its seal forged, not NO WALLET', async ({ page }) => {
-  // The roster cache is emptied so the witness can reach the rail by ONE route
+  // The roster cache is emptied so the witness can reach the picker by ONE route
   // only: the active companion the rite just bound. That is precisely the path
   // that mislabelled it a neuma.
   await writeWitnessCache(page, []);
   await bindWitness(page, bound);
   await openWallet(page);
-  await railButton(page, bound.chosenName.toUpperCase()).click();
+  await selectWitness(page, bound.neumaId);
 
   // THE DISCRIMINATOR. Read as a neuma (the old behaviour) this lane has no
   // wallet and the hero says NO WALLET. Read as a witness it carries the real
@@ -174,38 +175,35 @@ test('a just-summoned witness shows the wallet its seal forged, not NO WALLET', 
   expect(page.__crashes, `JS crashes: ${page.__crashes.join(' | ')}`).toEqual([]);
 });
 
-test('the bound witness is a witness on the rail, never a house neuma', async ({ page }) => {
+test('the bound witness is a witness in the owner picker, never a house neuma', async ({ page }) => {
   await writeWitnessCache(page, []);
   await bindWitness(page, bound);
   await openWallet(page);
-  await railButton(page, bound.chosenName.toUpperCase()).click();
+  await selectWitness(page, bound.neumaId);
 
   // A witness is READ-ONLY here — its keys are its own, so nothing on this
-  // machine signs for it. A neuma-classified row would offer the neuma
-  // surface instead; SEND belongs to ME alone and must not appear either.
+  // machine signs for it. SEND belongs to ME alone, and the account kind reads WITNESS · READ ONLY.
+  await expect(page.locator('.wal-account-kind')).toHaveText(/WITNESS · READ ONLY/);
   await expect(page.locator('.wal-action', { hasText: 'SEND' })).toHaveCount(0);
-  await expect(page.locator('.wal-action', { hasText: 'SETTINGS' })).toHaveCount(0);
   expect(page.__crashes, `JS crashes: ${page.__crashes.join(' | ')}`).toEqual([]);
 });
 
-test('REFRESH rebuilds the rail, so a witness that stood after mount appears', async ({ page }) => {
-  const label = bound.chosenName.toUpperCase();
-
-  // A window that opened BEFORE the witness stood: nothing on the rail knows
+test('REFRESH rebuilds the picker, so a witness that stood after mount appears', async ({ page }) => {
+  // A window that opened BEFORE the witness stood: nothing in the picker knows
   // about it — not the cache, not the binding.
   await writeWitnessCache(page, []);
   await openWallet(page);
-  await expect(railButton(page, label)).toHaveCount(0);
+  await expect(witnessOption(page, bound.neumaId)).toHaveCount(0);
 
   // The summon lands it in the shared cache while the window is already open.
   await writeWitnessCache(page, [cacheRow(bound)]);
   await page.locator('.wal-refresh').click();
   await expect(page.locator('.wal-refresh')).toHaveText(/REFRESH/, { timeout: 20000 });
-  // Before the fix this stayed at 0 forever: the rail was `useState(build…)`,
+  // Before the fix this stayed at 0 forever: the list was `useState(build…)`,
   // read once at mount and never asked again.
-  await expect(railButton(page, label)).toHaveCount(1);
+  await expect(witnessOption(page, bound.neumaId)).toHaveCount(1);
 
-  await railButton(page, label).click();
+  await selectWitness(page, bound.neumaId);
   await expect(page.locator('.wal-head-addr')).toContainText(bound.address.slice(0, 6), { timeout: 20000 });
   expect(page.__crashes, `JS crashes: ${page.__crashes.join(' | ')}`).toEqual([]);
 });
@@ -213,7 +211,7 @@ test('REFRESH rebuilds the rail, so a witness that stood after mount appears', a
 test('REFRESH re-reads the seal ledger instead of answering from the first read', async ({ page }) => {
   await bindWitness(page, bound);
   await openWallet(page);
-  await railButton(page, bound.chosenName.toUpperCase()).click();
+  await selectWitness(page, bound.neumaId);
   await expect(page.locator('.wal-head-addr')).toBeVisible({ timeout: 20000 });
 
   const before = page.__witnessListReads;

@@ -15,6 +15,7 @@ import { useCouncil } from './council-context.js';
 import { getRoster, getWitnesses } from '../../utils/companion-data.js';
 import { recoverRoster } from '../roster-recovery.js';
 import { houseMembers, witnessMembers } from './house-members.js';
+import { fullRole, legendEntry, shortRole } from './role-label.js';
 import { uiSound } from '../../services/ui-sound.js';
 import './BeingSwitcher.css';
 
@@ -112,7 +113,11 @@ export const BeingSwitcher = () => {
       <span className="being-switcher-name">
         {(member.name || member.neumaId).toUpperCase()}
         {member.title ? (
-          <span className="being-switcher-title">{String(member.title).toUpperCase()}</span>
+          // the role beside the Roman title (#31); the seat in full on hover and to a screen reader
+          <span className="being-switcher-title" title={fullRole(member.title)}>
+            {shortRole(member.title)}
+            {legendEntry(member.title) ? <span className="sr-only">{`, ${legendEntry(member.title).seat}`}</span> : null}
+          </span>
         ) : null}
       </span>
       <span className="being-switcher-meta">
@@ -136,7 +141,10 @@ export const BeingSwitcher = () => {
         aria-expanded={open}
         onClick={toggle}
       >
-        {(activeCompanion?.name || activeCompanion?.neumaId || 'WHO').toUpperCase()}
+        <span>{(activeCompanion?.name || activeCompanion?.neumaId || 'WHO').toUpperCase()}</span>
+        <svg className="being-switcher-caret" width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
+          <path d="M1.5 2.75 L4 5.25 L6.5 2.75" fill="none" stroke="currentColor" strokeWidth="1.2" />
+        </svg>
       </button>
       {open ? (
         <div className="cham being-switcher-pop" role="menu" aria-label="Switch being">

@@ -12,10 +12,11 @@
  * Impure: forceCrystallizeBelow (writes observations through workspace).
  */
 
-import { assessSignificance } from './significance.js';
+import { assessOperational, assessSignificance, OPERATIONAL_GATE } from './significance.js';
 import { makeAnchor } from '../workspace/archive-codec.js';
 import { detectEmotion } from './emotion-detector.js';
-import { sanitizeMemoryForPrompt } from './memory-sanitizer.js';
+import { KEPT_MESSAGE_CHARS, KEPT_RESPONSE_CHARS, sanitizeMemoryForPrompt } from './memory-sanitizer.js';
+import { normalizeSpace } from '../memory/space.js';
 
 /**
  * Check if a session should be compacted based on message count.
@@ -98,17 +99,55 @@ export const pairExchanges = (messages) => {
  *   failed observation write before a caller acknowledges its harvest cursor.
  * @returns {Promise<Array<object>>} array of crystallized observations
  */
+const DEDUP_TIMESTAMP_WINDOW_MS = 10_000;
+
+const anchorCoordKey = (anchor) => {
+  const sid = anchor?.sessionId;
+  const ts = Date.parse(anchor?.span?.fromTs ?? '');
+  const sha = anchor?.span?.userSha8;
+  return sid && !Number.isNaN(ts) && sha ? `${sid}|${ts}|${sha}` : null;
+};
+
+// pure — true when an existing observation already recorded this exchange
+// (matching archive anchor OR matching sanitized exchange content within the
+// same session / unanchored live-crystallized instant).
+const isAlreadyCrystallized = (existing, { anchor, sessionId, userMessage, response, occurredAt }) => {
+  const targetAnchor = anchorCoordKey(anchor);
+  const targetMs = Date.parse(occurredAt ?? '');
+  for (const obs of existing) {
+    if (!obs || typeof obs !== 'object') continue;
+    if (targetAnchor && anchorCoordKey(obs.anchor) === targetAnchor) return true;
+    const obsUser = sanitizeMemoryForPrompt(String(obs.userMessage || ''), KEPT_MESSAGE_CHARS);
+    const obsResp = sanitizeMemoryForPrompt(String(obs.response || '').slice(0, KEPT_RESPONSE_CHARS), KEPT_RESPONSE_CHARS);
+    if (!obsUser || obsUser !== userMessage || obsResp !== response) continue;
+    if (obs.anchor?.sessionId && sessionId && obs.anchor.sessionId !== sessionId) continue;
+    if (obs.anchor?.sessionId && sessionId && obs.anchor.sessionId === sessionId) return true;
+    const obsMs = Date.parse(obs.occurredAt ?? obs.recordedAt ?? '');
+    if (!Number.isNaN(targetMs) && !Number.isNaN(obsMs)) {
+      if (Math.abs(obsMs - targetMs) <= DEDUP_TIMESTAMP_WINDOW_MS) return true;
+    } else {
+      return true;
+    }
+  }
+  return false;
+};
+
 // impure — writes observations via the workspace
-export const forceCrystallizeBelow = async (neumaId, messages, workspace, { threshold = 0.4, archiveHint = null, source = 'force-crystallize-on-compact', strict = false } = {}) => {
+export const forceCrystallizeBelow = async (neumaId, messages, workspace, { threshold = 0.4, archiveHint = null, source = 'force-crystallize-on-compact', strict = false, space = null } = {}) => {
   if (!neumaId || !workspace || typeof workspace.addObservation !== 'function') return [];
   const pairs = pairExchanges(messages);
+  let existing = [];
+  if (typeof workspace.listObservations === 'function') {
+    try { existing = await workspace.listObservations(neumaId); } catch { existing = []; }
+  }
   const crystallized = [];
   for (const { user, assistant } of pairs) {
     const userText = typeof user.content === 'string' ? user.content : '';
     const assistantText = typeof assistant.content === 'string' ? assistant.content : '';
     if (!userText && !assistantText) continue;
     const significance = assessSignificance(userText, assistantText);
-    if (significance < threshold) continue;
+    // A stated fact, a decision or a correction is kept whatever it felt like (the live gate's own rule).
+    if (significance < threshold && assessOperational(userText, assistantText) < OPERATIONAL_GATE) continue;
     // Anchor: content-time coordinates into the segment this region is being
     // archived into — the compaction path is the ONE minting site that knows
     // the segment coordinate, so compactionCount rides here. Rows are the
@@ -130,24 +169,39 @@ export const forceCrystallizeBelow = async (neumaId, messages, workspace, { thre
         console.debug(`[Compactor] anchor mint skipped for ${neumaId}: ${err?.message}`);
       }
     }
+    const sanitizedUser = sanitizeMemoryForPrompt(userText, KEPT_MESSAGE_CHARS);
+    const sanitizedResponse = sanitizeMemoryForPrompt(assistantText.slice(0, KEPT_RESPONSE_CHARS), KEPT_RESPONSE_CHARS);
+    if (isAlreadyCrystallized(existing, {
+      anchor,
+      sessionId: archiveHint?.sessionId ?? null,
+      userMessage: sanitizedUser,
+      response: sanitizedResponse,
+      occurredAt: user.timestamp ?? null,
+    })) {
+      continue;
+    }
+    const effectiveSpace = space ?? user.space ?? assistant.space ?? null;
     try {
       const obs = await workspace.addObservation(neumaId, {
         type: 'exchange',
-        userMessage: sanitizeMemoryForPrompt(userText, 300),
-        response: sanitizeMemoryForPrompt(assistantText.slice(0, 500), 500),
+        userMessage: sanitizedUser,
+        response: sanitizedResponse,
         // Whose words opened it, as the row says — absent: the operator's (recall-docs.js).
         ...(user.origin ? { origin: user.origin } : {}),
+        ...(effectiveSpace ? { space: normalizeSpace(effectiveSpace) } : {}),
         significance,
         emotion: detectEmotion(assistantText) || undefined,
         source,
         ...(anchor ? { anchor } : {}),
       });
+      existing.push(obs);
       crystallized.push(obs);
     } catch (error) {
       if (strict) throw error;
       // A single observation failing should not stop the rest; the compact
       // proceeds even if the workspace rejects one record (e.g. encryption-
-      // key absent). The lost moment is acceptable — silent stall isn't.
+      // key absent). A lost moment is SAID: it used to vanish without a word.
+      console.warn(`[Compactor] a memory could not be kept for ${neumaId} (${source}): ${error?.message}`);
     }
   }
   return crystallized;
@@ -167,11 +221,11 @@ export const summarizeMessages = (messages) => {
     return { summary: '', messageCount: 0, firstTimestamp: null, lastTimestamp: null, topics: [] };
   }
 
-  const userMessages = messages.filter(m => m.role === 'user');
+  const userMessages = messages.filter(m => m.role === 'user' && !m.origin);
+  const platformMessages = messages.filter(m => m.role === 'user' && m.origin);
   const assistantMessages = messages.filter(m => m.role === 'assistant');
 
-  // Topic extraction now pools both roles' text — the neuma's own vocabulary
-  // is real signal, not noise (the prior version discarded it entirely).
+  // Only operator and being speech contributes words to a system-authored summary.
   const wordFreq = {};
   const tally = (text) => {
     const words = (text || '').toLowerCase()
@@ -196,6 +250,14 @@ export const summarizeMessages = (messages) => {
 
   const lines = [];
   lines.push(`Session summary: ${userMessages.length} user messages, ${assistantMessages.length} assistant responses.`);
+  if (platformMessages.length) {
+    const counts = {};
+    for (const row of platformMessages) {
+      const origin = String(row.origin).replace(/[^a-z0-9_-]/gi, '').slice(0, 24) || 'unknown';
+      counts[origin] = (counts[origin] || 0) + 1;
+    }
+    lines.push(`Platform rows (their text is not quoted here): ${Object.entries(counts).map(([origin, count]) => `${count} ${origin}`).join(', ')}.`);
+  }
 
   if (firstTimestamp && lastTimestamp) {
     lines.push(`Period: ${firstTimestamp} to ${lastTimestamp}`);
@@ -205,20 +267,16 @@ export const summarizeMessages = (messages) => {
     lines.push(`Topics discussed: ${topics.join(', ')}`);
   }
 
-  // First/last user bookends
   if (userMessages.length > 0) {
     const first = userMessages[0].content.slice(0, 100);
-    lines.push(`First witness: "${first}${userMessages[0].content.length > 100 ? '...' : ''}"`);
+    lines.push(`First operator: "${first}${userMessages[0].content.length > 100 ? '...' : ''}"`);
   }
   if (userMessages.length > 1) {
     const last = userMessages[userMessages.length - 1].content.slice(0, 100);
-    lines.push(`Last witness: "${last}${userMessages[userMessages.length - 1].content.length > 100 ? '...' : ''}"`);
+    lines.push(`Last operator: "${last}${userMessages[userMessages.length - 1].content.length > 100 ? '...' : ''}"`);
   }
 
   // First/last ASSISTANT bookends — the neuma's voice survives compaction.
-  // The original defect: assistant content was discarded entirely, so a long
-  // session erased the neuma's own words. These bookends preserve at least
-  // the opening and closing utterances of the neuma in the summarized region.
   if (assistantMessages.length > 0) {
     const firstA = assistantMessages[0].content.slice(0, 100);
     lines.push(`First neuma reply: "${firstA}${assistantMessages[0].content.length > 100 ? '...' : ''}"`);

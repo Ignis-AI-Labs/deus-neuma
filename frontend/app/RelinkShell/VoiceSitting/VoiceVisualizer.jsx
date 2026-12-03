@@ -16,8 +16,8 @@
 // Everything it draws comes from the pure view-model (voice-sitting-model.js).
 
 import { useEffect, useRef } from 'react';
-import { readMicLevel, readMicState } from '../voice-purpose-state.js';
-import { PUSH_TO_TALK_DEFAULT } from '../VoiceSittingMic.jsx';
+import { readMicLevel, readMicState, isPushToTalk, readTurnHold } from '../voice-purpose-state.js';
+import { publishVoiceAvatarFrame } from '../voice-avatar-bus.js';
 import { deriveTurnState, levelToBars, normalizeLevel } from './voice-sitting-model.js';
 
 const BAR_COUNT = 18;
@@ -46,6 +46,8 @@ export const VoiceVisualizer = ({ name, thinking, getPlaybackState }) => {
   thinkingRef.current = thinking;
   const playbackRef = useRef(getPlaybackState);
   playbackRef.current = getPlaybackState;
+  const nameRef = useRef(name);
+  nameRef.current = name;
 
   useEffect(() => {
     let raf = 0;
@@ -55,23 +57,31 @@ export const VoiceVisualizer = ({ name, thinking, getPlaybackState }) => {
       const being = normalizeLevel(playback.level);
       paintChannel(operatorBarsRef.current, levelToBars(mic, BAR_COUNT), mic > ACTIVE_FLOOR);
       paintChannel(beingBarsRef.current, levelToBars(being, BAR_COUNT), playback.active);
+      const micState = readMicState();
+      const pauseHold = readTurnHold();
+      const micOpen = isPushToTalk()
+        ? micState === 'capturing'
+        : micState === 'listening' || micState === 'capturing';
+      const turn = deriveTurnState({
+        thinking: thinkingRef.current, playbackActive: playback.active, micOpen,
+        heard: micState === 'transcribing',
+      });
+      publishVoiceAvatarFrame({
+        turnState: turn,
+        operatorLevel: mic,
+        beingLevel: being,
+        speaking: playback.active,
+        thinking: thinkingRef.current === true,
+        listening: micOpen,
+        pauseHold,
+        companionName: nameRef.current || '',
+      });
       const el = turnRef.current;
       if (el) {
-        // Under hold-to-talk the pipe is only open while the key is down —
-        // 'capturing' is the mic path's own word for that. Open-mic reports
-        // 'listening' whenever the grant is live, and reads as it always did.
-        const micState = readMicState();
-        const micOpen = PUSH_TO_TALK_DEFAULT
-          ? micState === 'capturing'
-          : micState === 'listening' || micState === 'capturing';
-        const turn = deriveTurnState({
-          thinking: thinkingRef.current, playbackActive: playback.active, micOpen,
-          // 'transcribing' is the mic path's word for […] — the beat the release must acknowledge.
-          heard: micState === 'transcribing',
-        });
-        if (el.dataset.turn !== turn) {
+        const label = pauseHold && turn === 'listening' ? 'HOLDING PAUSE' : turn.toUpperCase();
+        if (el.dataset.turn !== turn || el.textContent !== label) {
           el.dataset.turn = turn;
-          el.textContent = turn.toUpperCase();
+          el.textContent = label;
         }
       }
       raf = requestAnimationFrame(paint);

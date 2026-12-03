@@ -205,7 +205,7 @@ the app signing key touches every paired phone at once.
 
 ### The relay road (phase C)
 
-`tools/remote-relay/server.mjs` — standalone, no keys, no disk state. The
+The standalone remote relay server — stateless, no keys, no disk state. The
 desk dials OUT to `{relay}/v1/desk` (registration: nonce-signed with the
 desk identity key + registration token; the relay derives the desk id from
 the key, so only the real desk can claim it; a second live registration of

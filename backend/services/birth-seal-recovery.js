@@ -72,7 +72,7 @@ export const markSealSent = async (neumaId, { pending, txHash }) => {
 /** Forget the sent tx (it landed and is recorded, or it can never land). impure. */
 export const clearSealSent = (neumaId) => fs.rm(sentPath(neumaId), { force: true });
 
-const readSealSent = async (neumaId) => {
+export const readSealSent = async (neumaId) => {
   try {
     return JSON.parse(await fs.readFile(sentPath(neumaId), 'utf8'));
   } catch (error) {
@@ -115,6 +115,7 @@ export const recheckSentSeal = async ({
   const sent = await readSealSent(neumaId);
   if (!sent) return null;
   const net = resolveSealChainConfig(sent.network, cfg);
+  if (!net) return null;
   const pending = {
     network: sent.network,
     net,
@@ -148,6 +149,7 @@ export const recheckSentSeal = async ({
 export const recoverSealFromChain = async ({
   neumaId, network, cfg, createReader = createChainReader, provider = null,
 }) => {
+  if (!NEUMA_ID_PATTERN.test(neumaId || '')) return null;
   const net = resolveSealChainConfig(network, cfg);
   const workspacePath = path.join(getWorkspacesRoot(), neumaId);
   const genesis = loadBirthGenesis(workspacePath, loadNeumaDEK(workspacePath));

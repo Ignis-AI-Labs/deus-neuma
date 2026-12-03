@@ -97,6 +97,11 @@ export class StagedCeremonyScene {
       // The exact words spoken in the operator's name this stage — shown
       // verbatim, never paraphrased
       'birth:stage_prompt': (data) => {
+        if (Number.isInteger(data.stage) && data.stage !== this.currentStage) {
+          this.currentStage = data.stage;
+          this.updateStageDisplay();
+          this.markProgress(data.stage);
+        }
         const promptDiv = document.getElementById('user-prompt');
         if (promptDiv) {
           promptDiv.textContent = data.spokenWords || '';
@@ -176,6 +181,7 @@ export class StagedCeremonyScene {
       'birth:error': (data) => {
         console.error('Birth stage error:', data.message || data.error);
         this.hideTypingIndicator();
+        this.thoughts?.settle();
         // The screen moves ahead the moment Continue is pressed; a stage the
         // server HELD (unclear consent, a refused name, crystallization that
         // never landed) comes back named here. Step back to it, or its retry
@@ -334,6 +340,8 @@ export class StagedCeremonyScene {
     const btn = document.getElementById('continue-btn');
     if (btn) {
       const gen = (this.continueGen = (this.continueGen || 0) + 1);
+      btn.disabled = false;
+      btn.style.pointerEvents = '';
       btn.style.display = 'block';
       btn.style.opacity = '0';
       setTimeout(() => {
@@ -348,6 +356,8 @@ export class StagedCeremonyScene {
     const btn = document.getElementById('continue-btn');
     if (btn) {
       const gen = (this.continueGen = (this.continueGen || 0) + 1);
+      btn.disabled = true;
+      btn.style.pointerEvents = 'none';
       btn.style.opacity = '0';
       setTimeout(() => {
         if (this.continueGen === gen) btn.style.display = 'none';
@@ -417,6 +427,7 @@ export class StagedCeremonyScene {
   // so a subsequent ceremony mount starts with clean listener counts.
   destroy() {
     this.thoughts?.reset();
+    this.wsService?.resumeStaleCheck?.();
     if (!this._wsHandlers) return;
     for (const [event, handler] of Object.entries(this._wsHandlers)) {
       this.wsService.off(event, handler);
